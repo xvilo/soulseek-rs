@@ -4,6 +4,7 @@
 //! The library is synchronous; the engine runs it on a blocking task.
 
 mod attributes;
+mod cache;
 mod index;
 mod model;
 mod query;
@@ -14,6 +15,7 @@ mod virtual_root;
 mod walk;
 mod words;
 
+pub use cache::{load_cache, save_cache};
 pub use index::{DEFAULT_MAX_RESULTS, ShareIndex};
 pub use model::{
     ScannedFile, ScannedFolder, ScannedShare, ScannedShares, StoredAttributes, Timestamp,

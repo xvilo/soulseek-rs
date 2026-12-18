@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 slsk-proto = { path = "../slsk-proto" }
 lofty.workspace = true
+postcard.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

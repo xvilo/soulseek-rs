@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::cache::{load_cache, save_cache};
 use crate::model::{ScannedShare, ScannedShares};
 use crate::virtual_root::virtual_root_names;
 use crate::walk::{ShareWalker, WalkCounts};
@@ -21,6 +22,9 @@ pub struct ScanResult {
     pub unreadable_entries: usize,
     /// Audio files opened to read their attributes; cached files don't count.
     pub attribute_reads: usize,
+    /// Set when [`Scanner::scan_with_cache`] couldn't write the cache. The
+    /// scan itself is still good; the next one just can't reuse it.
+    pub cache_error: Option<String>,
 }
 
 pub struct Scanner {
@@ -60,6 +64,18 @@ impl Scanner {
         result.unreadable_entries = counts.unreadable_entries;
         result.attribute_reads = counts.attribute_reads;
         (ScannedShares { shares }, result)
+    }
+
+    /// Scans using the cache at `cache_path` (ignored if missing or corrupt)
+    /// and writes the new result back to it.
+    #[must_use]
+    pub fn scan_with_cache(&self, cache_path: &Path) -> (ScannedShares, ScanResult) {
+        let previous = load_cache(cache_path);
+        let (scanned, mut result) = self.scan(previous.as_ref());
+        if let Err(error) = save_cache(cache_path, &scanned) {
+            result.cache_error = Some(error.to_string());
+        }
+        (scanned, result)
     }
 }
 
