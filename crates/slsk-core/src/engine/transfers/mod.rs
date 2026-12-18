@@ -215,6 +215,10 @@ pub(super) enum TransferTimer {
         attempt: u64,
     },
     Save,
+    /// A `DownloadFolder` request got no answer.
+    FolderRequest {
+        token: u32,
+    },
 }
 
 impl Engine {
@@ -261,6 +265,7 @@ impl Engine {
             TransferTimer::Requeue { id, attempt } => self.requeue_due(id, attempt),
             TransferTimer::Handshake { id, attempt } => self.handshake_timed_out(id, attempt),
             TransferTimer::Save => self.save_due(),
+            TransferTimer::FolderRequest { token } => self.folder_request_timed_out(token),
         }
     }
 

@@ -252,3 +252,24 @@ async fn removing_a_queued_upload_tells_the_downloader() {
         }
     );
 }
+
+#[tokio::test]
+async fn user_info_shows_busy_slots_and_the_queue() {
+    let (_share, _server, mut client) = sharing(|settings| settings.limits.upload_slots = 1).await;
+    let mut bob = queue_from(&client, "bob", ONE).await;
+    expect_offer(&mut bob, ONE).await;
+    let mut carol = queue_from(&client, "carol", TWO).await;
+    upload_update(&mut client, |t| t.username == "carol").await;
+
+    carol.send(PeerMessage::UserInfoRequest).await;
+    let PeerMessage::UserInfoResponse {
+        total_uploads,
+        queue_size,
+        slots_free,
+        ..
+    } = carol.recv().await
+    else {
+        panic!("expected user info");
+    };
+    assert_eq!((total_uploads, queue_size, slots_free), (1, 1, false));
+}

@@ -500,3 +500,83 @@ async fn finished_and_paused_downloads_survive_a_restart() {
     let added = transfer_update(&mut client, |t| t.file.path.ends_with("new.mp3")).await;
     assert!(added.id.0 > id.0, "{added:?}");
 }
+
+#[tokio::test]
+async fn a_folder_request_without_an_answer_warns() {
+    let mut server = FakeServer::start().await;
+    let config = slsk_core::EngineConfig {
+        peer_request_timeout: std::time::Duration::from_millis(100),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    support::log_in(&mut server, &mut client).await;
+    let peer = FakePeer::listen().await;
+    client.send(Command::DownloadFolder {
+        username: "bob".into(),
+        folder: "Music\\Album".into(),
+    });
+    server.answer_peer_address("bob", peer.port).await;
+    let _silent = peer.accept().await;
+
+    let notice = client
+        .expect_event(|event| match event {
+            Event::Notice { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .await;
+    assert!(notice.contains("Music\\Album"), "{notice}");
+}
+
+#[tokio::test]
+async fn a_download_arrives_when_we_connect_to_the_uploader() {
+    let (mut server, mut client) = support::logged_in(|_| {}).await;
+    let data = song_bytes(500);
+    let (mut bob, id) = Uploader::queue(&mut server, &mut client, SONG, 500).await;
+    bob.offer(SONG, 7, 500).await;
+    let listener = FakePeer::listen().await;
+
+    server
+        .send(support::fake_server::connect_to_peer_request(
+            "bob",
+            ConnectionType::File,
+            listener.port,
+            99,
+        ))
+        .await;
+    let mut file = listener.accept().await;
+    assert_eq!(
+        file.recv_init().await,
+        slsk_proto::peer_init::PeerInit::PierceFirewall { token: 99 }
+    );
+    file.send_raw(&encode_transfer_init(7)).await;
+    let offset = file.recv_raw(8).await;
+    assert_eq!(decode_file_offset(&offset.try_into().unwrap()), 0);
+    file.send_raw(&data).await;
+    let done = wait_for_state(&mut client, id, TransferState::Completed).await;
+    assert_eq!(std::fs::read(done.local_path).unwrap(), data);
+}
+
+#[tokio::test]
+async fn a_download_fails_after_too_many_attempts() {
+    let mut server = FakeServer::start().await;
+    let config = slsk_core::EngineConfig {
+        max_transfer_retries: 0,
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    support::log_in(&mut server, &mut client).await;
+    let data = song_bytes(3000);
+    let (mut bob, id) = Uploader::queue(&mut server, &mut client, SONG, 3000).await;
+    bob.offer(SONG, 1, 3000).await;
+    let (mut file, _) = Uploader::open_file_connection(&client, 1).await;
+    file.send_raw(&data[..1000]).await;
+    drop(file);
+
+    let failed = transfer_update(&mut client, |t| t.id == id && t.state.is_finished()).await;
+    assert_eq!(
+        failed.state,
+        TransferState::Failed {
+            reason: "The uploader closed the connection early".into()
+        }
+    );
+}

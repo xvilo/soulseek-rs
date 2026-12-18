@@ -5,9 +5,9 @@
 use slsk_proto::peer::PeerMessage;
 use slsk_proto::types::SharedFolder;
 
-use super::FolderRequest;
+use super::{FolderRequest, TransferTimer};
 use crate::api::{NoticeLevel, RemoteFile};
-use crate::engine::Engine;
+use crate::engine::{Engine, Timer};
 
 impl Engine {
     pub(in crate::engine) fn download_folder(&mut self, username: &str, folder: String) {
@@ -25,6 +25,10 @@ impl Engine {
         self.send_to_peer(
             username,
             PeerMessage::FolderContentsRequest { token, folder },
+        );
+        self.start_timer(
+            self.config.peer_request_timeout,
+            Timer::Transfer(TransferTimer::FolderRequest { token }),
         );
     }
 
@@ -59,11 +63,21 @@ impl Engine {
             .folder_requests
             .retain(|_, request| request.username != username || request.folder != folder);
         if self.transfers.folder_requests.len() != before {
-            self.notice(
-                NoticeLevel::Warning,
-                format!("Could not get the folder {folder} from {username}"),
-            );
+            self.notice_folder_failed(username, folder);
         }
+    }
+
+    pub(super) fn folder_request_timed_out(&mut self, token: u32) {
+        if let Some(request) = self.transfers.folder_requests.remove(&token) {
+            self.notice_folder_failed(&request.username, &request.folder);
+        }
+    }
+
+    fn notice_folder_failed(&self, username: &str, folder: &str) {
+        self.notice(
+            NoticeLevel::Warning,
+            format!("Could not get the folder {folder} from {username}"),
+        );
     }
 }
 
