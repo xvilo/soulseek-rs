@@ -580,3 +580,31 @@ async fn a_download_fails_after_too_many_attempts() {
         }
     );
 }
+
+#[tokio::test]
+async fn progress_alone_does_not_rewrite_the_download_list() {
+    let mut server = FakeServer::start().await;
+    let config = slsk_core::EngineConfig {
+        transfer_progress_interval: std::time::Duration::from_millis(10),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    support::log_in(&mut server, &mut client).await;
+    let data = song_bytes(3000);
+    let (mut bob, id) = Uploader::queue(&mut server, &mut client, SONG, 3000).await;
+    bob.offer(SONG, 1, 3000).await;
+    let (mut file, _) = Uploader::open_file_connection(&client, 1).await;
+    let settle = std::time::Duration::from_millis(200);
+    let list = client.paths.data_dir.join("transfers.json");
+
+    tokio::time::sleep(settle).await;
+    file.send_raw(&data[..1000]).await;
+    transfer_update(&mut client, |t| t.id == id && t.bytes_done == 1000).await;
+    tokio::time::sleep(settle).await;
+    let saved = std::fs::read_to_string(&list).unwrap();
+
+    file.send_raw(&data[1000..2000]).await;
+    transfer_update(&mut client, |t| t.id == id && t.bytes_done == 2000).await;
+    tokio::time::sleep(settle).await;
+    assert_eq!(std::fs::read_to_string(&list).unwrap(), saved);
+}

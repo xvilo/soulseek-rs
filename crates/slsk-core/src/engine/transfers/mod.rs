@@ -242,10 +242,7 @@ impl Engine {
                 attempt,
                 bytes_done,
                 bytes_per_sec,
-            } => self.update_current(id, attempt, |transfer| {
-                transfer.bytes_done = bytes_done;
-                transfer.state = TransferState::InProgress { bytes_per_sec };
-            }),
+            } => self.progress_made(id, attempt, bytes_done, bytes_per_sec),
             TransferNews::Finished {
                 id,
                 attempt,
@@ -310,6 +307,18 @@ impl Engine {
         if let Some(entry) = self.current_entry(id, attempt) {
             change(&mut entry.transfer);
             self.transfer_changed(id);
+        }
+    }
+
+    /// Only the front-end hears of progress. Saving the list for it would
+    /// rewrite the whole file every interval while anything downloads; the
+    /// next state change, or stopping the engine, saves it.
+    fn progress_made(&mut self, id: TransferId, attempt: u64, bytes_done: u64, bytes_per_sec: u64) {
+        if let Some(entry) = self.current_entry(id, attempt) {
+            entry.transfer.bytes_done = bytes_done;
+            entry.transfer.state = TransferState::InProgress { bytes_per_sec };
+            let update = Event::TransferUpdated(entry.transfer.clone());
+            self.emit(update);
         }
     }
 

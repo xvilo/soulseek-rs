@@ -1,7 +1,7 @@
 //! Loading the download list at startup and saving it as it changes.
-//! Saves are spread out by `transfer_save_delay`, since progress changes
-//! the list several times a second, and the list is saved once more when
-//! the engine stops.
+//! Saves follow state changes, spread out by `transfer_save_delay`, and the
+//! list is saved once more when the engine stops, which also keeps the
+//! latest progress.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -102,6 +102,7 @@ impl Engine {
 
     /// The engine is stopping: save now and wait for it.
     pub(in crate::engine) async fn save_download_queue_now(&mut self) {
+        self.transfers.saving.dirty = true;
         if let Some(save) = self.prepare_save() {
             let _ = tokio::task::spawn_blocking(save).await;
         }
