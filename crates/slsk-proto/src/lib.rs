@@ -35,5 +35,7 @@ pub trait Message: Sized {
         encode_frame(Self::WIDTH, self.code(), &w.into_bytes())
     }
 }
+pub mod compress;
 pub mod file;
+pub mod peer;
 pub mod peer_init;
