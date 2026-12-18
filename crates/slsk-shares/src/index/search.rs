@@ -37,22 +37,26 @@ impl ShareIndex {
     }
 
     fn files_with_all_terms(&self, query: &Query) -> Vec<usize> {
-        let mut lists = Vec::new();
+        let mut required = Vec::new();
         for word in &query.required {
             match self.words.get(word) {
-                Some(ids) => lists.push(ids.clone()),
+                Some(ids) => required.push(ids.as_slice()),
                 None => return Vec::new(),
             }
         }
-        for suffix in &query.suffixes {
-            lists.push(self.files_with_word_ending(suffix));
-        }
-        lists.sort_by_key(Vec::len);
-        let mut lists = lists.into_iter();
-        let Some(mut matches) = lists.next() else {
+        let suffix_matches: Vec<Vec<usize>> = query
+            .suffixes
+            .iter()
+            .map(|suffix| self.files_with_word_ending(suffix))
+            .collect();
+        let mut lists: Vec<&[usize]> = required;
+        lists.extend(suffix_matches.iter().map(Vec::as_slice));
+        lists.sort_by_key(|ids| ids.len());
+        let Some((shortest, others)) = lists.split_first() else {
             return Vec::new();
         };
-        for ids in lists {
+        let mut matches = shortest.to_vec();
+        for ids in others {
             matches.retain(|id| ids.binary_search(id).is_ok());
         }
         matches

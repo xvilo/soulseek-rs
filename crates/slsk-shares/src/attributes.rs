@@ -10,7 +10,6 @@ const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "ogg", "oga", "opus", "m4a", "mp4", "aac", "wav", "aif", "aiff", "aifc",
 ];
 
-/// Whether a file is worth opening to read bitrate, duration and so on.
 pub fn is_audio_file(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())

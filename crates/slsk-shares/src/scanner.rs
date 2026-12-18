@@ -38,8 +38,9 @@ impl Scanner {
         Self { config }
     }
 
-    /// Walks every configured folder. Folders whose mtime matches `previous`
-    /// keep their cached files without touching them.
+    /// A folder whose mtime matches `previous` keeps its cached files without
+    /// a stat or tag read per file; that is what makes rescanning a large,
+    /// unchanged share cheap.
     #[must_use]
     pub fn scan(&self, previous: Option<&ScannedShares>) -> (ScannedShares, ScanResult) {
         let names = virtual_root_names(&self.config.folders);
@@ -67,8 +68,6 @@ impl Scanner {
         (ScannedShares { shares }, result)
     }
 
-    /// Scans using the cache at `cache_path` (ignored if missing or corrupt)
-    /// and writes the new result back to it.
     #[must_use]
     pub fn scan_with_cache(&self, cache_path: &Path) -> (ScannedShares, ScanResult) {
         let previous = load_cache(cache_path);
@@ -135,6 +134,13 @@ mod tests {
 
     fn file_names(folder: &ScannedFolder) -> Vec<&str> {
         folder.files.iter().map(|file| file.name.as_str()).collect()
+    }
+
+    /// Some filesystems tick mtimes coarsely, so a file added right after a
+    /// scan could leave the folder's mtime unchanged.
+    fn set_old_mtime(folder: &Path) {
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        fs::File::open(folder).unwrap().set_modified(old).unwrap();
     }
 
     fn write(path: &Path, contents: &[u8]) {
@@ -338,6 +344,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let music = dir.path().join("Music");
         write(&music.join("Album/one.wav"), &wav_bytes(1, 8000));
+        set_old_mtime(&music.join("Album"));
         let (first, _) = scan(&[&music], None);
 
         write(&music.join("Album/two.wav"), &wav_bytes(1, 16000));

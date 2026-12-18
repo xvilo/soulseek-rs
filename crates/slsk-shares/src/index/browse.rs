@@ -3,8 +3,7 @@ use slsk_proto::types::SharedFolder;
 use super::{IndexedFolder, ShareIndex};
 
 impl ShareIndex {
-    /// Every shared folder with its file names, empty folders included, as a
-    /// `SharedFileList` reply needs them.
+    /// Empty folders are included because other clients list them too.
     #[must_use]
     pub fn shared_folders(&self) -> Vec<SharedFolder> {
         self.folders
@@ -13,7 +12,6 @@ impl ShareIndex {
             .collect()
     }
 
-    /// One folder and everything below it, or `None` if we don't share it.
     #[must_use]
     pub fn folder_contents(&self, virtual_folder: &str) -> Option<Vec<SharedFolder>> {
         let prefix = format!("{virtual_folder}\\");

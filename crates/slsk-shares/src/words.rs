@@ -1,4 +1,3 @@
-/// Splits text into lowercase words, breaking on anything that isn't a letter or digit.
 pub fn split_words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())

@@ -11,8 +11,6 @@ pub struct WalkCounts {
     pub attribute_reads: usize,
 }
 
-/// Walks one shared folder, reusing what `cached` knows about folders whose
-/// mtime hasn't changed.
 pub struct ShareWalker<'a> {
     root: PathBuf,
     cached: HashMap<&'a [String], &'a ScannedFolder>,

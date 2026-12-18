@@ -1,5 +1,3 @@
-//! What a scan produces and what the cache stores.
-
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
