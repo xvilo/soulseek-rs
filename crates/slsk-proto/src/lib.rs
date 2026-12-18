@@ -5,4 +5,5 @@
 //! the protocol reference is unclear.
 
 pub mod error;
+pub mod frame;
 pub mod wire;
