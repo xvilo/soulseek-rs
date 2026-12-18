@@ -90,6 +90,30 @@ impl FakeServer {
         found
     }
 
+    /// Fails if the client sends a message `matcher` accepts within `wait`.
+    pub async fn assert_not_sent_within(
+        &mut self,
+        wait: Duration,
+        mut matcher: impl FnMut(&ToServer) -> bool,
+    ) {
+        if let Some(sent) = self.backlog.iter().find(|message| matcher(message)) {
+            panic!("the client sent {sent:?}");
+        }
+        let found = timeout(wait, async {
+            loop {
+                let message = self.read_message().await;
+                if matcher(&message) {
+                    return message;
+                }
+                self.backlog.push(message);
+            }
+        })
+        .await;
+        if let Ok(sent) = found {
+            panic!("the client sent {sent:?}");
+        }
+    }
+
     pub async fn expect_message(&mut self, wanted: ToServer) {
         self.expect(|message| (*message == wanted).then_some(()))
             .await;
