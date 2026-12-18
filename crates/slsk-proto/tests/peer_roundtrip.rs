@@ -275,3 +275,39 @@ proptest! {
         prop_assert_eq!(decode_frame(&message.to_frame())?, message);
     }
 }
+
+fn repetitive_search_body(entries: usize) -> Vec<u8> {
+    let entry = file("a");
+    let mut w = Writer::new();
+    w.put_str("mallory");
+    w.put_u32(1);
+    w.put_u32(u32::try_from(entries).unwrap());
+    for _ in 0..entries {
+        entry.encode(&mut w);
+    }
+    w.put_bool(true);
+    w.put_u32(0);
+    w.put_u32(0);
+    w.into_bytes()
+}
+
+#[test]
+fn oversized_search_response_is_rejected() {
+    let body = repetitive_search_body(400_000);
+    assert!(body.len() > 8 * 1024 * 1024);
+    assert!(matches!(
+        PeerMessage::decode(9, &deflate(&body)),
+        Err(DecodeError::Decompress(_))
+    ));
+}
+
+#[test]
+fn large_but_plausible_search_response_is_accepted() {
+    let body = repetitive_search_body(5_000);
+    let PeerMessage::SearchResponse { results, .. } =
+        PeerMessage::decode(9, &deflate(&body)).unwrap()
+    else {
+        panic!("expected a search response");
+    };
+    assert_eq!(results.len(), 5_000);
+}

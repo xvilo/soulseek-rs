@@ -33,7 +33,9 @@ A message is a `u32` length, then the message code, then the payload. The length
 
 **IP addresses.** IPs arrive as a little-endian `u32` whose numeric value is the address, so the bytes `1 0 0 127` mean `127.0.0.1`. Nicotine+ reverses the four bytes before converting them. Test: `peer_address_ip_golden`.
 
-**What zlib covers.** For `SharedFileList` (5), `SearchResponse` (9) and `FolderContentsResponse` (37), everything after the message code is compressed. The length and code stay uncompressed. Test: `search_response_payload_is_compressed`. Inflated data is capped at 512 MiB to stop decompression bombs; the test uses a smaller cap on the same code path (`inflate_rejects_bomb`).
+**What zlib covers.** For `SharedFileList` (5), `SearchResponse` (9) and `FolderContentsResponse` (37), everything after the message code is compressed, as the reference describes for each of them. The length and code stay uncompressed. Test: `search_response_payload_is_compressed`.
+
+**Limits on compressed messages.** A decoded file entry takes several times its wire size in memory, so the inflated size is capped per message type: 8 MiB for search responses, 32 MiB for folder contents and 128 MiB for a full shared file list. Any peer can send a search response without being asked, which is why that cap is the smallest. Tests: `oversized_search_response_is_rejected`, `large_but_plausible_search_response_is_accepted`, `inflate_rejects_bomb`.
 
 **Embedded messages (code 93).** The reference types the wrapped message as `bytes`, which would mean a length prefix. Nicotine+ reads one `u8` code and treats the rest of the payload as the message, with no length prefix. We do the same. Test: `embedded_search_decodes`.
 

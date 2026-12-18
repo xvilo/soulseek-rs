@@ -8,9 +8,9 @@ use flate2::write::ZlibEncoder;
 
 use crate::error::DecodeError;
 
-/// A share of a million files inflates to well under this. Anything larger
-/// is treated as a decompression bomb.
-pub const MAX_INFLATED_LEN: usize = 512 * 1024 * 1024;
+/// Upper bound for any inflated payload. `PeerMessage` applies tighter caps
+/// per message type.
+pub const MAX_INFLATED_LEN: usize = 128 * 1024 * 1024;
 
 /// # Panics
 /// Never in practice: writing into a `Vec` can't fail.

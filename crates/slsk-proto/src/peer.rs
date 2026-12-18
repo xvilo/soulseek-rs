@@ -3,7 +3,7 @@
 //! <https://nicotine-plus.org/doc/SLSKPROTOCOL.html#peer-messages>.
 
 use crate::Message;
-use crate::compress::{deflate, inflate};
+use crate::compress::{deflate, inflate_limited};
 use crate::error::DecodeError;
 use crate::frame::CodeWidth;
 use crate::types::{FileEntry, SharedFolder, TransferDirection};
@@ -107,10 +107,21 @@ pub enum PeerMessage {
 
 impl PeerMessage {
     fn is_compressed(code: u32) -> bool {
-        matches!(
-            code,
-            code::SHARED_FILE_LIST | code::SEARCH_RESPONSE | code::FOLDER_CONTENTS_RESPONSE
-        )
+        Self::max_inflated_len(code).is_some()
+    }
+
+    /// Decoded entries take several times their wire size in memory, so each
+    /// cap is set well above what an honest peer sends but low enough that a
+    /// small compressed message can't exhaust memory. Search responses arrive
+    /// unasked from any peer and get the tightest cap.
+    fn max_inflated_len(code: u32) -> Option<usize> {
+        const MIB: usize = 1024 * 1024;
+        match code {
+            code::SEARCH_RESPONSE => Some(8 * MIB),
+            code::FOLDER_CONTENTS_RESPONSE => Some(32 * MIB),
+            code::SHARED_FILE_LIST => Some(128 * MIB),
+            _ => None,
+        }
     }
 
     fn encode_body(&self, w: &mut Writer) {
@@ -345,8 +356,8 @@ impl PeerMessage {
     }
 }
 
-/// The three file-list messages compress everything after the message code.
-/// Nicotine+ does the same; the protocol reference doesn't say.
+/// The three file-list messages compress everything after the message code,
+/// as the protocol reference describes for each of them.
 impl Message for PeerMessage {
     const WIDTH: CodeWidth = CodeWidth::U32;
 
@@ -381,10 +392,9 @@ impl Message for PeerMessage {
     }
 
     fn decode(code: u32, payload: &[u8]) -> Result<Self, DecodeError> {
-        if Self::is_compressed(code) {
-            Self::decode_body(code, &inflate(payload)?)
-        } else {
-            Self::decode_body(code, payload)
+        match Self::max_inflated_len(code) {
+            Some(limit) => Self::decode_body(code, &inflate_limited(payload, limit)?),
+            None => Self::decode_body(code, payload),
         }
     }
 }
