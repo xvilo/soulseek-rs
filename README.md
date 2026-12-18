@@ -1,5 +1,14 @@
-# soulseek-rs
+# Seek
 
-A client for the [Soulseek](https://www.slsknet.org/) file-sharing network, written in Rust. It has a terminal interface and a desktop interface built on the same core. macOS is supported now; Windows and Linux are planned.
+Seek (the `soulseek-rs` repo) is a client for the [Soulseek](https://www.slsknet.org/) file-sharing network, written in Rust. It has a terminal app and a desktop app, and both run on the same engine. You can log in, search, download, share folders, browse other peers' shares, and chat in rooms and in private.
 
-The project is in early development and can't connect to the network yet. See [`docs/`](docs/README.md) for how to build it, how it's put together, and how to contribute.
+Seek is early software. It runs on macOS only for now; Windows and Linux are planned. Expect bugs.
+
+With Rust installed, try the terminal app or the desktop app from a clone of this repo:
+
+```sh
+cargo run --release -p slsk-tui
+cargo run --release -p slsk-gui
+```
+
+[Getting started](docs/getting-started.md) covers installing Rust, logging in, opening your port and sharing a folder. The rest of the documentation, including how the code is put together, is in [`docs/`](docs/README.md).

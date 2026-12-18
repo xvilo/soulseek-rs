@@ -2,8 +2,8 @@
 
 | Page | What it covers | Status |
 |---|---|---|
-| [Getting started](getting-started.md) | Installing Rust, building, logging in, sharing a folder | planned |
-| [Architecture](architecture.md) | The crates, and how a message travels from the socket to the screen | planned |
+| [Getting started](getting-started.md) | Installing Rust, building, logging in, sharing a folder, the terminal app's keys | written |
+| [Architecture](architecture.md) | The crates, how the engine talks to the apps, and the path of a search, a download and an answered search | written |
 | [Protocol notes](protocol.md) | How `slsk-proto` encodes messages, and where we chose between readings of the spec | written |
 | [Theming](theming.md) | Theme tokens and how to write your own theme | written |
 | [Contributing](contributing.md) | Checks to run, commit rules, code comments | written |
