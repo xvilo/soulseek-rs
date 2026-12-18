@@ -1,0 +1,10 @@
+//! The Soulseek client engine. Front-ends talk to it through [`Client`],
+//! sending [`api::Command`]s and folding the [`api::Event`]s they receive
+//! into an [`state::AppState`].
+
+pub mod api;
+pub mod client;
+mod engine;
+pub mod state;
+
+pub use client::{Client, DetachedClient, EventReceiver};

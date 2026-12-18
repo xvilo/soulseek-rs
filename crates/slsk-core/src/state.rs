@@ -1,0 +1,424 @@
+//! The state a front-end draws from. Both UIs keep one `AppState` and pass
+//! every event they receive to [`AppState::apply`], so they always agree on
+//! what's shown.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+
+use slsk_config::settings::Settings;
+use slsk_proto::types::{SharedFolder, UserStats, UserStatus};
+
+use crate::api::{
+    ChatLine, ConnectionState, Event, NoticeLevel, PortStatus, RoomMember, RoomSummary, SearchId,
+    SearchResult, Transfer, TransferId, UserInfo,
+};
+
+/// Older lines are dropped so a busy room can't grow memory without bound.
+pub const MAX_CHAT_LINES: usize = 1000;
+const MAX_NOTICES: usize = 100;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchTab {
+    pub id: SearchId,
+    pub query: String,
+    pub results: Vec<SearchResult>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Room {
+    pub members: Vec<RoomMember>,
+    pub messages: VecDeque<ChatLine>,
+    pub unread: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PrivateChat {
+    pub messages: VecDeque<ChatLine>,
+    pub unread: u32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum BrowseState {
+    Loading,
+    Loaded(Vec<SharedFolder>),
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UserPresence {
+    pub status: UserStatus,
+    pub privileged: bool,
+    pub stats: Option<UserStats>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub level: NoticeLevel,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppState {
+    pub connection: ConnectionState,
+    pub logged_in_elsewhere: bool,
+    pub port: PortStatus,
+    pub searches: Vec<SearchTab>,
+    pub transfers: BTreeMap<TransferId, Transfer>,
+    pub room_list: Vec<RoomSummary>,
+    pub rooms: BTreeMap<String, Room>,
+    pub private_chats: BTreeMap<String, PrivateChat>,
+    pub users: HashMap<String, UserPresence>,
+    pub browses: BTreeMap<String, BrowseState>,
+    pub user_infos: HashMap<String, UserInfo>,
+    pub shared: Option<(u32, u32)>,
+    pub settings: Option<Settings>,
+    pub notices: VecDeque<Notice>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            connection: ConnectionState::Disconnected { reason: None },
+            logged_in_elsewhere: false,
+            port: PortStatus::Unknown,
+            searches: Vec::new(),
+            transfers: BTreeMap::new(),
+            room_list: Vec::new(),
+            rooms: BTreeMap::new(),
+            private_chats: BTreeMap::new(),
+            users: HashMap::new(),
+            browses: BTreeMap::new(),
+            user_infos: HashMap::new(),
+            shared: None,
+            settings: None,
+            notices: VecDeque::new(),
+        }
+    }
+}
+
+fn push_capped<T>(queue: &mut VecDeque<T>, item: T, cap: usize) {
+    if queue.len() == cap {
+        queue.pop_front();
+    }
+    queue.push_back(item);
+}
+
+impl AppState {
+    #[must_use]
+    pub fn is_logged_in(&self) -> bool {
+        matches!(self.connection, ConnectionState::LoggedIn { .. })
+    }
+
+    #[must_use]
+    pub fn own_username(&self) -> Option<&str> {
+        match &self.connection {
+            ConnectionState::LoggedIn { username, .. } => Some(username),
+            _ => None,
+        }
+    }
+
+    /// Opens a search tab. Call it together with sending `Command::Search`,
+    /// so results arriving for the id have somewhere to go.
+    pub fn start_search(&mut self, id: SearchId, query: &str) {
+        self.searches.push(SearchTab {
+            id,
+            query: query.to_owned(),
+            results: Vec::new(),
+        });
+    }
+
+    pub fn close_search(&mut self, id: SearchId) {
+        self.searches.retain(|tab| tab.id != id);
+    }
+
+    pub fn start_browse(&mut self, username: &str) {
+        self.browses
+            .insert(username.to_owned(), BrowseState::Loading);
+    }
+
+    pub fn mark_private_chat_read(&mut self, username: &str) {
+        if let Some(chat) = self.private_chats.get_mut(username) {
+            chat.unread = 0;
+        }
+    }
+
+    pub fn mark_room_read(&mut self, room: &str) {
+        if let Some(room) = self.rooms.get_mut(room) {
+            room.unread = 0;
+        }
+    }
+
+    pub fn apply(&mut self, event: &Event) {
+        match event {
+            Event::Connection(connection) => self.connection = connection.clone(),
+            Event::LoggedInElsewhere => self.logged_in_elsewhere = true,
+            Event::Port(port) => self.port = port.clone(),
+            Event::SearchResults { id, results } => {
+                if let Some(tab) = self.searches.iter_mut().find(|tab| tab.id == *id) {
+                    tab.results.extend(results.iter().cloned());
+                }
+            }
+            Event::TransferUpdated(transfer) => {
+                self.transfers.insert(transfer.id, transfer.clone());
+            }
+            Event::TransferRemoved(id) => {
+                self.transfers.remove(id);
+            }
+            Event::BrowseResult { username, folders } => {
+                self.browses
+                    .insert(username.clone(), BrowseState::Loaded(folders.clone()));
+            }
+            Event::BrowseFailed { username, reason } => {
+                self.browses
+                    .insert(username.clone(), BrowseState::Failed(reason.clone()));
+            }
+            Event::UserInfo { username, info } => {
+                self.user_infos.insert(username.clone(), info.clone());
+            }
+            Event::UserStatus {
+                username,
+                status,
+                privileged,
+            } => {
+                let presence = self
+                    .users
+                    .entry(username.clone())
+                    .or_insert_with(|| UserPresence {
+                        status: *status,
+                        privileged: *privileged,
+                        stats: None,
+                    });
+                presence.status = *status;
+                presence.privileged = *privileged;
+            }
+            Event::UserStats { username, stats } => {
+                self.users
+                    .entry(username.clone())
+                    .or_insert_with(|| UserPresence {
+                        status: UserStatus::Online,
+                        privileged: false,
+                        stats: None,
+                    })
+                    .stats = Some(*stats);
+            }
+            Event::PrivateMessage { username, line } => {
+                let chat = self.private_chats.entry(username.clone()).or_default();
+                if line.incoming {
+                    chat.unread += 1;
+                }
+                push_capped(&mut chat.messages, line.clone(), MAX_CHAT_LINES);
+            }
+            Event::RoomList(rooms) => self.room_list.clone_from(rooms),
+            Event::RoomJoined { room, members } => {
+                self.rooms
+                    .entry(room.clone())
+                    .or_default()
+                    .members
+                    .clone_from(members);
+            }
+            Event::RoomLeft(room) => {
+                self.rooms.remove(room);
+            }
+            Event::RoomMessage { room, line } => {
+                let room = self.rooms.entry(room.clone()).or_default();
+                if line.incoming {
+                    room.unread += 1;
+                }
+                push_capped(&mut room.messages, line.clone(), MAX_CHAT_LINES);
+            }
+            Event::UserJoinedRoom { room, member } => {
+                let room = self.rooms.entry(room.clone()).or_default();
+                room.members.retain(|m| m.username != member.username);
+                room.members.push(member.clone());
+            }
+            Event::UserLeftRoom { room, username } => {
+                if let Some(room) = self.rooms.get_mut(room) {
+                    room.members.retain(|m| &m.username != username);
+                }
+            }
+            Event::SharesScanned { folders, files } => self.shared = Some((*folders, *files)),
+            Event::SettingsChanged(settings) => self.settings = Some((**settings).clone()),
+            Event::Notice { level, text } => push_capped(
+                &mut self.notices,
+                Notice {
+                    level: *level,
+                    text: text.clone(),
+                },
+                MAX_NOTICES,
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::SystemTime;
+
+    use slsk_proto::types::{FileAttributes, UserStats, UserStatus};
+
+    use super::*;
+    use crate::api::*;
+
+    fn file(path: &str) -> RemoteFile {
+        RemoteFile {
+            path: path.into(),
+            size: 10,
+            attributes: FileAttributes::default(),
+        }
+    }
+
+    fn line(user: &str, text: &str, incoming: bool) -> ChatLine {
+        ChatLine {
+            username: user.into(),
+            text: text.into(),
+            time: SystemTime::UNIX_EPOCH,
+            incoming,
+        }
+    }
+
+    fn transfer(id: u64, state: TransferState) -> Transfer {
+        Transfer {
+            id: TransferId(id),
+            direction: Direction::Download,
+            username: "bob".into(),
+            file: file("Music\\a.mp3"),
+            local_path: "/tmp/a.mp3".into(),
+            bytes_done: 0,
+            state,
+        }
+    }
+
+    #[test]
+    fn search_results_accumulate_per_search() {
+        let mut state = AppState::default();
+        state.start_search(SearchId(1), "ambient");
+        let result = SearchResult {
+            username: "bob".into(),
+            file: file("Music\\a.mp3"),
+            slot_free: true,
+            avg_speed: 1,
+            queue_length: 0,
+        };
+        for _ in 0..2 {
+            state.apply(&Event::SearchResults {
+                id: SearchId(1),
+                results: vec![result.clone()],
+            });
+        }
+        assert_eq!(state.searches[0].query, "ambient");
+        assert_eq!(state.searches[0].results.len(), 2);
+    }
+
+    #[test]
+    fn results_for_closed_search_are_dropped() {
+        let mut state = AppState::default();
+        state.apply(&Event::SearchResults {
+            id: SearchId(9),
+            results: Vec::new(),
+        });
+        assert_eq!(state.searches.len(), 0, "{:?}", state.searches);
+    }
+
+    #[test]
+    fn transfer_update_replaces_and_remove_deletes() {
+        let mut state = AppState::default();
+        state.apply(&Event::TransferUpdated(transfer(
+            1,
+            TransferState::Connecting,
+        )));
+        state.apply(&Event::TransferUpdated(transfer(
+            1,
+            TransferState::Completed,
+        )));
+        assert_eq!(state.transfers.len(), 1);
+        assert_eq!(
+            state.transfers[&TransferId(1)].state,
+            TransferState::Completed
+        );
+        state.apply(&Event::TransferRemoved(TransferId(1)));
+        assert_eq!(state.transfers.len(), 0, "{:?}", state.transfers);
+    }
+
+    #[test]
+    fn room_lifecycle() {
+        let mut state = AppState::default();
+        let member = RoomMember {
+            username: "carol".into(),
+            status: UserStatus::Online,
+            stats: UserStats::default(),
+        };
+        state.apply(&Event::RoomJoined {
+            room: "nicotine".into(),
+            members: vec![member.clone()],
+        });
+        state.apply(&Event::UserJoinedRoom {
+            room: "nicotine".into(),
+            member: RoomMember {
+                username: "dave".into(),
+                ..member
+            },
+        });
+        state.apply(&Event::RoomMessage {
+            room: "nicotine".into(),
+            line: line("carol", "hi", true),
+        });
+        state.apply(&Event::UserLeftRoom {
+            room: "nicotine".into(),
+            username: "carol".into(),
+        });
+        let room = &state.rooms["nicotine"];
+        assert_eq!(room.members.len(), 1);
+        assert_eq!(room.messages.len(), 1);
+        state.apply(&Event::RoomLeft("nicotine".into()));
+        assert_eq!(state.rooms.len(), 0, "{:?}", state.rooms);
+    }
+
+    #[test]
+    fn private_messages_group_by_user_and_count_unread() {
+        let mut state = AppState::default();
+        state.apply(&Event::PrivateMessage {
+            username: "erin".into(),
+            line: line("erin", "hey", true),
+        });
+        state.apply(&Event::PrivateMessage {
+            username: "erin".into(),
+            line: line("me", "yo", false),
+        });
+        let chat = &state.private_chats["erin"];
+        assert_eq!(chat.messages.len(), 2);
+        assert_eq!(chat.unread, 1);
+        state.mark_private_chat_read("erin");
+        assert_eq!(state.private_chats["erin"].unread, 0);
+    }
+
+    #[test]
+    fn chat_history_is_capped() {
+        let mut state = AppState::default();
+        for i in 0..(MAX_CHAT_LINES + 10) {
+            state.apply(&Event::RoomMessage {
+                room: "r".into(),
+                line: line("x", &i.to_string(), true),
+            });
+        }
+        let messages = &state.rooms["r"].messages;
+        assert_eq!(messages.len(), MAX_CHAT_LINES);
+        assert_eq!(
+            messages.back().unwrap().text,
+            (MAX_CHAT_LINES + 9).to_string()
+        );
+    }
+
+    #[test]
+    fn connection_and_notices_are_tracked() {
+        let mut state = AppState::default();
+        state.apply(&Event::Connection(ConnectionState::LoggedIn {
+            username: "me".into(),
+            motd: String::new(),
+        }));
+        state.apply(&Event::Notice {
+            level: NoticeLevel::Info,
+            text: "hello".into(),
+        });
+        assert!(state.is_logged_in());
+        assert_eq!(state.notices.len(), 1);
+    }
+}

@@ -1,0 +1,114 @@
+//! The handle a front-end holds. The engine runs on its own thread with its
+//! own async runtime, so front-ends don't need one.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use slsk_config::paths::Paths;
+use tokio::sync::mpsc;
+
+use crate::api::{Command, Event, SearchId};
+
+pub type EventReceiver = mpsc::UnboundedReceiver<Event>;
+
+#[derive(Debug, Clone)]
+pub struct Client {
+    commands: mpsc::UnboundedSender<Command>,
+    next_search_id: Arc<AtomicU32>,
+}
+
+/// A client with no engine behind it, for UI tests and previews. Commands
+/// the UI sends appear on `commands`; events sent on `events` reach the UI.
+pub struct DetachedClient {
+    pub client: Client,
+    pub commands: mpsc::UnboundedReceiver<Command>,
+    pub events: mpsc::UnboundedSender<Event>,
+    pub event_receiver: EventReceiver,
+}
+
+impl Client {
+    /// # Panics
+    /// If the OS refuses to start a thread or an async runtime.
+    #[must_use]
+    pub fn start(paths: Paths) -> (Self, EventReceiver) {
+        let (command_tx, command_rx) = mpsc::unbounded_channel();
+        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        std::thread::Builder::new()
+            .name("slsk-engine".into())
+            .spawn(move || {
+                tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()
+                    .expect("failed to start the async runtime")
+                    .block_on(crate::engine::run(paths, command_rx, event_tx));
+            })
+            .expect("failed to start the engine thread");
+        (Self::new(command_tx), event_rx)
+    }
+
+    #[must_use]
+    pub fn detached() -> DetachedClient {
+        let (command_tx, commands) = mpsc::unbounded_channel();
+        let (events, event_receiver) = mpsc::unbounded_channel();
+        DetachedClient {
+            client: Self::new(command_tx),
+            commands,
+            events,
+            event_receiver,
+        }
+    }
+
+    fn new(commands: mpsc::UnboundedSender<Command>) -> Self {
+        Self {
+            commands,
+            next_search_id: Arc::new(AtomicU32::new(1)),
+        }
+    }
+
+    /// Sending fails only after the engine has stopped, which happens when
+    /// the app is quitting, so the error is ignored.
+    pub fn send(&self, command: Command) {
+        let _ = self.commands.send(command);
+    }
+
+    #[must_use]
+    pub fn search(&self, query: &str) -> SearchId {
+        let id = SearchId(self.next_search_id.fetch_add(1, Ordering::Relaxed));
+        self.send(Command::Search {
+            id,
+            query: query.to_owned(),
+        });
+        id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_ids_are_unique_and_commands_arrive() {
+        let detached = Client::detached();
+        let a = detached.client.search("one");
+        let b = detached.client.search("two");
+        assert_ne!(a, b);
+        let mut commands = detached.commands;
+        assert_eq!(
+            commands.try_recv().unwrap(),
+            Command::Search {
+                id: a,
+                query: "one".into()
+            }
+        );
+    }
+
+    #[test]
+    fn started_engine_reports_settings_first() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(root.path());
+        let (client, mut events) = Client::start(paths);
+        let first = events.blocking_recv().unwrap();
+        assert!(matches!(first, Event::SettingsChanged(_)));
+        client.send(Command::Disconnect);
+    }
+}
