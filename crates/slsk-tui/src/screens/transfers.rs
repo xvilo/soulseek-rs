@@ -27,11 +27,29 @@ pub enum TransferRow {
     Transfer(TransferId),
 }
 
+/// The row under the cursor, kept by identity so new transfers arriving
+/// above it don't move the cursor onto something else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RowKey {
+    User(String),
+    Transfer(TransferId),
+}
+
+impl RowKey {
+    fn of(row: &TransferRow) -> Self {
+        match row {
+            TransferRow::User { username, .. } => Self::User(username.clone()),
+            TransferRow::Transfer(id) => Self::Transfer(*id),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransfersScreen {
     pub direction: Direction,
     pub selected: usize,
     pub offset: usize,
+    anchor: Option<RowKey>,
 }
 
 impl Default for TransfersScreen {
@@ -40,6 +58,7 @@ impl Default for TransfersScreen {
             direction: Direction::Download,
             selected: 0,
             offset: 0,
+            anchor: None,
         }
     }
 }
@@ -75,6 +94,17 @@ pub fn rows(state: &AppState, direction: Direction) -> Vec<TransferRow> {
 }
 
 impl TransfersScreen {
+    /// Puts the cursor back on the row it was on before `rows` changed.
+    pub fn follow_selection(&mut self, rows: &[TransferRow]) {
+        if let Some(anchor) = &self.anchor
+            && let Some(position) = rows.iter().position(|row| RowKey::of(row) == *anchor)
+        {
+            self.selected = position;
+        }
+        self.selected = self.selected.min(rows.len().saturating_sub(1));
+        self.anchor = rows.get(self.selected).map(RowKey::of);
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent, cx: &mut Context) {
         if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
             self.direction = match self.direction {
@@ -82,6 +112,7 @@ impl TransfersScreen {
                 Direction::Upload => Direction::Download,
             };
             self.selected = 0;
+            self.anchor = None;
             return;
         }
         if key.code == KeyCode::Char('c') {
@@ -89,7 +120,9 @@ impl TransfersScreen {
             return;
         }
         let rows = rows(cx.state, self.direction);
+        self.follow_selection(&rows);
         if move_selection(&mut self.selected, rows.len(), key.code) {
+            self.anchor = rows.get(self.selected).map(RowKey::of);
             return;
         }
         let Some(row) = rows.get(self.selected) else {

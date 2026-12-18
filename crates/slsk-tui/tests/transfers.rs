@@ -185,3 +185,22 @@ fn o_opens_the_containing_folder() {
         vec![PathBuf::from("/Users/me/Downloads/Seek/carol")]
     );
 }
+
+#[test]
+fn the_selection_stays_on_its_transfer_when_others_are_added() {
+    let mut harness = with_transfers();
+    for _ in 0..5 {
+        harness.key(KeyCode::Down);
+    }
+    harness.event(Event::TransferUpdated(transfer(
+        8,
+        Direction::Download,
+        "bob",
+        "Music\\Discovery\\03 Digital Love.flac",
+        0,
+        TransferState::Queued { place: None },
+    )));
+    harness.render(120, 30);
+    harness.char('r');
+    assert_eq!(harness.sent(), vec![Command::RetryTransfer(TransferId(4))]);
+}

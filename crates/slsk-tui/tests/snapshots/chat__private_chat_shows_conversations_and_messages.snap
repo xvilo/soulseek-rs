@@ -1,6 +1,5 @@
 ---
 source: crates/slsk-tui/tests/chat.rs
-assertion_line: 57
 expression: "harness.render(120, 30)"
 ---
 "                                                                                                                        "
@@ -31,5 +30,5 @@ expression: "harness.render(120, 30)"
 "                                                              wrapping keeps the text aligned under the first line of   "
 "                                                              the message.                                              "
 "  ● xvilo                                                                                                               "
-"    Online              n  new conversation       Message @erin                                                         "
+"    Online              n  new chat               Message @erin                                                         "
 " ● Online as xvilo  │  Port 2234  │  Shares not scanned                                                ↓ 0 B/s  ↑ 0 B/s "

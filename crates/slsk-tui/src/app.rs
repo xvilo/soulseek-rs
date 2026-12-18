@@ -186,6 +186,7 @@ impl App {
             Event::SettingsChanged(settings) => self.on_settings_changed(settings),
             Event::Notice { level, text } => self.notify(*level, text),
             Event::RoomJoined { room, .. } => self.rooms.room_joined(room),
+            Event::RoomLeft(_) => self.rooms.room_left(self.state.rooms.len()),
             _ => {}
         }
         self.mark_visible_conversation_read();
@@ -232,6 +233,10 @@ impl App {
             return;
         }
         if self.showing_login() {
+            if key.code == KeyCode::Char('q') && !self.login.is_typing() {
+                self.request_quit();
+                return;
+            }
             let connecting = matches!(self.state.connection, ConnectionState::Connecting);
             if let Some(request) = self.login.handle_key(key)
                 && !connecting
@@ -418,13 +423,17 @@ impl App {
     }
 
     fn on_settings_changed(&mut self, settings: &Settings) {
-        let username = &settings.account.username;
-        let saved_password = if username.is_empty() {
-            None
-        } else {
-            self.credentials.password(username).ok().flatten()
-        };
-        self.login.prefill(username, saved_password.as_deref());
+        // Each Keychain read can show a macOS prompt, so only the first
+        // settings event, which fills in the login form, reads it.
+        if !self.login.is_prefilled() {
+            let username = &settings.account.username;
+            let saved_password = if username.is_empty() {
+                None
+            } else {
+                self.credentials.password(username).ok().flatten()
+            };
+            self.login.prefill(username, saved_password.as_deref());
+        }
         self.apply_appearance();
     }
 

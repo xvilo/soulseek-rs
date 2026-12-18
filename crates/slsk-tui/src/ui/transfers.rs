@@ -76,7 +76,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     let line_height = 1 + theme.row_gap;
     let visible = usize::from(table.height.saturating_sub(1) / line_height);
     let screen = &mut app.transfers;
-    screen.selected = screen.selected.min(rows.len() - 1);
+    screen.follow_selection(&rows);
     screen.offset = scroll_offset(screen.offset, screen.selected, visible);
 
     let table_rows: Vec<Row> = rows

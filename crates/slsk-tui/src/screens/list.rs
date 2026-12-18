@@ -19,6 +19,17 @@ pub fn move_selection(selected: &mut usize, len: usize, key: KeyCode) -> bool {
     true
 }
 
+/// Like `move_selection`, but only for arrows and Home/End, in lists
+/// where letters are commands and PgUp/PgDn scroll something else.
+pub fn move_with_arrows(selected: &mut usize, len: usize, key: KeyCode) -> bool {
+    match key {
+        KeyCode::Up | KeyCode::Down | KeyCode::Home | KeyCode::End => {
+            move_selection(selected, len, key)
+        }
+        _ => false,
+    }
+}
+
 /// The first visible row, so that `selected` stays on screen while
 /// scrolling as little as possible.
 #[must_use]

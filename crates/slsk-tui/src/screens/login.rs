@@ -63,6 +63,11 @@ impl LoginForm {
     }
 
     #[must_use]
+    pub fn is_prefilled(&self) -> bool {
+        self.prefilled
+    }
+
+    #[must_use]
     pub fn is_typing(&self) -> bool {
         matches!(self.focus, LoginFocus::Username | LoginFocus::Password)
     }

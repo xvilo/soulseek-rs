@@ -1,12 +1,11 @@
 ---
 source: crates/slsk-tui/tests/chat.rs
-assertion_line: 196
 expression: "harness.render(160, 48)"
 ---
 "                                                                                                                                                                "
 "  Seek                 Rooms   Public chat rooms                                                                                                                "
 "                                                                                                                                                                "
-"  Search           F1   JOINED                 #electronic   3 members                                                                    MEMBERS — 3           "
+"  Search           F1   JOINED                   #electronic   3 members                                                                  MEMBERS — 3           "
 "  Transfers        F2   # electronic                                                                                                      ● carol               "
 "  Browse           F3                                                                                                                     ● dave                "
 "  Chat             F4                                                                                                                     ● xvilo               "
@@ -46,8 +45,8 @@ expression: "harness.render(160, 48)"
 "                                                                                                                                                                "
 "                                                                                                                                                                "
 "                                                                                                                                                                "
-"                                               20:19  carol  anyone heard the new Floating Points?                                                              "
-"                                               20:20  dave  yes, Cascade is great                                                                               "
+"                                                 20:19  carol  anyone heard the new Floating Points?                                                            "
+"                                                 20:20  dave  yes, Cascade is great                                                                             "
 "  ● xvilo                                                                                                                                                       "
-"    Online              j  join a room          Message #electronic                                                                                             "
+"    Online              j  join a room            Message #electronic                                                                                           "
 " ● Online as xvilo  │  Port 2234  │  Shares not scanned                                                                                        ↓ 0 B/s  ↑ 0 B/s "

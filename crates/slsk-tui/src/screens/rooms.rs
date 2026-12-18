@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use slsk_core::api::{Command, RoomSummary};
 
 use crate::app::{Action, Context};
-use crate::screens::list::move_selection;
+use crate::screens::list::{move_selection, move_with_arrows};
 use crate::widgets::text_field::TextField;
 
 pub const KEYS: &[(&str, &str)] = &[
@@ -83,6 +83,15 @@ impl RoomsScreen {
             .copied()
     }
 
+    /// With no rooms left there's nothing to select, so the room list
+    /// takes the keys.
+    pub fn room_left(&mut self, rooms_left: usize) {
+        if rooms_left == 0 {
+            self.focus = RoomsFocus::Directory;
+            self.selected = None;
+        }
+    }
+
     pub fn room_joined(&mut self, room: &str) {
         if self.pending_join.as_deref() == Some(room) {
             self.pending_join = None;
@@ -96,6 +105,13 @@ impl RoomsScreen {
         let names: Vec<String> = cx.state.rooms.keys().cloned().collect();
         let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let current = self.current(&name_refs).map(str::to_owned);
+        if names.is_empty() {
+            self.focus = RoomsFocus::Directory;
+        }
+        let most_scroll = current
+            .as_ref()
+            .and_then(|room| cx.state.rooms.get(room))
+            .map_or(0, |room| room.messages.len());
         match self.focus {
             RoomsFocus::Directory => self.handle_directory_key(key, cx, names.is_empty()),
             RoomsFocus::Message => match key.code {
@@ -110,7 +126,7 @@ impl RoomsScreen {
                         self.scroll = 0;
                     }
                 }
-                KeyCode::PageUp => self.scroll += 5,
+                KeyCode::PageUp => self.scroll = (self.scroll + 5).min(most_scroll),
                 KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(5),
                 _ => {
                     self.message.handle_key(key);
@@ -139,7 +155,7 @@ impl RoomsScreen {
                     .as_ref()
                     .and_then(|current| names.iter().position(|name| name == current))
                     .unwrap_or(0);
-                if move_selection(&mut index, names.len(), key.code) {
+                if move_with_arrows(&mut index, names.len(), key.code) {
                     self.selected = names.get(index).cloned();
                     self.scroll = 0;
                     return;
@@ -159,7 +175,7 @@ impl RoomsScreen {
                             cx.send(Command::LeaveRoom(room));
                         }
                     }
-                    KeyCode::PageUp => self.scroll += 5,
+                    KeyCode::PageUp => self.scroll = (self.scroll + 5).min(most_scroll),
                     KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(5),
                     _ => {}
                 }
@@ -178,8 +194,7 @@ impl RoomsScreen {
             .into_iter()
             .map(|room| room.name.clone())
             .collect();
-        let is_letter = matches!(key.code, KeyCode::Char(_));
-        if !is_letter && move_selection(&mut self.directory_selected, shown.len(), key.code) {
+        if move_with_arrows(&mut self.directory_selected, shown.len(), key.code) {
             return;
         }
         match key.code {

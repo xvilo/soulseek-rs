@@ -14,7 +14,12 @@ use crate::widgets::input::{self, InputLook};
 use crate::widgets::messages;
 use crate::widgets::text::truncate;
 
-pub const LIST_WIDTH: u16 = 24;
+/// The conversation list gets narrower on small screens so messages keep
+/// room to breathe.
+#[must_use]
+pub fn list_width(area_width: u16) -> u16 {
+    if area_width < 80 { 16 } else { 24 }
+}
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let theme = &app.theme;
@@ -26,10 +31,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     .areas(area);
     chrome::header(frame, header, "Chat", "Private conversations", theme);
 
+    let list_width = list_width(area.width);
     let names: Vec<&str> = app.state.private_chats.keys().map(String::as_str).collect();
     let current = app.chat.current(&names);
     let [list, _, conversation] = Layout::horizontal([
-        Constraint::Length(LIST_WIDTH),
+        Constraint::Length(list_width),
         Constraint::Length(2),
         Constraint::Fill(1),
     ])
@@ -43,7 +49,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             let unread = app.state.private_chats[*name].unread;
             let selected = Some(*name) == current;
             let focused = selected && app.chat.focus == ChatFocus::List;
-            person_row(app, name, unread, selected, focused, LIST_WIDTH)
+            person_row(app, name, unread, selected, focused, list_width)
         })
         .collect();
     frame.render_widget(Paragraph::new(rows), list_items);
@@ -59,7 +65,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         input::draw(frame, list_input, &app.chat.new_conversation, &look);
     } else {
         frame.render_widget(
-            Paragraph::new(Line::styled(" n  new conversation", theme.muted())),
+            Paragraph::new(Line::styled(" n  new chat", theme.muted())),
             list_input,
         );
     }

@@ -113,6 +113,25 @@ pub enum Row {
     File(usize),
 }
 
+/// What a row stands for, independent of where it currently sits in the
+/// table, so the selection can follow it when new results re-sort the rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowKey<'a> {
+    Folder { username: &'a str, folder: &'a str },
+    File(usize),
+}
+
+#[must_use]
+pub fn row_key<'a>(row: &Row, results: &'a [SearchResult]) -> RowKey<'a> {
+    match row {
+        Row::Folder { first, .. } => RowKey::Folder {
+            username: &results[*first].username,
+            folder: results[*first].file.folder(),
+        },
+        Row::File(index) => RowKey::File(*index),
+    }
+}
+
 struct UserGroup<'a> {
     name: &'a str,
     folders: Vec<FolderGroup<'a>>,

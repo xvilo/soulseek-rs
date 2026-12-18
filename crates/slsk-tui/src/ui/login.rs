@@ -118,6 +118,22 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         button_area,
     );
 
+    let below_card = Rect {
+        y: card.bottom() + 1,
+        height: 1,
+        ..card
+    };
+    if below_card.bottom() <= area.bottom() {
+        frame.render_widget(
+            Paragraph::new(Line::styled(
+                "Tab moves between fields · Ctrl+C to quit",
+                theme.muted(),
+            ))
+            .centered(),
+            below_card,
+        );
+    }
+
     if let Some((text, style)) = status_line(app) {
         frame.render_widget(
             Paragraph::new(Line::styled(text, style))

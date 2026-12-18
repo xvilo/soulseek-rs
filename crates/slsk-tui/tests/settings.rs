@@ -177,3 +177,10 @@ fn saved_settings_apply_without_waiting_for_the_engine() {
     expected.appearance.reduce_motion = true;
     assert_eq!(saved(&mut harness), expected);
 }
+
+#[test]
+fn settings_in_a_narrow_terminal() {
+    let mut harness = on_settings();
+    select(&mut harness, "Accent colour");
+    insta::assert_snapshot!(harness.render(80, 24));
+}

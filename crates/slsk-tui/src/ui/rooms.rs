@@ -8,12 +8,11 @@ use crate::app::App;
 use crate::format::thousands;
 use crate::screens::list::scroll_offset;
 use crate::screens::rooms::{RoomsFocus, directory, sorted_member_names};
-use crate::ui::chat::{list_row, person_row};
+use crate::ui::chat::{list_row, list_width, person_row};
 use crate::widgets::chrome;
 use crate::widgets::input::{self, InputLook};
 use crate::widgets::messages;
 
-const LIST_WIDTH: u16 = 22;
 const MEMBERS_WIDTH: u16 = 22;
 /// Below this width the member list is hidden to leave room for messages.
 const MEMBERS_MIN_TOTAL: u16 = 100;
@@ -28,12 +27,13 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     .areas(area);
     chrome::header(frame, header, "Rooms", "Public chat rooms", theme);
 
+    let list_width = list_width(area.width);
     let names: Vec<&str> = app.state.rooms.keys().map(String::as_str).collect();
     let current = app.rooms.current(&names);
     let show_members = area.width >= MEMBERS_MIN_TOTAL && current.is_some();
     let members_width = if show_members { MEMBERS_WIDTH } else { 0 };
     let [list, _, center, _, members] = Layout::horizontal([
-        Constraint::Length(LIST_WIDTH),
+        Constraint::Length(list_width),
         Constraint::Length(2),
         Constraint::Fill(1),
         Constraint::Length(if show_members { 2 } else { 0 }),
@@ -61,7 +61,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             room.unread,
             selected,
             selected && focus == RoomsFocus::List,
-            LIST_WIDTH,
+            list_width,
         ));
     }
     frame.render_widget(Paragraph::new(rows), list_items);

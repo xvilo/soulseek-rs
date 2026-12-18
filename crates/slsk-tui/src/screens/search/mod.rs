@@ -9,7 +9,7 @@ use slsk_core::state::{AppState, SearchTab};
 use crate::app::{Action, Context};
 use crate::screens::list::move_selection;
 use crate::widgets::text_field::TextField;
-use results::{Filters, Row, Sort, build_rows};
+use results::{Filters, Row, Sort, build_rows, row_key};
 
 pub const KEYS: &[(&str, &str)] = &[
     ("/", "Type a new search"),
@@ -107,9 +107,19 @@ impl TabView {
     pub fn refresh(&mut self, tab: &SearchTab) {
         let key = (tab.results.len(), self.filters.clone(), self.sort);
         if self.built_from.as_ref() != Some(&key) {
-            self.rows = build_rows(&tab.results, &self.filters, self.sort);
+            let selected_key = self
+                .rows
+                .get(self.selected)
+                .map(|row| row_key(row, &tab.results));
+            let rows = build_rows(&tab.results, &self.filters, self.sort);
+            self.selected = selected_key
+                .and_then(|wanted| {
+                    rows.iter()
+                        .position(|row| row_key(row, &tab.results) == wanted)
+                })
+                .unwrap_or_else(|| self.selected.min(rows.len().saturating_sub(1)));
+            self.rows = rows;
             self.built_from = Some(key);
-            self.selected = self.selected.min(self.rows.len().saturating_sub(1));
         }
     }
 

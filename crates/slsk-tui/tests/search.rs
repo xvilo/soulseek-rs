@@ -244,3 +244,25 @@ fn slash_returns_to_the_query_box() {
     assert!(screen.contains("daft punk discovery"), "{screen}");
     assert!(screen.contains("boards of canada"), "{screen}");
 }
+
+#[test]
+fn the_selection_stays_on_its_file_while_results_arrive() {
+    let mut harness = with_search();
+    harness.sent();
+    harness.key(KeyCode::Down);
+    let mut early = mp3("aaron", "a\\Discovery\\One More Time.mp3", 1, 320, 1);
+    early.avg_speed = 9_000_000;
+    harness.event(Event::SearchResults {
+        id: SearchId(1),
+        results: vec![early],
+    });
+    harness.render(160, 48);
+    harness.key(KeyCode::Enter);
+    assert_eq!(
+        harness.sent(),
+        vec![Command::Download {
+            username: "bob".into(),
+            file: results()[0].file.clone()
+        }]
+    );
+}

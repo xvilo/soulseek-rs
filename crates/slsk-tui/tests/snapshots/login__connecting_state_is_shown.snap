@@ -1,6 +1,6 @@
 ---
 source: crates/slsk-tui/tests/login.rs
-assertion_line: 97
+assertion_line: 100
 expression: "harness.render(80, 24)"
 ---
 "                                                                                "
@@ -25,5 +25,5 @@ expression: "harness.render(80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
+"                    Tab moves between fields · Ctrl+C to quit                   "
 "                                                                                "

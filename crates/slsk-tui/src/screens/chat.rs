@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use slsk_core::api::Command;
 
 use crate::app::{Action, Context};
-use crate::screens::list::move_selection;
+use crate::screens::list::move_with_arrows;
 use crate::widgets::text_field::TextField;
 
 pub const KEYS: &[(&str, &str)] = &[
@@ -73,6 +73,10 @@ impl ChatScreen {
         let names: Vec<String> = cx.state.private_chats.keys().cloned().collect();
         let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let current = self.current(&name_refs).map(str::to_owned);
+        let most_scroll = current
+            .as_ref()
+            .and_then(|name| cx.state.private_chats.get(name))
+            .map_or(0, |chat| chat.messages.len());
         match self.focus {
             ChatFocus::NewConversation => match key.code {
                 KeyCode::Enter => {
@@ -102,7 +106,7 @@ impl ChatScreen {
                         self.scroll = 0;
                     }
                 }
-                KeyCode::PageUp => self.scroll += 5,
+                KeyCode::PageUp => self.scroll = (self.scroll + 5).min(most_scroll),
                 KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(5),
                 _ => {
                     self.message.handle_key(key);
@@ -113,7 +117,7 @@ impl ChatScreen {
                     .as_ref()
                     .and_then(|current| names.iter().position(|name| name == current))
                     .unwrap_or(0);
-                if move_selection(&mut index, names.len(), key.code) {
+                if move_with_arrows(&mut index, names.len(), key.code) {
                     self.selected = names.get(index).cloned();
                     self.scroll = 0;
                     return;
@@ -123,7 +127,7 @@ impl ChatScreen {
                     KeyCode::Enter | KeyCode::Tab | KeyCode::Char('i') if current.is_some() => {
                         self.focus = ChatFocus::Message;
                     }
-                    KeyCode::PageUp => self.scroll += 5,
+                    KeyCode::PageUp => self.scroll = (self.scroll + 5).min(most_scroll),
                     KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(5),
                     KeyCode::Char('b') => {
                         if let Some(username) = current {

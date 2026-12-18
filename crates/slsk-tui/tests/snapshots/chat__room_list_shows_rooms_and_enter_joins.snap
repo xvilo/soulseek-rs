@@ -1,18 +1,17 @@
 ---
 source: crates/slsk-tui/tests/chat.rs
-assertion_line: 166
 expression: "harness.render(100, 24)"
 ---
 "                                                                                                    "
 "  Seek                 Rooms   Public chat rooms                                                    "
 "                                                                                                    "
-"  Search           F1   JOINED                 Join a room                                          "
+"  Search           F1   JOINED           Join a room                                                "
 "  Transfers        F2   none yet                                                                    "
-"  Browse           F3                           Filter rooms…                                       "
+"  Browse           F3                     Filter rooms…                                             "
 "  Chat             F4                                                                               "
-"▎ Rooms            F5                          Room                               Users             "
-"  Users            F6                          # nicotine                         120               "
-"  Settings         F7                          # electronic                       45                "
+"▎ Rooms            F5                    Room                                     Users             "
+"  Users            F6                    # nicotine                               120               "
+"  Settings         F7                    # electronic                             45                "
 "                                                                                                    "
 "                                                                                                    "
 "                                                                                                    "

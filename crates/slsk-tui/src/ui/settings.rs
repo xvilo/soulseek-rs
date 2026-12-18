@@ -14,7 +14,10 @@ use crate::widgets::chrome;
 use crate::widgets::input::{self, InputLook};
 use crate::widgets::text::truncate;
 
-const LABEL_WIDTH: usize = 32;
+/// The label column; values start after it. Narrower on small screens.
+fn label_width(area_width: u16) -> usize {
+    if area_width < 80 { 24 } else { 32 }
+}
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     let theme = app.theme.clone();
@@ -38,6 +41,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         return;
     };
     let items = items(&settings);
+    let label_width = label_width(body.width);
+    let value_width = usize::from(body.width).saturating_sub(label_width + 2);
 
     let mut lines: Vec<Line> = Vec::new();
     let mut selected_line = 0;
@@ -62,10 +67,17 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
             }
         }
         let value = item.value(&settings, &app.themes);
-        lines.push(row(*item, selected, &settings, value, &theme));
+        lines.push(row(
+            *item,
+            selected,
+            &settings,
+            &truncate(&value, value_width),
+            label_width,
+            &theme,
+        ));
         if selected && let Some(error) = &app.settings.error {
             lines.push(Line::styled(
-                format!("  {}{error}", " ".repeat(LABEL_WIDTH)),
+                format!("  {}{error}", " ".repeat(label_width)),
                 theme.danger(),
             ));
         }
@@ -82,7 +94,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         && line >= screen.offset
         && line < screen.offset + height
     {
-        let x = body.x + u16::try_from(LABEL_WIDTH + 2).unwrap_or(0);
+        let x = body.x + u16::try_from(label_width + 2).unwrap_or(0);
         let field_area = Rect {
             x,
             y: body.y + u16::try_from(line - screen.offset).unwrap_or(0),
@@ -113,7 +125,8 @@ fn row(
     item: Item,
     selected: bool,
     settings: &Settings,
-    value: String,
+    value: &str,
+    label_width: usize,
     theme: &Theme,
 ) -> Line<'static> {
     let marker = if selected {
@@ -121,7 +134,7 @@ fn row(
     } else {
         Span::raw("  ")
     };
-    let label = truncate(&item.label(settings), LABEL_WIDTH - 2);
+    let label = truncate(&item.label(settings), label_width - 2);
     let label_style = match item.kind() {
         Kind::Disabled => theme.muted(),
         Kind::Button if item == Item::Rescan => theme.accent(),
@@ -132,12 +145,12 @@ fn row(
         Kind::Switch if value == "On" => Span::styled("● On", theme.success()),
         Kind::Switch => Span::styled("○ Off", theme.muted()),
         Kind::Choice => Span::styled(format!("‹ {value} ›"), theme.text()),
-        Kind::Text => Span::styled(value, theme.text()),
-        Kind::Button | Kind::Disabled => Span::styled(value, theme.muted()),
+        Kind::Text => Span::styled(value.to_owned(), theme.text()),
+        Kind::Button | Kind::Disabled => Span::styled(value.to_owned(), theme.muted()),
     };
     let line = Line::from(vec![
         marker,
-        Span::styled(format!("{label:<LABEL_WIDTH$}"), label_style),
+        Span::styled(format!("{label:<label_width$}"), label_style),
         value_span,
     ]);
     if selected {

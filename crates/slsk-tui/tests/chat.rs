@@ -242,3 +242,50 @@ fn r_refreshes_the_room_list() {
     harness.char('r');
     assert_eq!(harness.sent(), vec![Command::RefreshRoomList]);
 }
+
+#[test]
+fn j_opens_the_room_list_to_join_another_room() {
+    let mut harness = joined_room();
+    harness.sent();
+    harness.char('j');
+    harness.type_text("nico");
+    harness.key(KeyCode::Enter);
+    assert_eq!(harness.sent(), vec![Command::JoinRoom("nicotine".into())]);
+}
+
+#[test]
+fn leaving_the_last_room_returns_to_the_room_list() {
+    let mut harness = joined_room();
+    harness.char('l');
+    harness.event(Event::RoomLeft("electronic".into()));
+    harness.sent();
+    harness.type_text("nico");
+    harness.key(KeyCode::Enter);
+    assert!(!harness.app.should_quit());
+    assert_eq!(harness.sent(), vec![Command::JoinRoom("nicotine".into())]);
+}
+
+#[test]
+fn page_up_scrolls_messages_without_changing_room() {
+    let mut harness = joined_room();
+    harness.event(Event::RoomJoined {
+        room: "ambient".into(),
+        members: Vec::new(),
+    });
+    harness.key(KeyCode::PageUp);
+    let screen = harness.render(160, 48);
+    assert!(screen.contains("#electronic"), "{screen}");
+}
+
+#[test]
+fn private_chat_in_a_narrow_terminal() {
+    let mut harness = private_chats();
+    harness.key(KeyCode::F(4));
+    insta::assert_snapshot!(harness.render(80, 24));
+}
+
+#[test]
+fn room_chat_in_a_narrow_terminal() {
+    let mut harness = joined_room();
+    insta::assert_snapshot!(harness.render(80, 24));
+}

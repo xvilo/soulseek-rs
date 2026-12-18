@@ -96,3 +96,9 @@ fn enter_messages_and_b_browses_a_buddy() {
     harness.key(KeyCode::Enter);
     assert!(harness.screen().contains("@erin"));
 }
+
+#[test]
+fn users_in_a_narrow_terminal() {
+    let mut harness = with_people();
+    insta::assert_snapshot!(harness.render(80, 24));
+}

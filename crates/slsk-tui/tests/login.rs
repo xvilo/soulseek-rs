@@ -131,3 +131,60 @@ fn logged_in_elsewhere_returns_to_login_with_explanation() {
     let screen = harness.screen();
     assert!(screen.contains("logged in from somewhere else"), "{screen}");
 }
+
+/// Counts lookups, because each one is a Keychain call that may prompt.
+#[derive(Default)]
+struct CountingStore {
+    lookups: std::sync::atomic::AtomicUsize,
+}
+
+impl CredentialStore for CountingStore {
+    fn password(
+        &self,
+        _: &str,
+    ) -> Result<Option<String>, slsk_config::credentials::CredentialError> {
+        self.lookups
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(None)
+    }
+
+    fn set_password(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<(), slsk_config::credentials::CredentialError> {
+        Ok(())
+    }
+
+    fn delete_password(&self, _: &str) -> Result<(), slsk_config::credentials::CredentialError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_keychain_is_read_once_not_on_every_settings_change() {
+    let detached = slsk_core::Client::detached();
+    let store = Arc::new(CountingStore::default());
+    let (themes, _) = slsk_config::theme::ThemeLibrary::load(std::path::Path::new("/nonexistent"));
+    let mut app = slsk_tui::app::App::new(
+        detached.client,
+        store.clone(),
+        themes,
+        slsk_tui::theme::ColorMode::TrueColor,
+        chrono::FixedOffset::east_opt(0).unwrap(),
+    );
+    for _ in 0..3 {
+        app.handle_event(&Event::SettingsChanged(Box::new(common::settings())));
+    }
+    assert_eq!(store.lookups.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+#[test]
+fn q_quits_from_the_login_buttons_and_the_card_says_how() {
+    let credentials = Arc::new(MemoryStore::default());
+    credentials.set_password("xvilo", "pw").unwrap();
+    let mut harness = Harness::with_credentials(credentials);
+    assert!(harness.screen().contains("Ctrl+C to quit"));
+    harness.char('q');
+    assert!(harness.app.should_quit());
+}

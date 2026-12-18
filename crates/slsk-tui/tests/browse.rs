@@ -144,3 +144,12 @@ fn x_closes_the_browse_tab() {
     harness.char('x');
     assert!(harness.screen().contains("No one browsed yet"));
 }
+
+#[test]
+fn browse_in_a_narrow_terminal() {
+    let mut harness = browsing_bob();
+    for key in [KeyCode::Down, KeyCode::Down, KeyCode::Right, KeyCode::Down] {
+        harness.key(key);
+    }
+    insta::assert_snapshot!(harness.render(80, 24));
+}

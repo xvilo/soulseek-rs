@@ -14,6 +14,9 @@ use crate::widgets::chrome::{self, TabLabel};
 use crate::widgets::input::{self, InputLook};
 use crate::widgets::text::truncate;
 
+/// Narrower than this, the files pane shows only names and sizes.
+const QUALITY_MIN_WIDTH: u16 = 56;
+
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     let theme = app.theme.clone();
     let [header, _, user_input, _, tabs, _, body] = Layout::vertical([
@@ -93,7 +96,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
             let Some(view) = app.browse.view(&current, &state) else {
                 return;
             };
-            let tree_width = (body.width * 2 / 5).max(28).min(body.width);
+            let tree_width = (body.width * 2 / 5).clamp(20, 40).min(body.width);
             let [tree_area, _, files_area] = Layout::horizontal([
                 Constraint::Length(tree_width),
                 Constraint::Length(2),
@@ -153,36 +156,46 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
             let visible = usize::from(files_area.height.saturating_sub(1));
             view.file_selected = view.file_selected.min(files.len() - 1);
             view.file_offset = scroll_offset(view.file_offset, view.file_selected, visible);
+            let show_quality = files_area.width >= QUALITY_MIN_WIDTH;
             let rows = files
                 .iter()
                 .enumerate()
                 .skip(view.file_offset)
                 .take(visible)
                 .map(|(index, file)| {
-                    Row::new(vec![
+                    let mut cells = vec![
                         Cell::from(file.name.clone()).style(theme.text()),
                         Cell::from(format::size(file.size)).style(theme.muted()),
-                        Cell::from(format::quality(&file.attributes)).style(theme.muted()),
-                    ])
-                    .style(row_style(
+                    ];
+                    if show_quality {
+                        cells.push(
+                            Cell::from(format::quality(&file.attributes)).style(theme.muted()),
+                        );
+                    }
+                    Row::new(cells).style(row_style(
                         index == view.file_selected,
                         focus == BrowseFocus::Files,
                         &theme,
                     ))
                 });
-            let header = Row::new(vec!["File", "Size", "Quality"])
-                .style(theme.muted().add_modifier(Modifier::BOLD));
-            frame.render_widget(
-                Table::new(
-                    rows,
-                    [
+            let (titles, widths) = if show_quality {
+                (
+                    vec!["File", "Size", "Quality"],
+                    vec![
                         Constraint::Fill(1),
                         Constraint::Length(9),
                         Constraint::Length(18),
                     ],
                 )
-                .header(header)
-                .column_spacing(1),
+            } else {
+                (
+                    vec!["File", "Size"],
+                    vec![Constraint::Fill(1), Constraint::Length(9)],
+                )
+            };
+            let header = Row::new(titles).style(theme.muted().add_modifier(Modifier::BOLD));
+            frame.render_widget(
+                Table::new(rows, widths).header(header).column_spacing(1),
                 files_area,
             );
         }
