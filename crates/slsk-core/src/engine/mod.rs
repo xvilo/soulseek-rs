@@ -9,6 +9,7 @@ mod chat;
 mod config;
 mod server;
 mod session;
+mod users;
 
 use std::collections::BTreeSet;
 
@@ -24,6 +25,7 @@ use crate::api::{Command, ConnectionState, Event, NoticeLevel};
 pub use config::EngineConfig;
 use server::{LinkEvent, LinkId, ServerLink};
 use session::{Credentials, Phase, Session, login_failure_text};
+use users::UserList;
 
 pub(crate) async fn run(
     paths: Paths,
@@ -63,6 +65,7 @@ async fn sleep_until(at: Option<Instant>) {
 }
 
 struct Engine {
+    paths: Paths,
     config: EngineConfig,
     settings: Settings,
     events: mpsc::UnboundedSender<Event>,
@@ -89,6 +92,7 @@ impl Engine {
         }
         let loaded = Settings::load(paths);
         let engine = Self {
+            paths: paths.clone(),
             config,
             settings: loaded.settings,
             events,
@@ -172,6 +176,19 @@ impl Engine {
                 room,
                 message: text,
             }),
+            Command::WatchUser(username) => self.watch_user(username),
+            // User info comes from the peer, which the peer connections will
+            // handle.
+            Command::GetUserInfo(_) => {}
+            Command::AddBuddy(username) => self.add_to_list(UserList::Buddies, username),
+            Command::RemoveBuddy(username) => self.remove_from_list(UserList::Buddies, &username),
+            Command::BanUser(username) => self.add_to_list(UserList::Banned, username),
+            Command::UnbanUser(username) => self.remove_from_list(UserList::Banned, &username),
+            Command::IgnoreUser(username) => self.add_to_list(UserList::Ignored, username),
+            Command::UnignoreUser(username) => {
+                self.remove_from_list(UserList::Ignored, &username);
+            }
+            Command::UpdateSettings(settings) => self.update_settings(*settings),
             other => tracing::debug!(?other, "command not handled yet"),
         }
     }
@@ -278,6 +295,21 @@ impl Engine {
                     reason: Some("Your account logged in from somewhere else".into()),
                 });
             }
+            FromServer::WatchUserReply { username, stats } => {
+                self.watch_reply_received(username, stats);
+            }
+            FromServer::UserStatusUpdate {
+                username,
+                status,
+                privileged,
+            } => self.emit(Event::UserStatus {
+                username,
+                status,
+                privileged,
+            }),
+            FromServer::UserStatsReply { username, stats } => {
+                self.emit(Event::UserStats { username, stats });
+            }
             FromServer::AdminMessage { message } => self.notice(NoticeLevel::Info, message),
             FromServer::PrivateMessage {
                 id,
@@ -345,10 +377,7 @@ impl Engine {
         let mut users: BTreeSet<String> = self.settings.users.buddies.iter().cloned().collect();
         users.extend(self.watched_users.iter().cloned());
         for username in users {
-            self.send(ToServer::WatchUser {
-                username: username.clone(),
-            });
-            self.send(ToServer::GetUserStatus { username });
+            self.send_watch(username);
         }
     }
 }
