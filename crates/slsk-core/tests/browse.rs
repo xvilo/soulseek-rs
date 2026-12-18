@@ -1,0 +1,289 @@
+mod support;
+
+use std::time::Duration;
+
+use slsk_core::api::{Command, Event};
+use slsk_proto::peer::PeerMessage;
+use slsk_proto::peer_init::PeerInit;
+use slsk_proto::server::FromServer;
+use slsk_proto::types::{ConnectionType, FileAttributes, FileEntry, SharedFolder};
+use support::{FakePeer, FakeServer, PeerStream, TestClient};
+
+fn bobs_folders() -> Vec<SharedFolder> {
+    vec![SharedFolder {
+        path: "Bob\\Jazz".into(),
+        files: vec![FileEntry {
+            name: "take five.mp3".into(),
+            size: 42,
+            attributes: FileAttributes::default(),
+        }],
+    }]
+}
+
+async fn browse_result(client: &mut TestClient) -> Result<Vec<SharedFolder>, String> {
+    client
+        .expect_event(|event| match event {
+            Event::BrowseResult { username, folders } if username == "bob" => {
+                Some(Ok(folders.clone()))
+            }
+            Event::BrowseFailed { username, reason } if username == "bob" => {
+                Some(Err(reason.clone()))
+            }
+            _ => None,
+        })
+        .await
+}
+
+#[tokio::test]
+async fn browsing_connects_directly_when_the_peer_is_reachable() {
+    let (mut server, mut client) = support::logged_in(|_| {}).await;
+    let bob = FakePeer::listen().await;
+
+    client.send(Command::BrowseUser("bob".into()));
+    server.answer_peer_address("bob", bob.port).await;
+    let mut connection = bob.accept().await;
+    assert_eq!(
+        connection.recv_init().await,
+        PeerInit::PeerInit {
+            username: "me".into(),
+            kind: ConnectionType::Peer,
+            token: 0,
+        }
+    );
+    assert_eq!(connection.recv().await, PeerMessage::GetSharedFileList);
+    connection
+        .send(PeerMessage::SharedFileList {
+            folders: bobs_folders(),
+            private_folders: Vec::new(),
+        })
+        .await;
+
+    assert_eq!(browse_result(&mut client).await, Ok(bobs_folders()));
+}
+
+#[tokio::test]
+async fn browsing_works_when_the_peer_connects_back_to_us() {
+    let (mut server, mut client) = support::logged_in(|_| {}).await;
+
+    client.send(Command::BrowseUser("bob".into()));
+    let (token, kind) = server.expect_connect_to_peer("bob").await;
+    assert_eq!(kind, ConnectionType::Peer);
+    server.answer_peer_address("bob", 0).await;
+    let mut connection = PeerStream::connect(client.listen_port).await;
+    connection
+        .send_init(PeerInit::PierceFirewall { token })
+        .await;
+    assert_eq!(connection.recv().await, PeerMessage::GetSharedFileList);
+    connection
+        .send(PeerMessage::SharedFileList {
+            folders: bobs_folders(),
+            private_folders: Vec::new(),
+        })
+        .await;
+
+    assert_eq!(browse_result(&mut client).await, Ok(bobs_folders()));
+}
+
+#[tokio::test]
+async fn browsing_an_unreachable_peer_fails_without_waiting_for_the_timeout() {
+    let mut server = FakeServer::start().await;
+    let config = slsk_core::EngineConfig {
+        peer_connect_timeout: Duration::from_mins(1),
+        peer_request_timeout: Duration::from_mins(1),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    support::log_in(&mut server, &mut client).await;
+
+    client.send(Command::BrowseUser("bob".into()));
+    let (token, _) = server.expect_connect_to_peer("bob").await;
+    server.answer_peer_address("bob", 0).await;
+    server.send(FromServer::CantConnectToPeer { token }).await;
+
+    assert!(browse_result(&mut client).await.is_err());
+}
+
+#[tokio::test]
+async fn browsing_fails_when_the_peer_never_answers() {
+    let mut server = FakeServer::start().await;
+    let config = slsk_core::EngineConfig {
+        peer_request_timeout: Duration::from_millis(100),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    support::log_in(&mut server, &mut client).await;
+    let bob = FakePeer::listen().await;
+
+    client.send(Command::BrowseUser("bob".into()));
+    server.answer_peer_address("bob", bob.port).await;
+    let _silent = bob.accept().await;
+
+    assert!(browse_result(&mut client).await.is_err());
+}
+
+#[tokio::test]
+async fn one_connection_per_user_is_reused() {
+    let (mut server, client) = support::logged_in(|_| {}).await;
+    let bob = FakePeer::listen().await;
+
+    client.send(Command::BrowseUser("bob".into()));
+    server.answer_peer_address("bob", bob.port).await;
+    let mut connection = bob.accept().await;
+    connection.recv_init().await;
+    assert_eq!(connection.recv().await, PeerMessage::GetSharedFileList);
+
+    client.send(Command::GetUserInfo("bob".into()));
+    assert_eq!(connection.recv().await, PeerMessage::UserInfoRequest);
+    bob.assert_no_connection_within(Duration::from_millis(100))
+        .await;
+}
+
+#[tokio::test]
+async fn user_info_is_fetched_from_the_peer() {
+    let (mut server, mut client) = support::logged_in(|_| {}).await;
+    let bob = FakePeer::listen().await;
+
+    client.send(Command::GetUserInfo("bob".into()));
+    server.answer_peer_address("bob", bob.port).await;
+    let mut connection = bob.accept().await;
+    connection.recv_init().await;
+    assert_eq!(connection.recv().await, PeerMessage::UserInfoRequest);
+    connection
+        .send(PeerMessage::UserInfoResponse {
+            description: "hi, I'm bob".into(),
+            picture: Some(vec![1, 2, 3]),
+            total_uploads: 4,
+            queue_size: 7,
+            slots_free: false,
+            upload_permission: Some(1),
+        })
+        .await;
+
+    let info = client
+        .expect_event(|event| match event {
+            Event::UserInfo { username, info } if username == "bob" => Some(info.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(info.description, "hi, I'm bob");
+    assert_eq!(info.picture, Some(vec![1, 2, 3]));
+    assert_eq!((info.upload_slots, info.queue_size), (4, 7));
+    assert!(!info.slots_free);
+}
+
+#[tokio::test]
+async fn peers_can_browse_our_shares() {
+    let (_share_root, music) = support::music_share();
+    let (_server, client) = support::logged_in(|settings| {
+        settings.shares.folders = vec![music];
+    })
+    .await;
+    let mut bob = PeerStream::connect_as(client.listen_port, "bob", ConnectionType::Peer).await;
+
+    bob.send(PeerMessage::GetSharedFileList).await;
+
+    let PeerMessage::SharedFileList { folders, .. } = bob.recv().await else {
+        panic!("expected our file list");
+    };
+    let mut listed: Vec<(String, Vec<String>)> = folders
+        .into_iter()
+        .map(|folder| {
+            let names = folder.files.into_iter().map(|file| file.name).collect();
+            (folder.path, names)
+        })
+        .collect();
+    listed.sort();
+    assert_eq!(
+        listed,
+        [
+            ("Music".to_owned(), Vec::new()),
+            (
+                "Music\\Album".to_owned(),
+                vec!["ambient one.mp3".to_owned(), "other.flac".to_owned()]
+            ),
+            (
+                "Music\\Loose".to_owned(),
+                vec!["ambient two.mp3".to_owned()]
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn peers_can_ask_for_one_folder() {
+    let (_share_root, music) = support::music_share();
+    let (_server, client) = support::logged_in(|settings| {
+        settings.shares.folders = vec![music];
+    })
+    .await;
+    let mut bob = PeerStream::connect_as(client.listen_port, "bob", ConnectionType::Peer).await;
+
+    bob.send(PeerMessage::FolderContentsRequest {
+        token: 5,
+        folder: "Music\\Loose".into(),
+    })
+    .await;
+
+    let PeerMessage::FolderContentsResponse {
+        token,
+        folder,
+        folders,
+    } = bob.recv().await
+    else {
+        panic!("expected the folder contents");
+    };
+    assert_eq!((token, folder.as_str()), (5, "Music\\Loose"));
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].files[0].name, "ambient two.mp3");
+}
+
+#[tokio::test]
+async fn banned_users_see_no_files_and_no_user_info() {
+    let (_share_root, music) = support::music_share();
+    let (_server, client) = support::logged_in(|settings| {
+        settings.shares.folders = vec![music];
+        settings.users.banned = vec!["mallory".into()];
+    })
+    .await;
+    let mut mallory =
+        PeerStream::connect_as(client.listen_port, "mallory", ConnectionType::Peer).await;
+
+    mallory.send(PeerMessage::UserInfoRequest).await;
+    mallory.send(PeerMessage::GetSharedFileList).await;
+
+    assert_eq!(
+        mallory.recv().await,
+        PeerMessage::SharedFileList {
+            folders: Vec::new(),
+            private_folders: Vec::new(),
+        }
+    );
+}
+
+#[tokio::test]
+async fn peers_get_our_user_info() {
+    let picture_dir = tempfile::tempdir().unwrap();
+    let picture = picture_dir.path().join("me.png");
+    std::fs::write(&picture, [9, 8, 7]).unwrap();
+    let (_server, client) = support::logged_in(|settings| {
+        settings.profile.description = "Ambient collector".into();
+        settings.profile.picture = Some(picture);
+        settings.limits.upload_slots = 4;
+    })
+    .await;
+    let mut bob = PeerStream::connect_as(client.listen_port, "bob", ConnectionType::Peer).await;
+
+    bob.send(PeerMessage::UserInfoRequest).await;
+
+    assert_eq!(
+        bob.recv().await,
+        PeerMessage::UserInfoResponse {
+            description: "Ambient collector".into(),
+            picture: Some(vec![9, 8, 7]),
+            total_uploads: 4,
+            queue_size: 0,
+            slots_free: true,
+            upload_permission: Some(1),
+        }
+    );
+}

@@ -169,3 +169,19 @@ pub async fn log_in(server: &mut FakeServer, client: &mut TestClient) {
         .await;
     assert!(matches!(state, ConnectionState::LoggedIn { .. }));
 }
+
+/// A folder named `Music` to share, holding
+/// `Album\ambient one.mp3`, `Album\other.flac` and `Loose\ambient two.mp3`.
+pub fn music_share() -> (TempDir, std::path::PathBuf) {
+    let root = tempfile::tempdir().unwrap();
+    let music = root.path().join("Music");
+    for (folder, file) in [
+        ("Album", "ambient one.mp3"),
+        ("Album", "other.flac"),
+        ("Loose", "ambient two.mp3"),
+    ] {
+        std::fs::create_dir_all(music.join(folder)).unwrap();
+        std::fs::write(music.join(folder).join(file), b"not really audio").unwrap();
+    }
+    (root, music)
+}
