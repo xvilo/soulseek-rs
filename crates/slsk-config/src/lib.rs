@@ -2,3 +2,5 @@
 //! password, and the lock that keeps two copies from running at once.
 
 pub mod paths;
+pub mod settings;
+pub mod theme;
