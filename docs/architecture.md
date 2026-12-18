@@ -21,12 +21,14 @@ An arrow means "depends on". Dependencies only point down. The diagram leaves ou
 
 | Crate | What it owns |
 |---|---|
-| `slsk-proto` | Encoding and decoding every message. It never opens a socket. |
-| `slsk-config` | `settings.toml`, themes and their live reload, the keychain, the folder paths, and the lock that keeps a second copy from starting. |
-| `slsk-shares` | Scanning shared folders, the word index that answers searches, browse listings, mapping a requested path back to a file on disk, and the scan cache. It's synchronous and has no networking. |
-| `slsk-core` | The engine: the server connection, peer connections, the listening port, port mapping, searches, transfers and the distributed network. Its public API is `Client`, `Command`, `Event` and `AppState`. |
-| `slsk-tui` | The terminal app, on ratatui and crossterm. |
-| `slsk-gui` | The desktop app, on GPUI and gpui-component. |
+| `slsk-proto` | Message types, encoding and decoding |
+| `slsk-config` | `settings.toml`, themes and their reload, the keychain, folder paths, the single-copy lock |
+| `slsk-shares` | Scanning shared folders, the search index, browse listings, resolving requested paths, the scan cache |
+| `slsk-core` | Server and peer connections, the listening port, port mapping, searches, transfers, the distributed network |
+| `slsk-tui` | The terminal app (ratatui, crossterm) |
+| `slsk-gui` | The desktop app (GPUI, gpui-component) |
+
+`slsk-proto` and `slsk-shares` do no networking, and `slsk-shares` is synchronous, so the engine calls it from blocking tasks. The public API of `slsk-core` is `Client`, `Command`, `Event` and `AppState`.
 
 ## The engine and the front-ends
 
@@ -34,10 +36,7 @@ A front-end calls `Client::start` (`crates/slsk-core/src/client.rs`). That start
 
 The engine has its own thread so that neither front-end needs an async runtime. The terminal app runs a plain loop that polls the keyboard and the receiver every 50 ms (`crates/slsk-tui/src/main.rs`). The desktop app reads events on GPUI's executor (`SeekApp::pump_events` in `crates/slsk-gui/src/app.rs`). Front-ends never open a socket or write to the downloads folder. Anything they want done is a `Command`, so whatever the engine can do is open to both apps.
 
-Inside the thread, `engine::run` (`crates/slsk-core/src/engine/mod.rs`) is one loop that waits on front-end commands, server messages, news from background tasks, the reconnect timer and a keepalive tick. All engine state lives in the `Engine` struct, so the handlers are plain methods with no locks. Work that would block the loop runs elsewhere and reports back through an inbox channel as a `Background` value (`engine/inbox.rs`):
-
-- each socket has a task that reads and writes it (`ServerLink` in `engine/server.rs`, `PeerConnection` in `engine/peer_connection.rs`, file transfers in `engine/transfers/file_stream.rs`);
-- share scans and index lookups run on tokio's blocking pool (`engine/shares.rs`).
+Inside the thread, `engine::run` (`crates/slsk-core/src/engine/mod.rs`) is one loop that waits on front-end commands, server messages, news from background tasks, the reconnect timer and a keepalive tick. All engine state lives in the `Engine` struct, so the handlers are plain methods with no locks. Work that would block the loop runs elsewhere and reports back through an inbox channel as a `Background` value (`engine/inbox.rs`). Each socket has a task that reads and writes it (`ServerLink` in `engine/server.rs`, `PeerConnection` in `engine/peer_connection.rs`, file transfers in `engine/transfers/file_stream.rs`), and share scans and index lookups run on tokio's blocking pool (`engine/shares.rs`).
 
 Each piece of news carries the id of the connection or transfer attempt it belongs to, so news from a connection that has since closed, or a transfer that was paused, is ignored.
 
@@ -78,7 +77,7 @@ Tests: `results_arrive_from_a_peer_that_connects_to_us` and `results_arrive_when
 1. `Command::Download` names a peer and a `RemoteFile`. `Engine::download` (`engine/transfers/downloads.rs`) works out where the file will go (`download_destination` in `engine/transfers/local_path.rs`) and where the partial file lives (`incomplete_path`). It sends `Event::TransferUpdated` with the transfer queued, and asks the peer to queue the file with [`PeerMessage::QueueUpload`](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#queueupload).
 2. `Engine::send_to_peer` (`engine/peers.rs`) sends on the open `P` connection to that peer, or holds the message and opens one as described under [Connection kinds](#connection-kinds).
 3. When an upload slot frees up, the peer offers the file with [`PeerMessage::TransferRequest`](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#transferrequest). `Engine::transfer_message` (`engine/files.rs`) passes it to `Engine::download_offered`, which accepts with `PeerMessage::TransferResponse` and marks the transfer as connecting.
-4. The peer opens an `F` connection to us, directly or through `PierceFirewall`. `Engine::incoming_file_connection` reads the 4-byte transfer token from it on a separate task, then `Engine::download_connection_ready` matches the token to the transfer and starts `receive_file` (`engine/transfers/file_stream.rs`).
+4. An `F` connection opens between us. Usually the peer connects to our listening port with `PeerInit`. If it can't reach us, the server passes its request on and `Engine::connect_back` opens the connection to the peer with `PierceFirewall`. Either way, the uploader sends its transfer token first. `Engine::incoming_file_connection` reads the 4-byte transfer token from it on a separate task, then `Engine::download_connection_ready` matches the token to the transfer and starts `receive_file` (`engine/transfers/file_stream.rs`).
 5. `receive_file` opens the partial file in the incomplete folder and sends its length as the [file offset](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#fileoffset), so a download that stopped halfway continues from there. The peer sends the rest of the bytes. Progress goes back to the engine as `TransferNews`, which `Engine::handle_transfer_news` turns into `TransferUpdated` events.
 6. After the last byte, `move_into_place` renames the partial file into the downloads folder. If the folders are on different disks it copies the file and deletes the partial one instead. If the name is taken, `free_name` picks `name (1).ext`.
 7. `Engine::download_finished` marks the transfer completed. A failure puts the download back in the queue and asks the peer again after a pause, up to a retry limit.
