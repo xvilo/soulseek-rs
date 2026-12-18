@@ -153,6 +153,9 @@ The README is a short what/why/how with links into `docs/`.
 
 - **Share indexing moved into its own crate, `slsk-shares`.** It has no networking, so it's easier to test on its own, and it could be built in parallel with the engine. The engine calls it from a blocking task.
 - **Settings and themes (`slsk-config`) were built before the engine,** because the engine reads ports, folders and limits from it.
+- **Events go to one front-end over an unbounded `mpsc` channel, not a broadcast channel.** Only one front-end runs at a time, so a broadcast channel would add lag handling for no reader.
+- **Transfer tests use a fake server and scripted fake peers** (`crates/slsk-core/tests/support/fake_peer.rs`) instead of two full in-process clients. A fake peer can send exactly the bytes a test needs, including broken ones. The real-network check under Verification covers two real clients.
+- **The repo has a GitHub remote** (`github.com/xvilo/soulseek-rs`), and `main` is pushed to it.
 
 ## Left to the builder
 

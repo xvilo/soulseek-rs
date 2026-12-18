@@ -272,7 +272,7 @@ fn network(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
             app,
             "Listening port",
             Field::ListenPort,
-            Some("Other users connect to you on this port. Changes apply after reconnecting."),
+            Some("Other users connect to you on this port. Changes apply right away."),
         ))
         .child(switch_row(
             "port-mapping",
