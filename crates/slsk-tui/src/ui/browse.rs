@@ -75,8 +75,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         tabs,
     );
 
-    let state = app.state.browses[&current].clone();
-    match &state {
+    let state = &app.state.browses[&current];
+    match state {
         BrowseState::Loading => chrome::empty(
             frame,
             body,
@@ -93,7 +93,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         ),
         BrowseState::Loaded(folders) => {
             let focus = app.browse.focus;
-            let Some(view) = app.browse.view(&current, &state) else {
+            let Some(view) = app.browse.view(&current, state) else {
                 return;
             };
             let tree_width = (body.width * 2 / 5).clamp(20, 40).min(body.width);

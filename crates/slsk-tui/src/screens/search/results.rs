@@ -2,6 +2,7 @@
 //! filtered, sorted, then grouped by user and folder.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 use slsk_core::api::SearchResult;
 
@@ -132,14 +133,11 @@ pub fn row_key<'a>(row: &Row, results: &'a [SearchResult]) -> RowKey<'a> {
     }
 }
 
+/// One user's results: each folder's result indexes, in the order the
+/// folders first appear.
 struct UserGroup<'a> {
-    name: &'a str,
-    folders: Vec<FolderGroup<'a>>,
-}
-
-struct FolderGroup<'a> {
-    path: &'a str,
-    files: Vec<usize>,
+    folders: Vec<Vec<usize>>,
+    folder_positions: HashMap<&'a str, usize>,
 }
 
 /// The order of groups follows the order of their best file under the
@@ -159,32 +157,30 @@ pub fn build_rows(results: &[SearchResult], filters: &Filters, sort: Sort) -> Ve
     });
 
     let mut users: Vec<UserGroup> = Vec::new();
+    let mut user_positions: HashMap<&str, usize> = HashMap::new();
     for index in indexes {
         let result = &results[index];
-        let user_position = users
-            .iter()
-            .position(|user| user.name == result.username)
-            .unwrap_or_else(|| {
+        let user_position = *user_positions
+            .entry(result.username.as_str())
+            .or_insert_with(|| {
                 users.push(UserGroup {
-                    name: &result.username,
                     folders: Vec::new(),
+                    folder_positions: HashMap::new(),
                 });
                 users.len() - 1
             });
-        let folders = &mut users[user_position].folders;
+        let user = &mut users[user_position];
         let path = result.file.folder();
-        match folders.iter_mut().find(|folder| folder.path == path) {
-            Some(folder) => folder.files.push(index),
-            None => folders.push(FolderGroup {
-                path,
-                files: vec![index],
-            }),
-        }
+        let folder_position = *user.folder_positions.entry(path).or_insert_with(|| {
+            user.folders.push(Vec::new());
+            user.folders.len() - 1
+        });
+        user.folders[folder_position].push(index);
     }
 
     let mut rows = Vec::new();
     for user in users {
-        for FolderGroup { files, .. } in user.folders {
+        for files in user.folders {
             rows.push(Row::Folder {
                 first: files[0],
                 file_count: files.len(),

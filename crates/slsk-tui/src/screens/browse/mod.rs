@@ -197,17 +197,16 @@ impl BrowseScreen {
             }
             _ => {}
         }
-        let Some(BrowseState::Loaded(folders)) = cx.state.browses.get(&username) else {
+        let Some(state @ BrowseState::Loaded(folders)) = cx.state.browses.get(&username) else {
             return;
         };
-        let folders = folders.clone();
         let mut focus = self.focus;
-        let Some(view) = self.view(&username, &BrowseState::Loaded(folders.clone())) else {
+        let Some(view) = self.view(&username, state) else {
             return;
         };
         let command = match focus {
             BrowseFocus::Tree => tree_key(view, key, &username, &mut focus),
-            BrowseFocus::Files => files_key(view, key, &username, &folders),
+            BrowseFocus::Files => files_key(view, key, &username, folders),
             BrowseFocus::User => None,
         };
         self.focus = match (key.code, focus) {
