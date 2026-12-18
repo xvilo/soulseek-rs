@@ -289,6 +289,35 @@ async fn joined_rooms_are_rejoined_after_a_reconnect() {
 }
 
 #[tokio::test]
+async fn joined_rooms_are_rejoined_after_logging_in_again() {
+    let (mut server, mut client) = support::logged_in(|_| {}).await;
+    client.send(Command::JoinRoom("lounge".into()));
+    server
+        .expect(|message| matches!(message, ToServer::JoinRoom { .. }).then_some(()))
+        .await;
+    server
+        .send(FromServer::RoomJoined {
+            room: "lounge".into(),
+            users: Vec::new(),
+            owner: None,
+            operators: Vec::new(),
+        })
+        .await;
+    client
+        .expect_event(|event| matches!(event, Event::RoomJoined { .. }).then_some(()))
+        .await;
+
+    client.send(Command::Disconnect);
+    support::log_in(&mut server, &mut client).await;
+    server
+        .expect_message(ToServer::JoinRoom {
+            room: "lounge".into(),
+            private: false,
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn chatting_while_offline_warns() {
     let server = FakeServer::start().await;
     let mut client = TestClient::start(&server).await;

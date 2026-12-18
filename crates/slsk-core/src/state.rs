@@ -161,6 +161,16 @@ impl AppState {
                 if *connection == ConnectionState::Connecting {
                     self.logged_in_elsewhere = false;
                 }
+                // Offline we are in no room. The tabs and their chat stay;
+                // rejoining after the next login fills the members again.
+                if matches!(
+                    connection,
+                    ConnectionState::Disconnected { .. } | ConnectionState::Reconnecting { .. }
+                ) {
+                    for room in self.rooms.values_mut() {
+                        room.members.clear();
+                    }
+                }
                 self.connection = connection.clone();
             }
             Event::LoggedInElsewhere => self.logged_in_elsewhere = true,
@@ -432,6 +442,29 @@ mod tests {
         state.close_browse("erin");
         assert!(state.private_chats.is_empty(), "{:?}", state.private_chats);
         assert!(state.browses.is_empty(), "{:?}", state.browses);
+    }
+
+    #[test]
+    fn losing_the_connection_empties_rooms_but_keeps_their_chat() {
+        let mut state = AppState::default();
+        state.apply(&Event::RoomJoined {
+            room: "nicotine".into(),
+            members: vec![RoomMember {
+                username: "carol".into(),
+                status: UserStatus::Online,
+                stats: UserStats::default(),
+            }],
+        });
+        state.apply(&Event::RoomMessage {
+            room: "nicotine".into(),
+            line: line("carol", "hi", true),
+        });
+        state.apply(&Event::Connection(ConnectionState::Disconnected {
+            reason: None,
+        }));
+        let room = &state.rooms["nicotine"];
+        assert!(room.members.is_empty(), "{:?}", room.members);
+        assert_eq!(room.messages.len(), 1);
     }
 
     #[test]

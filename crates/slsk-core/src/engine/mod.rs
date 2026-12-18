@@ -115,8 +115,8 @@ struct Engine {
     next_link_id: LinkId,
     session: Session,
     reconnect_at: Option<Instant>,
-    /// Rooms and users from this session, joined and watched again after
-    /// an automatic reconnect.
+    /// Rooms joined, rejoined after any login until left, and users
+    /// watched this session, watched again after an automatic reconnect.
     joined_rooms: BTreeSet<String>,
     watched_users: BTreeSet<String>,
     inbox: mpsc::UnboundedSender<Background>,
@@ -228,7 +228,6 @@ impl Engine {
     fn handle_command(&mut self, command: Command) {
         match command {
             Command::Connect { username, password } => {
-                self.joined_rooms.clear();
                 self.watched_users.clear();
                 self.session.start_login(Credentials { username, password });
                 self.open_connection();
