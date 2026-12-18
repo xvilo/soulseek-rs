@@ -234,3 +234,21 @@ async fn old_style_download_requests_are_queued() {
     );
     expect_offer(&mut bob, ONE).await;
 }
+
+#[tokio::test]
+async fn removing_a_queued_upload_tells_the_downloader() {
+    let (_share, _server, mut client) = sharing(|settings| settings.limits.upload_slots = 1).await;
+    let mut bob = queue_from(&client, "bob", ONE).await;
+    expect_offer(&mut bob, ONE).await;
+    let mut carol = queue_from(&client, "carol", TWO).await;
+    let queued = upload_update(&mut client, |t| t.username == "carol").await;
+
+    client.send(slsk_core::api::Command::RemoveTransfer(queued.id));
+    assert_eq!(
+        carol.recv().await,
+        PeerMessage::UploadDenied {
+            filename: TWO.into(),
+            reason: "Cancelled".into(),
+        }
+    );
+}
