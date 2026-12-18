@@ -159,7 +159,7 @@ fn status_line(app: &SeekApp) -> AnyElement {
         state,
         ConnectionState::Connecting | ConnectionState::Reconnecting { .. }
     );
-    let indicator = if pulsing && !theme.reduce_motion {
+    let indicator = if pulsing {
         div()
             .child(indicator)
             .with_animation(

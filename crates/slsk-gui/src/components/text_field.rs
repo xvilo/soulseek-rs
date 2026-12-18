@@ -7,7 +7,7 @@ pub fn text_field(input: &Entity<InputState>, theme: &SeekTheme) -> impl IntoEle
     div()
         .w_full()
         .text_size(theme.text.body)
-        .child(Input::new(input))
+        .child(Input::new(input).bg(theme.colors.surface))
 }
 
 /// A label above an input, with an error under it when the value was refused.

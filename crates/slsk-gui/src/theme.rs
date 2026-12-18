@@ -2,6 +2,7 @@
 //! sizes GPUI draws with.
 
 use gpui::{App, Hsla, Pixels, Rgba, px};
+use gpui_base::{ReduceMotionPreference, set_reduce_motion_preference};
 use gpui_component::theme::{Theme as ComponentTheme, ThemeMode};
 use slsk_config::resolved::ResolvedTheme;
 use slsk_config::settings::Appearance;
@@ -113,6 +114,15 @@ impl SeekTheme {
 /// gpui-component draws inputs, sliders and switches from its own global
 /// theme, so our colours are copied into it whenever ours change.
 pub fn apply_to_components(theme: &SeekTheme, cx: &mut App) {
+    // Every GPUI and gpui-component animation checks this one flag. When the
+    // setting is off, the macOS accessibility preference still applies.
+    let motion = if theme.reduce_motion {
+        ReduceMotionPreference::Reduce
+    } else {
+        ReduceMotionPreference::System
+    };
+    set_reduce_motion_preference(motion, cx);
+
     let mode = if theme.is_dark {
         ThemeMode::Dark
     } else {
@@ -136,7 +146,7 @@ pub fn apply_to_components(theme: &SeekTheme, cx: &mut App) {
         colors.input = c.border;
         colors.ring = c.accent;
         colors.caret = c.accent;
-        colors.selection = c.accent.opacity(0.35);
+        colors.selection = c.selection;
         colors.primary = c.accent;
         colors.primary_hover = c.accent.opacity(0.9);
         colors.primary_active = c.accent.opacity(0.8);

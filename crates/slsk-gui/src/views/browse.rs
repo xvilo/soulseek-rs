@@ -68,8 +68,9 @@ pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
             app,
         );
     };
+    let theme = app.theme.clone();
     let folders = match app.state.browses.get(&username) {
-        Some(BrowseState::Loaded(folders)) => folders.clone(),
+        Some(BrowseState::Loaded(folders)) => folders,
         Some(BrowseState::Failed(reason)) => {
             return empty_state("Couldn't open these shares", reason, app);
         }
@@ -81,14 +82,16 @@ pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
             );
         }
     };
-    let theme = app.theme.clone();
-    let user_for_expand = folders.clone();
+    let expand_user = username.clone();
     let top = header(format!("{username}'s files"), app)
         .child(div().flex_1())
         .child(
             button("expand-all", "Expand all", Variant::Ghost, &theme).on_click(cx.listener(
                 move |app, _, _, cx| {
-                    app.ui.browse_expanded = all_paths(&user_for_expand);
+                    if let Some(BrowseState::Loaded(folders)) = app.state.browses.get(&expand_user)
+                    {
+                        app.ui.browse_expanded = all_paths(folders);
+                    }
                     cx.notify();
                 },
             )),
@@ -109,8 +112,8 @@ pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .child(folder_tree(app, &folders, cx))
-                .child(file_list(app, &username, &folders, cx)),
+                .child(folder_tree(app, folders, cx))
+                .child(file_list(app, &username, folders, cx)),
         )
         .into_any_element()
 }

@@ -272,6 +272,7 @@ impl SeekApp {
                     for event in &batch {
                         app.handle_event(event, window, cx);
                     }
+                    app.refresh_searches_answered_in(&batch);
                     cx.notify();
                 });
                 if applied.is_err() {
@@ -341,7 +342,6 @@ impl SeekApp {
             Event::Connection(ConnectionState::LoggedIn { .. }) if !was_logged_in => {
                 self.ui.has_logged_in = true;
             }
-            Event::SearchResults { id, .. } => self.refresh_search_rows(*id),
             Event::PrivateMessage { username, .. } => {
                 if self.ui.section == Section::Chat
                     && self.ui.active_chat.as_ref() == Some(username)
@@ -374,6 +374,21 @@ impl SeekApp {
         }
         if let Ok(Some(password)) = self.credentials.password(username) {
             Inputs::set(&self.inputs.login_password, &password, window, cx);
+        }
+    }
+
+    /// Regrouping is the costly part of a search answer, so it runs once per
+    /// batch of events rather than once per event.
+    fn refresh_searches_answered_in(&mut self, batch: &[Event]) {
+        let answered: BTreeSet<SearchId> = batch
+            .iter()
+            .filter_map(|event| match event {
+                Event::SearchResults { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        for id in answered {
+            self.refresh_search_rows(id);
         }
     }
 
@@ -471,6 +486,8 @@ impl SeekApp {
         self.ui.active_search = Some(id);
         self.ui.section = Section::Search;
         Inputs::set(&self.inputs.search_query, "", window, cx);
+        self.inputs
+            .show_filters(&SearchFilters::default(), window, cx);
         cx.notify();
     }
 

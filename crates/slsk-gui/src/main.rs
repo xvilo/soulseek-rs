@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::{
     App, AppContext, Bounds, Context, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, TaskExt, TitlebarOptions, Window, WindowBounds,
+    StatefulInteractiveElement, Styled, TaskExt as _, TitlebarOptions, Window, WindowBounds,
     WindowOptions, div, point, px, size,
 };
 use gpui_component::Root;
@@ -75,11 +75,17 @@ fn main() {
                 window_min_size: Some(size(px(900.0), px(560.0))),
                 ..WindowOptions::default()
             };
-            cx.open_window(options, |window, cx| {
+            let opened = cx.open_window(options, |window, cx| {
                 let app = SeekApp::new_entity(startup, window, cx);
                 cx.new(|cx| Root::new(app, window, cx))
+            });
+            cx.spawn(async move |_| {
+                if let Err(error) = opened.await {
+                    eprintln!("Seek could not open its window: {error:#}");
+                    std::process::exit(1);
+                }
             })
-            .detach_and_log_err(cx);
+            .detach();
             cx.activate(true);
         });
     drop(lock);

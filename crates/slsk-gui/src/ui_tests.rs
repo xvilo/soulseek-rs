@@ -123,6 +123,11 @@ fn settings_changed_event_changes_the_theme(cx: &mut TestAppContext) {
         (theme.mode, theme.colors.background)
     });
     assert_eq!(mode, ThemeMode::Light);
+
+    let mut settings = Settings::default();
+    settings.appearance.reduce_motion = true;
+    h.send(Event::SettingsChanged(Box::new(settings)));
+    assert!(h.cx.update(|_, cx| cx.reduce_motion()));
     assert_eq!(background, gpui::rgb(0x00ff_ffff).into());
 }
 

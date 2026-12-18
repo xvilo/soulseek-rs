@@ -416,10 +416,9 @@ fn user_row(
     let browse_name = username.to_owned();
     let message_name = username.to_owned();
     base_row(index, theme)
-        .mt(theme.unit)
         .bg(c.surface.opacity(0.5))
-        .rounded(theme.radius)
-        .mx(theme.unit * 1.5)
+        .border_t_1()
+        .border_color(c.border)
         .on_mouse_down(
             MouseButton::Right,
             on_right_click(user_actions(username), cx),

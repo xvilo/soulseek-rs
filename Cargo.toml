@@ -36,6 +36,7 @@ postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
 gpui-component = "=1.0.0"
+gpui-base = "=1.0.0"
 jiff = "1"
 gpui-kit-assets = { version = "=1.0.0", features = ["bundled"] }
 

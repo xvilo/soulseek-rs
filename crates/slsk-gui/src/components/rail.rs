@@ -127,3 +127,20 @@ pub fn rail(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
     }
     column.child(div().h(px(12.0)))
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::AssetSource;
+    use gpui_kit_assets::AllAssets;
+
+    use super::*;
+
+    #[test]
+    fn every_section_icon_is_bundled() {
+        for section in Section::ALL {
+            let path = section_icon(section).path();
+            let svg = AllAssets.load(&path).unwrap();
+            assert!(svg.is_some_and(|bytes| !bytes.is_empty()), "{path}");
+        }
+    }
+}
