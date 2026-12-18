@@ -60,12 +60,14 @@ One set of theme tokens drives both the GUI and the TUI. The TUI maps the tokens
 
 ## Architecture
 
-A Cargo workspace with five crates. Dependencies only point down the list.
+A Cargo workspace with six crates. Dependencies only point down the list.
 
 ```
 crates/
   slsk-proto/   Wire format only: message types, encode/decode, zlib payloads. No I/O, no async.
   slsk-config/  Settings + theme model (serde/TOML), paths (directories crate), keychain (keyring crate).
+  slsk-shares/  Shared folders: scanning, the word index, answering searches and browse
+                requests, resolving requested paths. Synchronous, no networking.
   slsk-core/    Async engine (tokio): server conn, peer conns (P/F/D), listener, NAT pierce,
                 distributed network, search, transfers, shares index, persistence.
                 Public API: `Client` handle → send `Command`s, subscribe to `Event`s,
@@ -146,6 +148,11 @@ The README is a short what/why/how with links into `docs/`.
 - **Port reachability:** automatic UPnP/NAT-PMP port mapping (`igd-next`), on by default and switchable in Settings. The status bar shows whether the port is reachable.
 - **Git remote:** none for now; work stays local on `main`. The CI workflow is written, but its checks are run locally until a remote exists.
 - **Real-server testing:** the user provides login details when the time comes. Nicotine+ on a second account acts as the remote peer for share tests.
+
+## Changes during the build
+
+- **Share indexing moved into its own crate, `slsk-shares`.** It has no networking, so it's easier to test on its own, and it could be built in parallel with the engine. The engine calls it from a blocking task.
+- **Settings and themes (`slsk-config`) were built before the engine,** because the engine reads ports, folders and limits from it.
 
 ## Left to the builder
 
