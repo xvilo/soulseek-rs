@@ -106,6 +106,16 @@ pub enum PeerMessage {
 }
 
 impl PeerMessage {
+    /// Shared file lists and folder contents, which a peer only sends when
+    /// asked for them.
+    #[must_use]
+    pub fn is_requested_file_list(code: u32) -> bool {
+        matches!(
+            code,
+            code::SHARED_FILE_LIST | code::FOLDER_CONTENTS_RESPONSE
+        )
+    }
+
     fn is_compressed(code: u32) -> bool {
         Self::max_inflated_len(code).is_some()
     }

@@ -2,6 +2,8 @@
 //! it writes the frames the engine queues and reports every decoded message,
 //! and the end of the connection, back to the engine.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bytes::BytesMut;
@@ -42,10 +44,35 @@ pub(super) enum PeerEvent {
     },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct ConnectionLimits {
     pub idle_timeout: Duration,
     pub max_message_len: usize,
+    pub expected_lists: ExpectedLists,
+}
+
+/// The users we asked for a file list or folder contents, and until when
+/// their answer is welcome. Connection tasks check it before decoding a
+/// list, because decoding a large one is expensive and a list nobody asked
+/// for would be thrown away anyway.
+#[derive(Clone, Default)]
+pub(super) struct ExpectedLists(Arc<Mutex<HashMap<String, Instant>>>);
+
+impl ExpectedLists {
+    pub fn expect(&self, username: &str, until: Instant) {
+        let mut expected = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        expected.retain(|_, deadline| *deadline > now);
+        let deadline = expected.entry(username.to_owned()).or_insert(until);
+        *deadline = (*deadline).max(until);
+    }
+
+    fn is_expected(&self, username: &str) -> bool {
+        let expected = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        expected
+            .get(username)
+            .is_some_and(|deadline| *deadline > Instant::now())
+    }
 }
 
 pub(super) struct PeerConnection {
@@ -68,8 +95,9 @@ impl PeerConnection {
         events: mpsc::UnboundedSender<Background>,
     ) -> Self {
         let (outgoing, queued) = mpsc::unbounded_channel();
+        let peer = username.clone();
         let task = tokio::spawn(async move {
-            let reason = run_connection(id, kind, stream, limits, queued, &events).await;
+            let reason = run_connection(id, &peer, kind, stream, limits, queued, &events).await;
             let _ = events.send(Background::Peer(PeerEvent::Closed {
                 connection: id,
                 reason,
@@ -103,6 +131,7 @@ impl Drop for PeerConnection {
 /// Returns why the connection ended.
 async fn run_connection(
     id: ConnectionId,
+    username: &str,
     kind: ConnectionKind,
     stream: TcpStream,
     limits: ConnectionLimits,
@@ -121,7 +150,7 @@ async fn run_connection(
                     Ok(_) => {}
                     Err(err) => return format!("Lost the connection: {err}"),
                 }
-                match drain_messages(id, kind, &mut buffer, limits.max_message_len) {
+                match drain_messages(id, username, kind, &mut buffer, &limits) {
                     Ok(messages) => {
                         for message in messages {
                             let _ = events.send(Background::Peer(message));
@@ -160,13 +189,14 @@ async fn write_frame(
 /// decode means the peer is broken or hostile, so it ends the connection.
 fn drain_messages(
     id: ConnectionId,
+    username: &str,
     kind: ConnectionKind,
     buffer: &mut BytesMut,
-    max_message_len: usize,
+    limits: &ConnectionLimits,
 ) -> Result<Vec<PeerEvent>, String> {
     let mut messages = Vec::new();
     loop {
-        if declared_length(buffer).is_some_and(|length| length > max_message_len) {
+        if declared_length(buffer).is_some_and(|length| length > limits.max_message_len) {
             return Err("The peer sent a message that is too large".into());
         }
         let width = match kind {
@@ -179,6 +209,13 @@ fn drain_messages(
             return Ok(messages);
         };
         let event = match kind {
+            ConnectionKind::Peer
+                if PeerMessage::is_requested_file_list(frame.code)
+                    && !limits.expected_lists.is_expected(username) =>
+            {
+                tracing::debug!(%username, code = frame.code, "dropped a file list we did not ask for");
+                continue;
+            }
             ConnectionKind::Peer => {
                 PeerMessage::decode(frame.code, &frame.payload).map(|message| PeerEvent::Message {
                     connection: id,
@@ -210,6 +247,14 @@ fn declared_length(buffer: &[u8]) -> Option<usize> {
 mod tests {
     use super::*;
 
+    fn limits(max_message_len: usize) -> ConnectionLimits {
+        ConnectionLimits {
+            idle_timeout: Duration::from_secs(1),
+            max_message_len,
+            expected_lists: ExpectedLists::default(),
+        }
+    }
+
     #[test]
     fn complete_messages_are_taken_and_partial_ones_kept() {
         let mut buffer = BytesMut::new();
@@ -217,7 +262,8 @@ mod tests {
         let second = PeerMessage::GetSharedFileList.to_frame();
         buffer.extend_from_slice(&second[..5]);
 
-        let messages = drain_messages(1, ConnectionKind::Peer, &mut buffer, 1024).unwrap();
+        let messages =
+            drain_messages(1, "bob", ConnectionKind::Peer, &mut buffer, &limits(1024)).unwrap();
         assert!(matches!(
             messages[..],
             [PeerEvent::Message {
@@ -231,19 +277,30 @@ mod tests {
     #[test]
     fn a_message_over_the_limit_is_refused_before_it_arrives() {
         let mut buffer = BytesMut::from(&2048_u32.to_le_bytes()[..]);
-        assert!(drain_messages(1, ConnectionKind::Peer, &mut buffer, 1024).is_err());
+        assert!(
+            drain_messages(1, "bob", ConnectionKind::Peer, &mut buffer, &limits(1024)).is_err()
+        );
     }
 
     #[test]
     fn an_unreadable_message_ends_the_connection() {
         let mut buffer = BytesMut::from(&[5, 0, 0, 0, 9, 0, 0, 0, 1][..]);
-        assert!(drain_messages(1, ConnectionKind::Peer, &mut buffer, 1024).is_err());
+        assert!(
+            drain_messages(1, "bob", ConnectionKind::Peer, &mut buffer, &limits(1024)).is_err()
+        );
     }
 
     #[test]
     fn distributed_connections_use_one_byte_codes() {
         let mut buffer = BytesMut::from(&DistributedMessage::Ping.to_frame()[..]);
-        let messages = drain_messages(1, ConnectionKind::Distributed, &mut buffer, 1024).unwrap();
+        let messages = drain_messages(
+            1,
+            "bob",
+            ConnectionKind::Distributed,
+            &mut buffer,
+            &limits(1024),
+        )
+        .unwrap();
         assert!(matches!(
             messages[..],
             [PeerEvent::Distributed {

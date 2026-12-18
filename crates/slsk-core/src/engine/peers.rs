@@ -14,7 +14,7 @@ use super::connect::Purpose;
 use super::files::FileConnection;
 use super::listener::IncomingConnection;
 use super::peer_connection::{
-    ConnectionId, ConnectionKind, ConnectionLimits, PeerConnection, PeerEvent,
+    ConnectionId, ConnectionKind, ConnectionLimits, ExpectedLists, PeerConnection, PeerEvent,
 };
 
 #[derive(Default)]
@@ -25,6 +25,7 @@ pub(super) struct Peers {
     /// Messages waiting for a connection to their user. A user with an entry
     /// here is being connected to.
     queued: HashMap<String, Vec<PeerMessage>>,
+    expected_lists: ExpectedLists,
     next_id: ConnectionId,
 }
 
@@ -59,6 +60,13 @@ impl Peers {
 impl Engine {
     /// Sends on the user's connection, opening one first if needed.
     pub(super) fn send_to_peer(&mut self, username: &str, message: PeerMessage) {
+        if matches!(
+            message,
+            PeerMessage::GetSharedFileList | PeerMessage::FolderContentsRequest { .. }
+        ) {
+            let until = tokio::time::Instant::now() + self.config.peer_request_timeout;
+            self.peers.expected_lists.expect(username, until);
+        }
         if let Some(id) = self.peers.by_user.get(username).copied()
             && let Some(connection) = self.peers.connections.get_mut(&id)
         {
@@ -135,6 +143,7 @@ impl Engine {
         let limits = ConnectionLimits {
             idle_timeout: self.config.peer_idle_timeout,
             max_message_len: self.config.max_peer_message_len,
+            expected_lists: self.peers.expected_lists.clone(),
         };
         let connection =
             PeerConnection::start(id, username, kind, stream, limits, self.inbox.clone());

@@ -340,3 +340,25 @@ async fn a_connection_with_a_browse_under_way_is_not_closed_for_room() {
         .await;
     assert_eq!(browse_result(&mut client).await, Ok(bobs_folders()));
 }
+
+#[tokio::test]
+async fn file_lists_nobody_asked_for_are_dropped_unread() {
+    let (_server, client) = support::logged_in(|_| {}).await;
+    let mut mallory =
+        PeerStream::connect_as(client.listen_port, "mallory", ConnectionType::Peer).await;
+
+    let not_zlib = [b'x'; 16];
+    for code in [5_u32, 37] {
+        let mut frame = Vec::new();
+        frame.extend_from_slice(&(4 + u32::try_from(not_zlib.len()).unwrap()).to_le_bytes());
+        frame.extend_from_slice(&code.to_le_bytes());
+        frame.extend_from_slice(&not_zlib);
+        mallory.send_raw(&frame).await;
+    }
+    mallory.send(PeerMessage::UserInfoRequest).await;
+
+    assert!(matches!(
+        mallory.recv().await,
+        PeerMessage::UserInfoResponse { .. }
+    ));
+}
