@@ -117,6 +117,15 @@ impl Harness {
         terminal.backend().to_string()
     }
 
+    /// The background colour of one cell, to check which theme is drawn.
+    pub fn background_at(&mut self, x: u16, y: u16) -> ratatui::style::Color {
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal
+            .draw(|frame| slsk_tui::ui::draw(frame, &mut self.app))
+            .unwrap();
+        terminal.backend().buffer()[(x, y)].bg
+    }
+
     pub fn screen(&mut self) -> String {
         self.render(100, 30)
     }
