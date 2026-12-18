@@ -266,9 +266,7 @@ impl Engine {
             });
             return;
         }
-        let delay = self.config.reconnect_delay(self.session.failed_attempts);
-        self.session.failed_attempts += 1;
-        self.session.phase = Phase::WaitingToReconnect;
+        let delay = self.session.schedule_retry(&self.config);
         self.reconnect_at = Some(Instant::now() + delay);
         self.emit_connection(ConnectionState::Reconnecting {
             retry_in_secs: delay.as_secs(),

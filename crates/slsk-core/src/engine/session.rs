@@ -1,6 +1,10 @@
 //! Login state: who we're logged in as and whether a dropped connection
 //! should be retried.
 
+use std::time::Duration;
+
+use super::EngineConfig;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Credentials {
     pub username: String,
@@ -58,6 +62,14 @@ impl Session {
         self.failed_attempts = 0;
     }
 
+    /// Returns how long to wait before the next retry.
+    pub fn schedule_retry(&mut self, config: &EngineConfig) -> Duration {
+        let delay = config.reconnect_delay(self.failed_attempts);
+        self.failed_attempts += 1;
+        self.phase = Phase::WaitingToReconnect;
+        delay
+    }
+
     pub fn is_logged_in(&self) -> bool {
         self.phase == Phase::LoggedIn
     }
@@ -104,6 +116,17 @@ mod tests {
             login_failure_text("BANNED", None),
             "The server refused the login: BANNED"
         );
+    }
+
+    #[test]
+    fn each_failed_retry_waits_longer_until_a_login_succeeds() {
+        let config = EngineConfig::default();
+        let mut session = Session::new();
+        let mut next = || session.schedule_retry(&config).as_secs();
+        assert_eq!([next(), next(), next()], [5, 10, 30]);
+        session.logged_in();
+        assert_eq!(session.schedule_retry(&config).as_secs(), 5);
+        assert_eq!(session.phase, Phase::WaitingToReconnect);
     }
 
     #[test]

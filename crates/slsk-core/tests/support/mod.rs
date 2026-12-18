@@ -39,11 +39,11 @@ impl TestClient {
     /// Writes a settings file pointing at `server`, after `edit` has
     /// changed it, and starts an engine on it.
     pub async fn start_with(server: &FakeServer, edit: impl FnOnce(&mut Settings)) -> Self {
-        Self::start_configured(server, edit, fast_config()).await
+        Self::start_configured(server.port, edit, fast_config()).await
     }
 
     pub async fn start_configured(
-        server: &FakeServer,
+        server_port: u16,
         edit: impl FnOnce(&mut Settings),
         config: EngineConfig,
     ) -> Self {
@@ -52,7 +52,7 @@ impl TestClient {
         paths.ensure_dirs().unwrap();
         let mut settings = Settings::default_for(&paths);
         settings.network.server_host = "127.0.0.1".into();
-        settings.network.server_port = server.port;
+        settings.network.server_port = server_port;
         edit(&mut settings);
         settings.save(&paths).unwrap();
 

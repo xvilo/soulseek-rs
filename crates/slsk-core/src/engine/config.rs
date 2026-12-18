@@ -6,7 +6,6 @@ pub struct EngineConfig {
     /// How long to wait before each reconnect attempt. The last value is
     /// repeated for every attempt after it.
     pub reconnect_delays: Vec<Duration>,
-    /// How often to ping the server while logged in.
     pub keepalive_interval: Duration,
 }
 

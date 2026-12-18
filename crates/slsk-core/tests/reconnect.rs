@@ -85,7 +85,7 @@ async fn disconnect_while_waiting_cancels_the_retry() {
         reconnect_delays: vec![Duration::from_millis(200)],
         ..EngineConfig::default()
     };
-    let mut client = TestClient::start_configured(&server, |_| {}, config).await;
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
     client.connect("me", "secret");
     server.accept_login("hi").await;
 
@@ -116,9 +116,36 @@ async fn keepalive_pings_the_server() {
         keepalive_interval: Duration::from_millis(20),
         ..support::fast_config()
     };
-    let client = TestClient::start_configured(&server, |_| {}, config).await;
+    let client = TestClient::start_configured(server.port, |_| {}, config).await;
     client.connect("me", "secret");
     server.accept_login("hi").await;
 
     server.expect_message(ToServer::CheckPrivileges).await;
+}
+
+#[tokio::test]
+async fn retry_that_fails_before_login_tries_again() {
+    let (mut server, mut client) = support::logged_in(|_| {}).await;
+
+    server.drop_connection();
+    server.accept().await;
+    server.drop_connection();
+
+    for _ in 0..2 {
+        client
+            .expect_event(|event| {
+                matches!(
+                    event,
+                    Event::Connection(ConnectionState::Reconnecting { .. })
+                )
+                .then_some(())
+            })
+            .await;
+    }
+    server.accept_login("third time").await;
+    client
+        .expect_event(|event| {
+            matches!(event, Event::Connection(ConnectionState::LoggedIn { .. })).then_some(())
+        })
+        .await;
 }
