@@ -22,6 +22,7 @@ mod search;
 mod server;
 mod session;
 mod shares;
+mod transfers;
 mod upload_status;
 mod user_info;
 mod users;

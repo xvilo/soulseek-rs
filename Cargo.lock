@@ -6665,6 +6665,8 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "igd-next",
+ "serde",
+ "serde_json",
  "slsk-config",
  "slsk-proto",
  "slsk-shares",
