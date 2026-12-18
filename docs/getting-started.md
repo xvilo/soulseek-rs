@@ -69,7 +69,7 @@ The app lands in `target/release/bundle/osx/Seek.app`, with a disk image next to
 
 ## Log in
 
-Soulseek has no sign-up form. Type the username and password you want, and the server registers the name to you if nobody has it yet. If somebody does, the login fails with "Wrong password", because the server only accepts that name with its owner's password. The [Login section](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#server-code-1) of the protocol document lists these failures under [Login Rejection Reasons](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#login-rejection-reasons). The same section notes that there's no way to reset a forgotten password, so write yours down.
+To create an account, log in with the username and password you want. When the server doesn't know the name yet, it creates a user for it ([aioslsk's description of the server's login flow](https://aioslsk.readthedocs.io/en/stable/SOULSEEK.html#login)). If the name belongs to someone else, the login fails with "Wrong password": the protocol document's [Login Rejection Reasons](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#login-rejection-reasons) give `INVALIDPASS` as "Password for existing user is incorrect". Its [Login section](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#server-code-1) also notes that there is no way to reset a forgotten password, so write yours down.
 
 Both apps can keep the password in the macOS keychain, as one entry per username under the service `org.soulseek-rs.Seek`. In the terminal app, tick "Remember password" (it starts off). In the desktop app, the "Remember password in the keychain" switch starts on. Logging in with the option off deletes any saved password for that name. Seek never writes the password to its settings file.
 
@@ -83,13 +83,14 @@ Other peers connect to you on the listening port, TCP 2234 unless you change it 
 
 The macOS firewall, if you've turned it on in System Settings, asks whether the app may accept incoming connections the first time it listens. Allow it.
 
-Your router has to forward the port to your Mac. Seek asks the router to do that through UPnP or NAT-PMP when it starts. The "Port mapping" setting turns this off. The status bar shows the result:
+Your router has to forward the port to your Mac. Seek asks the router to do that through UPnP or NAT-PMP when it starts. To turn this off, use "Port mapping (UPnP / NAT-PMP)" in the terminal app's Settings or "Open the port on my router" in the desktop app's. The status bar shows the result:
 
 | Terminal app | Desktop app | Meaning |
 |---|---|---|
-| Port 2234 open | Port 2234 open | The router forwarded the port. |
-| Port 2234 not mapped | Port not confirmed | Port mapping is off, so Seek can't tell whether peers reach you. |
-| Port 2234 closed | Port closed: REASON | Seek couldn't listen on the port, or the router didn't answer or refused the mapping. |
+| Port 2234 | Port: checking | Asking the router |
+| Port 2234 open | Port 2234 open | Port forwarded |
+| Port 2234 not mapped | Port not confirmed | Port mapping off |
+| Port 2234 closed | Port closed: REASON | Couldn't listen, or the router didn't map the port |
 
 If your router doesn't support either protocol, forward TCP port 2234 to your Mac in the router's settings. Then turn port mapping off, or the status bar keeps reporting the port as closed.
 
@@ -119,13 +120,13 @@ On macOS, settings and data share one folder:
 
 | File or folder | What it holds |
 |---|---|
-| `settings.toml` | Your settings. Seek writes it the first time you log in or change a setting. |
-| `themes/` | Your own themes. See [Theming](theming.md). |
-| `transfers.json` | The download queue. |
-| `incomplete/` | Downloads that haven't finished. |
-| `seek.lock` | The lock that keeps a second copy from starting. |
+| `settings.toml` | Settings |
+| `themes/` | Your own themes, see [Theming](theming.md) |
+| `transfers.json` | The download queue |
+| `incomplete/` | Unfinished downloads |
+| `seek.lock` | The single-copy lock |
 
-The share scan cache is the one file elsewhere, in `~/Library/Caches/org.soulseek-rs.Seek/`.
+Seek writes `settings.toml` the first time you log in or change a setting. The share scan cache is the one file elsewhere, in `~/Library/Caches/org.soulseek-rs.Seek/`.
 
 ## One copy at a time
 
@@ -135,7 +136,7 @@ Only one copy of Seek runs at a time, terminal app and desktop app together, bec
 Seek is already running. Switch to the open window, or quit it first.
 ```
 
-A second desktop app shows the same message in a small window. The demo doesn't take part in this check.
+A second desktop app says so in a small window with an OK button. The demo doesn't take part in this check.
 
 ## Keys in the terminal app
 
