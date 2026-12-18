@@ -41,6 +41,11 @@ pub struct EngineConfig {
     pub transfer_save_delay: Duration,
     /// How often a running transfer reports its progress.
     pub transfer_progress_interval: Duration,
+    /// Unfinished uploads we keep for everyone together. Peers name
+    /// themselves, so the per-user limit alone doesn't bound the queue.
+    pub max_queued_uploads: usize,
+    /// Users who may have unfinished uploads at the same time.
+    pub max_queuing_users: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +75,8 @@ impl Default for EngineConfig {
             max_transfer_retries: 5,
             transfer_save_delay: Duration::from_secs(1),
             transfer_progress_interval: Duration::from_millis(250),
+            max_queued_uploads: 5000,
+            max_queuing_users: 500,
         }
     }
 }

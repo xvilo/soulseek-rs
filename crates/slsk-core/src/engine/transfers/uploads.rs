@@ -73,18 +73,9 @@ impl Engine {
             self.deny_upload(username, filename, NOT_SHARED);
             return;
         };
-        let queued_by_user = self
-            .transfers
-            .entries
-            .values()
-            .filter(|entry| {
-                entry.transfer.direction == Direction::Upload
-                    && entry.transfer.username == username
-                    && !entry.transfer.state.is_finished()
-            })
-            .count();
-        let limit = self.settings.limits.max_queued_files_per_user as usize;
-        if queued_by_user >= limit {
+        if self.upload_queue_full_for(username) {
+            // The protocol has no standard reason for a full queue or too
+            // many users, so every cap uses the per-user one.
             self.deny_upload(username, filename, "Too many files");
             return;
         }
@@ -107,6 +98,27 @@ impl Engine {
             .insert(id, Entry::new(transfer, None));
         self.transfer_changed(id);
         self.start_uploads();
+    }
+
+    fn upload_queue_full_for(&self, username: &str) -> bool {
+        let mut total = 0;
+        let mut by_user = 0;
+        let mut users = BTreeSet::new();
+        let unfinished = self.transfers.entries.values().filter(|entry| {
+            entry.transfer.direction == Direction::Upload && !entry.transfer.state.is_finished()
+        });
+        for entry in unfinished {
+            total += 1;
+            users.insert(entry.transfer.username.as_str());
+            if entry.transfer.username == username {
+                by_user += 1;
+            }
+        }
+        let per_user = self.settings.limits.max_queued_files_per_user as usize;
+        let new_user = by_user == 0;
+        by_user >= per_user
+            || total >= self.config.max_queued_uploads
+            || (new_user && users.len() >= self.config.max_queuing_users)
     }
 
     fn deny_upload(&mut self, username: &str, filename: String, reason: &str) {
