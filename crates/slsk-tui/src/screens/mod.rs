@@ -1,10 +1,13 @@
 //! The state and key handling of each screen. Drawing lives in `ui`.
 
+pub mod browse;
 pub mod chat;
 pub mod list;
 pub mod login;
 pub mod rooms;
 pub mod search;
+pub mod transfers;
+pub mod users;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -79,6 +82,9 @@ pub fn section_keys(section: Section) -> &'static [(&'static str, &'static str)]
         Section::Search => search::KEYS,
         Section::Chat => chat::KEYS,
         Section::Rooms => rooms::KEYS,
-        Section::Transfers | Section::Browse | Section::Users | Section::Settings => &[],
+        Section::Transfers => transfers::KEYS,
+        Section::Browse => browse::KEYS,
+        Section::Users => users::KEYS,
+        Section::Settings => &[],
     }
 }

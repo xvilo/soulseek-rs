@@ -1,6 +1,7 @@
 //! Drawing. Every function here reads the `App` and paints a frame; none of
 //! them change what the app does.
 
+mod browse;
 mod chat;
 mod login;
 mod overlay;
@@ -9,6 +10,8 @@ mod search;
 mod sidebar;
 mod status_bar;
 mod toast;
+mod transfers;
+mod users;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -46,9 +49,12 @@ fn draw_section(frame: &mut Frame, area: Rect, app: &mut App) {
     match app.section {
         Section::Search => search::draw(frame, area, app),
         Section::Chat => chat::draw(frame, area, app),
+        Section::Browse => browse::draw(frame, area, app),
+        Section::Users => users::draw(frame, area, app),
+        Section::Transfers => transfers::draw(frame, area, app),
         Section::Rooms => rooms::draw(frame, area, app),
-        other => frame.render_widget(
-            Paragraph::new(Line::styled(other.title(), app.theme.text())),
+        Section::Settings => frame.render_widget(
+            Paragraph::new(Line::styled("Settings", app.theme.text())),
             area,
         ),
     }

@@ -3,5 +3,6 @@
 pub mod chrome;
 pub mod input;
 pub mod messages;
+pub mod progress;
 pub mod text;
 pub mod text_field;

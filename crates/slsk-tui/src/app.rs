@@ -17,10 +17,13 @@ use slsk_core::api::{Command, ConnectionState, Event, NoticeLevel};
 use slsk_core::state::{AppState, Notice};
 
 use crate::screens::Section;
+use crate::screens::browse::BrowseScreen;
 use crate::screens::chat::ChatScreen;
 use crate::screens::login::{LoginForm, LoginRequest};
 use crate::screens::rooms::RoomsScreen;
 use crate::screens::search::SearchScreen;
+use crate::screens::transfers::TransfersScreen;
+use crate::screens::users::UsersScreen;
 use crate::theme::{ColorMode, Theme};
 
 const TOAST_DURATION: Duration = Duration::from_secs(6);
@@ -81,6 +84,9 @@ pub struct App {
     pub(crate) search: SearchScreen,
     pub(crate) chat: ChatScreen,
     pub(crate) rooms: RoomsScreen,
+    pub(crate) transfers: TransfersScreen,
+    pub(crate) browse: BrowseScreen,
+    pub(crate) users: UsersScreen,
     pending_login: Option<LoginRequest>,
     has_logged_in: bool,
     open_folder_requests: Vec<PathBuf>,
@@ -112,6 +118,9 @@ impl App {
             search: SearchScreen::default(),
             chat: ChatScreen::default(),
             rooms: RoomsScreen::default(),
+            transfers: TransfersScreen::default(),
+            browse: BrowseScreen::default(),
+            users: UsersScreen::default(),
             pending_login: None,
             has_logged_in: false,
             open_folder_requests: Vec::new(),
@@ -252,7 +261,10 @@ impl App {
             Section::Search => self.search.handle_key(key, &mut context),
             Section::Chat => self.chat.handle_key(key, &mut context),
             Section::Rooms => self.rooms.handle_key(key, &mut context),
-            Section::Transfers | Section::Browse | Section::Users | Section::Settings => {}
+            Section::Transfers => self.transfers.handle_key(key, &mut context),
+            Section::Browse => self.browse.handle_key(key, &mut context),
+            Section::Users => self.users.handle_key(key, &mut context),
+            Section::Settings => {}
         }
         for action in actions {
             self.run(action);
@@ -287,7 +299,9 @@ impl App {
             Section::Search => self.search.is_typing(),
             Section::Chat => self.chat.is_typing(),
             Section::Rooms => self.rooms.is_typing(),
-            Section::Transfers | Section::Browse | Section::Users | Section::Settings => false,
+            Section::Browse => self.browse.is_typing(),
+            Section::Users => self.users.is_typing(),
+            Section::Transfers | Section::Settings => false,
         }
     }
 
@@ -326,6 +340,7 @@ impl App {
             Action::Browse(username) => {
                 self.client.send(Command::BrowseUser(username.clone()));
                 self.state.start_browse(&username);
+                self.browse.open(&username);
                 self.section = Section::Browse;
             }
             Action::OpenPrivateChat(username) => {
