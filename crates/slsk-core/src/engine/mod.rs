@@ -5,6 +5,7 @@
 //! server connection, the reconnect timer and the keepalive tick. All state
 //! lives in [`Engine`], so handlers are plain methods with no locking.
 
+mod chat;
 mod config;
 mod server;
 mod session;
@@ -121,13 +122,19 @@ impl Engine {
         self.emit(Event::Connection(state));
     }
 
-    /// Sends a message for a command the user gave. Offline, the command
-    /// can't be carried out, so the user is told.
-    fn send_for_user(&self, message: ToServer) {
-        if self.session.is_logged_in() {
-            self.send(message);
-        } else {
+    /// Offline, a command for the server can't be carried out, so the user
+    /// is told instead.
+    fn ensure_logged_in(&self) -> bool {
+        let logged_in = self.session.is_logged_in();
+        if !logged_in {
             self.notice(NoticeLevel::Warning, "Not connected to the server");
+        }
+        logged_in
+    }
+
+    fn send_for_user(&self, message: ToServer) {
+        if self.ensure_logged_in() {
+            self.send(message);
         }
     }
 
@@ -152,6 +159,19 @@ impl Engine {
                     status: self.own_status(),
                 });
             }
+            Command::SendPrivateMessage { username, text } => {
+                self.send_private_message(username, text);
+            }
+            Command::RefreshRoomList => self.send_for_user(ToServer::GetRoomList),
+            Command::JoinRoom(room) => self.send_for_user(ToServer::JoinRoom {
+                room,
+                private: false,
+            }),
+            Command::LeaveRoom(room) => self.send_for_user(ToServer::LeaveRoom { room }),
+            Command::SayInRoom { room, text } => self.send_for_user(ToServer::SayChatroom {
+                room,
+                message: text,
+            }),
             other => tracing::debug!(?other, "command not handled yet"),
         }
     }
@@ -259,6 +279,37 @@ impl Engine {
                 });
             }
             FromServer::AdminMessage { message } => self.notice(NoticeLevel::Info, message),
+            FromServer::PrivateMessage {
+                id,
+                timestamp,
+                username,
+                message,
+                ..
+            } => self.private_message_received(id, timestamp, username, message),
+            FromServer::RoomList {
+                public,
+                owned_private,
+                private,
+                ..
+            } => self.emit(Event::RoomList(chat::room_summaries(
+                public,
+                owned_private,
+                private,
+            ))),
+            FromServer::RoomJoined { room, users, .. } => self.room_joined(room, users),
+            FromServer::RoomLeft { room } => self.room_left(room),
+            FromServer::UserJoinedRoom { room, user } => self.emit(Event::UserJoinedRoom {
+                room,
+                member: chat::room_member(user),
+            }),
+            FromServer::UserLeftRoom { room, username } => {
+                self.emit(Event::UserLeftRoom { room, username });
+            }
+            FromServer::ChatroomMessage {
+                room,
+                username,
+                message,
+            } => self.room_message_received(room, username, message),
             other => tracing::debug!(?other, "server message not handled"),
         }
     }
