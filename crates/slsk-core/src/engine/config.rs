@@ -27,6 +27,10 @@ pub struct EngineConfig {
     /// Accepted connections that haven't said who they are yet. More are
     /// closed at once, so silent sockets can't use up our file descriptors.
     pub max_pending_handshakes: usize,
+    /// Connections we are opening that aren't up yet. Beyond this, answers
+    /// to other users' searches are dropped and the server's requests to
+    /// connect to a peer are declined.
+    pub max_pending_connects: usize,
     /// The largest message a peer may send. A shared file list of a big
     /// share is the largest legitimate one.
     pub max_peer_message_len: usize,
@@ -75,6 +79,7 @@ impl Default for EngineConfig {
             peer_request_timeout: Duration::from_mins(2),
             max_peer_connections: 200,
             max_pending_handshakes: 100,
+            max_pending_connects: 100,
             max_peer_message_len: 64 * 1024 * 1024,
             max_results_per_search: 2000,
             file_handshake_timeout: Duration::from_mins(1),

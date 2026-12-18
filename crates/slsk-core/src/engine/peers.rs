@@ -76,6 +76,13 @@ impl Engine {
             return;
         }
         let already_connecting = self.peers.queued.contains_key(username);
+        if !already_connecting
+            && matches!(message, PeerMessage::SearchResponse { .. })
+            && self.at_connect_cap()
+        {
+            tracing::debug!(%username, "too many connections opening; dropped a search answer");
+            return;
+        }
         self.peers
             .queued
             .entry(username.to_owned())

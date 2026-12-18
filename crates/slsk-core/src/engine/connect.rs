@@ -52,6 +52,14 @@ pub(super) enum ConnectNews {
 #[derive(Default)]
 pub(super) struct PendingConnects {
     by_token: HashMap<u32, PendingConnect>,
+    /// Our answers to peers' indirect requests that are still connecting.
+    connecting_back: usize,
+}
+
+impl PendingConnects {
+    fn len(&self) -> usize {
+        self.by_token.len() + self.connecting_back
+    }
 }
 
 struct PendingConnect {
@@ -77,6 +85,13 @@ impl Drop for PendingConnect {
 }
 
 impl Engine {
+    /// Each connection being opened holds a file descriptor for up to the
+    /// connect timeout, so ones other users set off are refused beyond the
+    /// cap. Ones the user started are not.
+    pub(super) fn at_connect_cap(&self) -> bool {
+        self.pending_connects.len() >= self.config.max_pending_connects
+    }
+
     /// Starts reaching `username`. `address` skips asking the server for it,
     /// for peers whose address we already have.
     pub(super) fn connect_to_peer(
@@ -264,7 +279,7 @@ impl Engine {
     /// The server passes on a peer's request to connect to them. We never
     /// take distributed children, so those requests are not answered.
     pub(super) fn connect_back(
-        &self,
+        &mut self,
         username: String,
         kind: ConnectionType,
         address: SocketAddrV4,
@@ -273,6 +288,12 @@ impl Engine {
         if kind == ConnectionType::Distributed || self.is_banned(&username) {
             return;
         }
+        if self.at_connect_cap() {
+            tracing::debug!(%username, "too many connections opening to connect back");
+            self.send(ToServer::CantConnectToPeer { token, username });
+            return;
+        }
+        self.pending_connects.connecting_back += 1;
         let timeout = self.config.peer_connect_timeout;
         let inbox = self.inbox.clone();
         tokio::spawn(async move {
@@ -294,6 +315,7 @@ impl Engine {
         token: u32,
         result: Result<TcpStream, String>,
     ) {
+        self.pending_connects.connecting_back -= 1;
         let stream = match result {
             Ok(stream) => stream,
             Err(reason) => {
