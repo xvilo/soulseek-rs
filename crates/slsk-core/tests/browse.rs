@@ -3,6 +3,7 @@ mod support;
 use std::time::Duration;
 
 use slsk_core::api::{Command, Event};
+use slsk_proto::Message;
 use slsk_proto::peer::PeerMessage;
 use slsk_proto::peer_init::PeerInit;
 use slsk_proto::server::FromServer;
@@ -361,4 +362,56 @@ async fn file_lists_nobody_asked_for_are_dropped_unread() {
         mallory.recv().await,
         PeerMessage::UserInfoResponse { .. }
     ));
+}
+
+#[tokio::test]
+async fn a_flood_of_browse_requests_gets_one_answer() {
+    let (_share_root, music) = support::music_share();
+    let (_server, client) = support::logged_in(|settings| {
+        settings.shares.folders = vec![music];
+    })
+    .await;
+    let mut mallory =
+        PeerStream::connect_as(client.listen_port, "mallory", ConnectionType::Peer).await;
+
+    let flood = PeerMessage::GetSharedFileList.to_frame().repeat(1000);
+    mallory.send_raw(&flood).await;
+
+    let answers = mallory.count_until_quiet(Duration::from_millis(500)).await;
+    // A request that arrives after the answer went out is answered again,
+    // so allow for the flood being split across reads.
+    assert!((1..=2).contains(&answers), "{answers} answers");
+
+    mallory.send(PeerMessage::GetSharedFileList).await;
+    assert!(matches!(
+        mallory.recv().await,
+        PeerMessage::SharedFileList { .. }
+    ));
+}
+
+#[tokio::test]
+async fn browsing_us_after_a_rescan_shows_the_new_files() {
+    let (_share_root, music) = support::music_share();
+    let (_server, mut client) = support::logged_in(|settings| {
+        settings.shares.folders = vec![music.clone()];
+    })
+    .await;
+    let mut bob = PeerStream::connect_as(client.listen_port, "bob", ConnectionType::Peer).await;
+    bob.send(PeerMessage::GetSharedFileList).await;
+    bob.recv().await;
+
+    std::fs::write(music.join("Loose").join("fresh.mp3"), b"new").unwrap();
+    client.send(Command::RescanShares);
+    client.expect_shares_scanned().await;
+    bob.send(PeerMessage::GetSharedFileList).await;
+
+    let PeerMessage::SharedFileList { folders, .. } = bob.recv().await else {
+        panic!("expected our file list");
+    };
+    let names: Vec<String> = folders
+        .into_iter()
+        .flat_map(|folder| folder.files)
+        .map(|file| file.name)
+        .collect();
+    assert!(names.contains(&"fresh.mp3".to_owned()), "{names:?}");
 }

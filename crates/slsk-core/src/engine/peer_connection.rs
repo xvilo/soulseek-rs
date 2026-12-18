@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use bytes::BytesMut;
+use bytes::{Bytes, BytesMut};
 use slsk_proto::Message;
 use slsk_proto::distributed::DistributedMessage;
 use slsk_proto::frame::{CodeWidth, take_frame};
@@ -18,6 +18,8 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::Background;
+
+const READ_CHUNK: usize = 64 * 1024;
 
 /// Tells connections apart, so news from a closed connection is ignored.
 pub(super) type ConnectionId = u64;
@@ -81,8 +83,15 @@ pub(super) struct PeerConnection {
     /// When a message last went either way; the least recently used
     /// connection is closed first when there are too many.
     pub last_activity: Instant,
-    outgoing: mpsc::UnboundedSender<Vec<u8>>,
+    outgoing: mpsc::UnboundedSender<Outgoing>,
     task: JoinHandle<()>,
+}
+
+enum Outgoing {
+    Frame(Bytes),
+    /// Our share list, answering the one request let through while none
+    /// was owed.
+    ShareList(Bytes),
 }
 
 impl PeerConnection {
@@ -118,7 +127,12 @@ impl PeerConnection {
 
     pub fn send_frame(&mut self, frame: Vec<u8>) {
         self.last_activity = Instant::now();
-        let _ = self.outgoing.send(frame);
+        let _ = self.outgoing.send(Outgoing::Frame(Bytes::from(frame)));
+    }
+
+    pub fn send_share_list(&mut self, frame: Bytes) {
+        self.last_activity = Instant::now();
+        let _ = self.outgoing.send(Outgoing::ShareList(frame));
     }
 }
 
@@ -135,13 +149,20 @@ async fn run_connection(
     kind: ConnectionKind,
     stream: TcpStream,
     limits: ConnectionLimits,
-    mut queued: mpsc::UnboundedReceiver<Vec<u8>>,
+    mut queued: mpsc::UnboundedReceiver<Outgoing>,
     events: &mpsc::UnboundedSender<Background>,
 ) -> String {
+    // Set from reading a request for our share list until the answer is
+    // written. Requests read meanwhile were sent before the peer could
+    // have seen our answer, so they are dropped: a peer can't make us
+    // build or queue many copies of a large list.
+    let mut share_list_owed = false;
     let _ = stream.set_nodelay(true);
-    let (mut reader, mut writer) = stream.into_split();
+    let (mut reader, mut socket) = stream.into_split();
     let mut buffer = BytesMut::new();
     loop {
+        // Without spare room `read_buf` reads 64 bytes at a time.
+        buffer.reserve(READ_CHUNK);
         let idle = tokio::time::sleep(limits.idle_timeout);
         tokio::select! {
             read = reader.read_buf(&mut buffer) => {
@@ -150,7 +171,7 @@ async fn run_connection(
                     Ok(_) => {}
                     Err(err) => return format!("Lost the connection: {err}"),
                 }
-                match drain_messages(id, username, kind, &mut buffer, &limits) {
+                match drain_messages(id, username, kind, &mut buffer, &limits, &mut share_list_owed) {
                     Ok(messages) => {
                         for message in messages {
                             let _ = events.send(Background::Peer(message));
@@ -159,13 +180,16 @@ async fn run_connection(
                     Err(reason) => return reason,
                 }
             }
-            frame = queued.recv() => {
-                let Some(frame) = frame else {
-                    return "Closed".into();
+            outgoing = queued.recv() => {
+                let (frame, is_share_list) = match outgoing {
+                    Some(Outgoing::Frame(frame)) => (frame, false),
+                    Some(Outgoing::ShareList(frame)) => (frame, true),
+                    None => return "Closed".into(),
                 };
-                if let Err(reason) = write_frame(&mut writer, &frame, limits.idle_timeout).await {
+                if let Err(reason) = write_frame(&mut socket, &frame, limits.idle_timeout).await {
                     return reason;
                 }
+                share_list_owed &= !is_share_list;
             }
             () = idle => return "Closed after a quiet spell".into(),
         }
@@ -193,6 +217,7 @@ fn drain_messages(
     kind: ConnectionKind,
     buffer: &mut BytesMut,
     limits: &ConnectionLimits,
+    share_list_owed: &mut bool,
 ) -> Result<Vec<PeerEvent>, String> {
     let mut messages = Vec::new();
     loop {
@@ -215,6 +240,15 @@ fn drain_messages(
             {
                 tracing::debug!(%username, code = frame.code, "dropped a file list we did not ask for");
                 continue;
+            }
+            ConnectionKind::Peer if frame.code == PeerMessage::GetSharedFileList.code() => {
+                if std::mem::replace(share_list_owed, true) {
+                    continue;
+                }
+                Ok(PeerEvent::Message {
+                    connection: id,
+                    message: PeerMessage::GetSharedFileList,
+                })
             }
             ConnectionKind::Peer => {
                 PeerMessage::decode(frame.code, &frame.payload).map(|message| PeerEvent::Message {
@@ -262,8 +296,15 @@ mod tests {
         let second = PeerMessage::GetSharedFileList.to_frame();
         buffer.extend_from_slice(&second[..5]);
 
-        let messages =
-            drain_messages(1, "bob", ConnectionKind::Peer, &mut buffer, &limits(1024)).unwrap();
+        let messages = drain_messages(
+            1,
+            "bob",
+            ConnectionKind::Peer,
+            &mut buffer,
+            &limits(1024),
+            &mut false,
+        )
+        .unwrap();
         assert!(matches!(
             messages[..],
             [PeerEvent::Message {
@@ -275,10 +316,49 @@ mod tests {
     }
 
     #[test]
+    fn share_list_requests_are_dropped_while_one_is_owed() {
+        let request = PeerMessage::GetSharedFileList.to_frame();
+        let mut buffer = BytesMut::from(&request.repeat(3)[..]);
+        let mut owed = false;
+
+        let messages = drain_messages(
+            1,
+            "bob",
+            ConnectionKind::Peer,
+            &mut buffer,
+            &limits(1024),
+            &mut owed,
+        )
+        .unwrap();
+        assert_eq!(messages.len(), 1);
+        assert!(owed);
+
+        buffer.extend_from_slice(&request);
+        let messages = drain_messages(
+            1,
+            "bob",
+            ConnectionKind::Peer,
+            &mut buffer,
+            &limits(1024),
+            &mut owed,
+        )
+        .unwrap();
+        assert!(messages.is_empty());
+    }
+
+    #[test]
     fn a_message_over_the_limit_is_refused_before_it_arrives() {
         let mut buffer = BytesMut::from(&2048_u32.to_le_bytes()[..]);
         assert!(
-            drain_messages(1, "bob", ConnectionKind::Peer, &mut buffer, &limits(1024)).is_err()
+            drain_messages(
+                1,
+                "bob",
+                ConnectionKind::Peer,
+                &mut buffer,
+                &limits(1024),
+                &mut false
+            )
+            .is_err()
         );
     }
 
@@ -286,7 +366,15 @@ mod tests {
     fn an_unreadable_message_ends_the_connection() {
         let mut buffer = BytesMut::from(&[5, 0, 0, 0, 9, 0, 0, 0, 1][..]);
         assert!(
-            drain_messages(1, "bob", ConnectionKind::Peer, &mut buffer, &limits(1024)).is_err()
+            drain_messages(
+                1,
+                "bob",
+                ConnectionKind::Peer,
+                &mut buffer,
+                &limits(1024),
+                &mut false
+            )
+            .is_err()
         );
     }
 
@@ -299,6 +387,7 @@ mod tests {
             ConnectionKind::Distributed,
             &mut buffer,
             &limits(1024),
+            &mut false,
         )
         .unwrap();
         assert!(matches!(

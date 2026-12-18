@@ -9,6 +9,7 @@ use std::sync::Arc;
 use slsk_proto::server::ToServer;
 use slsk_shares::{ScanResult, Scanner, ShareConfig, ShareIndex, load_cache};
 
+use super::browse::ShareListCache;
 use super::{Background, Engine};
 use crate::api::{Event, NoticeLevel};
 
@@ -20,6 +21,9 @@ pub(super) struct Shares {
     pub index: Arc<ShareIndex>,
     /// Phrases the server forbids answering searches for.
     pub excluded_phrases: Vec<String>,
+    /// Counts the indexes in use, so work done for an older one is spotted.
+    pub generation: u64,
+    pub share_list: ShareListCache,
     scanning: bool,
     scan_again: bool,
 }
@@ -96,6 +100,8 @@ impl Engine {
 
     fn use_index(&mut self, index: ShareIndex) {
         self.shares.index = Arc::new(index);
+        self.shares.generation += 1;
+        self.shares.share_list.forget_frame();
         let (folders, files) = self.shares.counts();
         self.emit(Event::SharesScanned { folders, files });
         if self.session.is_logged_in() {

@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use bytes::Bytes;
+
 use slsk_proto::peer::PeerMessage;
 
 use super::Engine;
@@ -27,6 +29,11 @@ pub(super) enum Background {
     Reply {
         connection: ConnectionId,
         frame: Vec<u8>,
+    },
+    /// Our encoded share list, built from the index of this generation.
+    ShareList {
+        generation: u64,
+        frame: Bytes,
     },
     SendToPeer {
         username: String,
@@ -62,6 +69,9 @@ impl Engine {
             Background::Port(status) => self.emit(Event::Port(status)),
             Background::Timer(timer) => self.timer_fired(timer),
             Background::Reply { connection, frame } => self.send_frame_on(connection, frame),
+            Background::ShareList { generation, frame } => {
+                self.share_list_built(generation, frame);
+            }
             Background::SendToPeer { username, message } => self.send_to_peer(&username, message),
             Background::Transfer(news) => self.handle_transfer_news(news),
         }

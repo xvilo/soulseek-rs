@@ -138,6 +138,19 @@ impl PeerStream {
         DistributedMessage::decode(frame.code, &frame.payload).unwrap()
     }
 
+    /// Counts the peer messages that arrive before the engine has been quiet
+    /// for `quiet`.
+    pub async fn count_until_quiet(&mut self, quiet: Duration) -> usize {
+        let mut count = 0;
+        while timeout(quiet, self.read_frame(CodeWidth::U32))
+            .await
+            .is_ok()
+        {
+            count += 1;
+        }
+        count
+    }
+
     /// Waits until the engine closes the connection.
     pub async fn expect_closed(&mut self) {
         let closed = timeout(TIMEOUT, async {

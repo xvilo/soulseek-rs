@@ -1,6 +1,7 @@
 //! Browsing: asking a peer for their shared file list, and answering
 //! peers who ask for ours.
 
+use bytes::Bytes;
 use slsk_proto::Message;
 use slsk_proto::peer::PeerMessage;
 use slsk_proto::types::SharedFolder;
@@ -8,6 +9,29 @@ use slsk_proto::types::SharedFolder;
 use super::peer_connection::ConnectionId;
 use super::{Background, Engine, Timer};
 use crate::api::Event;
+
+/// Building our share list compresses the whole share, so one build runs at
+/// a time and its result is kept until the index changes.
+#[derive(Default)]
+pub(super) struct ShareListCache {
+    frame: Option<(u64, Bytes)>,
+    building: bool,
+    /// Connections owed the list being built.
+    waiting: Vec<ConnectionId>,
+}
+
+impl ShareListCache {
+    pub fn forget_frame(&mut self) {
+        self.frame = None;
+    }
+
+    fn frame_for(&self, generation: u64) -> Option<Bytes> {
+        self.frame
+            .as_ref()
+            .filter(|(built_for, _)| *built_for == generation)
+            .map(|(_, frame)| frame.clone())
+    }
+}
 
 impl Engine {
     pub(super) fn browse_user(&mut self, username: &str) {
@@ -54,22 +78,52 @@ impl Engine {
     }
 
     /// Banned users get an empty list rather than silence, which is what
-    /// other clients do.
+    /// other clients do. Every request that reaches here must be answered
+    /// with [`Engine::send_share_list_on`]: the connection ignores further
+    /// requests until it is.
     pub(super) fn share_list_requested(&mut self, connection: ConnectionId, username: &str) {
         if self.is_banned(username) {
-            self.send_on(connection, &empty_share_list());
+            self.send_share_list_on(connection, Bytes::from(empty_share_list().to_frame()));
             return;
         }
+        if let Some(frame) = self.shares.share_list.frame_for(self.shares.generation) {
+            self.send_share_list_on(connection, frame);
+            return;
+        }
+        self.shares.share_list.waiting.push(connection);
+        self.build_share_list();
+    }
+
+    fn build_share_list(&mut self) {
+        if self.shares.share_list.building {
+            return;
+        }
+        self.shares.share_list.building = true;
+        let generation = self.shares.generation;
         self.with_index(move |index| {
             let list = PeerMessage::SharedFileList {
                 folders: index.shared_folders(),
                 private_folders: Vec::new(),
             };
-            Some(Background::Reply {
-                connection,
-                frame: list.to_frame(),
+            Some(Background::ShareList {
+                generation,
+                frame: Bytes::from(list.to_frame()),
             })
         });
+    }
+
+    /// A list built from an index that has since been replaced is thrown
+    /// away and built again.
+    pub(super) fn share_list_built(&mut self, generation: u64, frame: Bytes) {
+        self.shares.share_list.building = false;
+        if generation != self.shares.generation {
+            self.build_share_list();
+            return;
+        }
+        for connection in std::mem::take(&mut self.shares.share_list.waiting) {
+            self.send_share_list_on(connection, frame.clone());
+        }
+        self.shares.share_list.frame = Some((generation, frame));
     }
 
     pub(super) fn folder_contents_requested(

@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 
+use bytes::Bytes;
+
 use slsk_proto::peer::PeerMessage;
 use slsk_proto::peer_init::PeerInit;
 use slsk_proto::types::ConnectionType;
@@ -94,6 +96,12 @@ impl Engine {
     pub(super) fn send_frame_on(&mut self, connection: ConnectionId, frame: Vec<u8>) {
         if let Some(connection) = self.peers.connections.get_mut(&connection) {
             connection.send_frame(frame);
+        }
+    }
+
+    pub(super) fn send_share_list_on(&mut self, connection: ConnectionId, frame: Bytes) {
+        if let Some(connection) = self.peers.connections.get_mut(&connection) {
+            connection.send_share_list(frame);
         }
     }
 
