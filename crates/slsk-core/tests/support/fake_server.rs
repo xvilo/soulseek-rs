@@ -90,6 +90,12 @@ impl FakeServer {
         found
     }
 
+    /// Forgets messages passed over so far, so an `expect` only sees what
+    /// the client sends from now on.
+    pub fn clear_backlog(&mut self) {
+        self.backlog.clear();
+    }
+
     /// Fails if the client sends a message `matcher` accepts within `wait`.
     pub async fn assert_not_sent_within(
         &mut self,
