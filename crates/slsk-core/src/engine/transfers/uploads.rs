@@ -19,6 +19,7 @@ use crate::engine::peer_connection::ConnectionId;
 use crate::engine::{Background, Engine, Timer};
 
 const NOT_SHARED: &str = "File not shared.";
+const BANNED: &str = "Banned";
 
 impl Engine {
     pub(in crate::engine) fn upload_requested(
@@ -30,7 +31,7 @@ impl Engine {
         if self.is_banned(username) {
             let denied = PeerMessage::UploadDenied {
                 filename,
-                reason: "Banned".into(),
+                reason: BANNED.into(),
             };
             self.send_on(connection, &denied);
             return;
@@ -170,7 +171,8 @@ impl Engine {
         );
     }
 
-    /// Queued uploads in the order they arrived, with their users.
+    /// Queued uploads in the order they arrived, with their users. Banned
+    /// users' uploads never start.
     fn waiting_uploads(&self) -> Vec<(TransferId, String)> {
         self.transfers
             .entries
@@ -178,6 +180,7 @@ impl Engine {
             .filter(|entry| {
                 entry.transfer.direction == Direction::Upload
                     && matches!(entry.transfer.state, TransferState::Queued { .. })
+                    && !self.is_banned(&entry.transfer.username)
             })
             .map(|entry| (entry.transfer.id, entry.transfer.username.clone()))
             .collect()
@@ -346,6 +349,36 @@ impl Engine {
                 reason: reason.to_owned(),
             };
             self.transfer_changed(id);
+        }
+        self.start_uploads();
+    }
+
+    /// Fails every unfinished upload to a user we just banned, closing the
+    /// running one. They hear "Banned" rather than `UploadFailed`, which
+    /// would invite them to queue the file again.
+    pub(in crate::engine) fn stop_uploads_to(&mut self, username: &str) {
+        let unfinished: Vec<TransferId> = self
+            .transfers
+            .entries
+            .values()
+            .filter(|entry| {
+                entry.transfer.direction == Direction::Upload
+                    && entry.transfer.username == username
+                    && !entry.transfer.state.is_finished()
+            })
+            .map(|entry| entry.transfer.id)
+            .collect();
+        for id in unfinished {
+            let Some(entry) = self.transfers.entries.get_mut(&id) else {
+                continue;
+            };
+            entry.end_attempt();
+            entry.transfer.state = TransferState::Failed {
+                reason: BANNED.into(),
+            };
+            let filename = entry.transfer.file.path.clone();
+            self.transfer_changed(id);
+            self.deny_upload(username, filename, BANNED);
         }
         self.start_uploads();
     }

@@ -54,8 +54,10 @@ impl Engine {
             return;
         }
         self.settings_edited();
-        if list == UserList::Buddies && self.session.is_logged_in() {
-            self.send_watch(username);
+        match list {
+            UserList::Buddies if self.session.is_logged_in() => self.send_watch(username),
+            UserList::Banned => self.stop_uploads_to(&username),
+            _ => {}
         }
     }
 
@@ -88,7 +90,18 @@ impl Engine {
         let port_changed = new.listen_port != old.network.listen_port;
         let mapping_changed = new.port_mapping != old.network.port_mapping;
         let folders_changed = self.settings.shares.folders != old.shares.folders;
+        let newly_banned: Vec<String> = self
+            .settings
+            .users
+            .banned
+            .iter()
+            .filter(|name| !old.users.banned.contains(name))
+            .cloned()
+            .collect();
         self.settings_edited();
+        for username in &newly_banned {
+            self.stop_uploads_to(username);
+        }
         self.transfer_limits_changed();
         if port_changed {
             self.start_listening();

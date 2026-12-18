@@ -335,3 +335,41 @@ async fn only_so_many_users_can_queue_at_once() {
     .await;
     upload_update(&mut client, |t| t.username == "bob" && t.file.path == TWO).await;
 }
+
+#[tokio::test]
+async fn banning_a_user_stops_their_uploads() {
+    let (_share, mut server, mut client) =
+        sharing(|settings| settings.limits.upload_slots = 1).await;
+    let mut bob = queue_from(&client, "bob", ONE).await;
+    let token = expect_offer(&mut bob, ONE).await;
+    bob.send(PeerMessage::QueueUpload {
+        filename: OTHER.into(),
+    })
+    .await;
+    upload_update(&mut client, |t| t.file.path == OTHER).await;
+    let listener = FakePeer::listen().await;
+    bob.send(PeerMessage::TransferResponse {
+        token,
+        reply: TransferReply::Allowed { size: None },
+    })
+    .await;
+    server.answer_peer_address("bob", listener.port).await;
+    let mut file = listener.accept().await;
+    file.recv_init().await;
+    file.recv_raw(4).await;
+
+    client.send(slsk_core::api::Command::BanUser("bob".into()));
+    file.expect_closed().await;
+    let mut told = vec![bob.recv().await, bob.recv().await];
+    told.sort_by_key(|message| format!("{message:?}"));
+    let denied = |filename: &str| PeerMessage::UploadDenied {
+        filename: filename.into(),
+        reason: "Banned".into(),
+    };
+    assert_eq!(told, [denied(ONE), denied(OTHER)]);
+    let banned = TransferState::Failed {
+        reason: "Banned".into(),
+    };
+    upload_update(&mut client, |t| t.file.path == ONE && t.state == banned).await;
+    upload_update(&mut client, |t| t.file.path == OTHER && t.state == banned).await;
+}
