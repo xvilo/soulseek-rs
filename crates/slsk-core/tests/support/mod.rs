@@ -30,7 +30,7 @@ pub struct TestClient {
     pub initial_shares: (u32, u32),
     /// The first port status the engine reported.
     pub initial_port: PortStatus,
-    _root: TempDir,
+    root: TempDir,
 }
 
 /// Short timings, a loopback-only listener and no router traffic.
@@ -42,6 +42,9 @@ pub fn fast_config() -> EngineConfig {
         peer_connect_timeout: Duration::from_secs(2),
         peer_idle_timeout: Duration::from_secs(5),
         peer_request_timeout: Duration::from_secs(2),
+        file_handshake_timeout: Duration::from_secs(2),
+        transfer_retry_delay: Duration::from_millis(50),
+        transfer_save_delay: Duration::from_millis(20),
         ..EngineConfig::default()
     }
 }
@@ -72,10 +75,22 @@ impl TestClient {
         edit: impl FnOnce(&mut Settings),
         config: EngineConfig,
     ) -> Self {
-        let root = tempfile::tempdir().unwrap();
+        Self::start_in(tempfile::tempdir().unwrap(), server_port, edit, config).await
+    }
+
+    /// Starts an engine on the app folders under `root`, which may hold
+    /// what an earlier engine left there.
+    pub async fn start_in(
+        root: TempDir,
+        server_port: u16,
+        edit: impl FnOnce(&mut Settings),
+        config: EngineConfig,
+    ) -> Self {
         let paths = Paths::under(root.path());
         paths.ensure_dirs().unwrap();
         let mut settings = Settings::default_for(&paths);
+        settings.downloads.folder = root.path().join("downloads");
+        settings.downloads.incomplete_folder = root.path().join("incomplete");
         settings.network.server_host = "127.0.0.1".into();
         settings.network.server_port = server_port;
         settings.network.listen_port = free_port();
@@ -91,7 +106,7 @@ impl TestClient {
             listen_port,
             initial_shares: (0, 0),
             initial_port: PortStatus::Unknown,
-            _root: root,
+            root,
         };
         let first = test_client.next_event().await;
         assert!(matches!(first, Event::SettingsChanged(_)), "{first:?}");
@@ -103,6 +118,30 @@ impl TestClient {
             .await;
         test_client.initial_shares = test_client.expect_shares_scanned().await;
         test_client
+    }
+
+    /// Stops the engine and waits until it has finished, returning the
+    /// folder its files are in.
+    pub async fn stop(self) -> TempDir {
+        let Self {
+            client,
+            mut events,
+            root,
+            ..
+        } = self;
+        drop(client);
+        timeout(TIMEOUT, async { while events.recv().await.is_some() {} })
+            .await
+            .expect("the engine did not stop");
+        root
+    }
+
+    pub fn downloads_folder(&self) -> std::path::PathBuf {
+        self.root.path().join("downloads")
+    }
+
+    pub fn incomplete_folder(&self) -> std::path::PathBuf {
+        self.root.path().join("incomplete")
     }
 
     pub async fn expect_shares_scanned(&mut self) -> (u32, u32) {

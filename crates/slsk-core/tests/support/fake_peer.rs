@@ -96,6 +96,33 @@ impl PeerStream {
         self.stream.write_all(bytes).await.unwrap();
     }
 
+    /// Reads `len` unframed bytes, as on a file connection.
+    pub async fn recv_raw(&mut self, len: usize) -> Vec<u8> {
+        timeout(TIMEOUT, async {
+            while self.buffer.len() < len {
+                let read = self.stream.read_buf(&mut self.buffer).await.unwrap();
+                assert!(read > 0, "the engine closed the connection");
+            }
+            self.buffer.split_to(len).to_vec()
+        })
+        .await
+        .expect("the engine sent too little")
+    }
+
+    /// Reads unframed bytes until the engine closes the connection.
+    pub async fn recv_until_closed(&mut self) -> Vec<u8> {
+        timeout(TIMEOUT, async {
+            loop {
+                match self.stream.read_buf(&mut self.buffer).await {
+                    Ok(0) | Err(_) => return self.buffer.split().to_vec(),
+                    Ok(_) => {}
+                }
+            }
+        })
+        .await
+        .expect("the engine kept the connection open")
+    }
+
     pub async fn recv_init(&mut self) -> PeerInit {
         let frame = self.read_frame(CodeWidth::U8).await;
         PeerInit::decode(frame.code, &frame.payload).unwrap()

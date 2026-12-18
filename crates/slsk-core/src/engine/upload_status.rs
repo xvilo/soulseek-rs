@@ -3,8 +3,7 @@
 use slsk_config::settings::Settings;
 
 /// The transfer module keeps these numbers current through
-/// `Engine::upload_status`. Until it exists, every slot is free and the
-/// queue is empty.
+/// `Engine::refresh_upload_status`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct UploadStatus {
     pub total_slots: u32,

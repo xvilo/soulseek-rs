@@ -265,7 +265,7 @@ impl Engine {
                     slots_free,
                 },
             ),
-            other => self.transfer_message(connection, username, &other),
+            other => self.transfer_message(connection, username, other),
         }
     }
 }

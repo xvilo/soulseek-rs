@@ -28,6 +28,19 @@ pub struct EngineConfig {
     /// share is the largest legitimate one.
     pub max_peer_message_len: usize,
     pub max_results_per_search: usize,
+    /// How long each step of starting a transfer may take: the token and
+    /// offset on a file connection, and the uploader's connection after we
+    /// accepted their offer.
+    pub file_handshake_timeout: Duration,
+    /// How long a download waits before asking the uploader again after a
+    /// failed attempt.
+    pub transfer_retry_delay: Duration,
+    /// Failed attempts in a row before a download is marked failed.
+    pub max_transfer_retries: u32,
+    /// Changes to the download list are written to disk at most this often.
+    pub transfer_save_delay: Duration,
+    /// How often a running transfer reports its progress.
+    pub transfer_progress_interval: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +65,11 @@ impl Default for EngineConfig {
             max_peer_connections: 200,
             max_peer_message_len: 64 * 1024 * 1024,
             max_results_per_search: 2000,
+            file_handshake_timeout: Duration::from_mins(1),
+            transfer_retry_delay: Duration::from_secs(30),
+            max_transfer_retries: 5,
+            transfer_save_delay: Duration::from_secs(1),
+            transfer_progress_interval: Duration::from_millis(250),
         }
     }
 }

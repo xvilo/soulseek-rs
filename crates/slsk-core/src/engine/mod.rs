@@ -51,6 +51,7 @@ use search::Searches;
 use server::{LinkEvent, LinkId, ServerLink};
 use session::{Credentials, Phase, Session, login_failure_text};
 use shares::Shares;
+use transfers::Transfers;
 use upload_status::UploadStatus;
 use users::UserList;
 
@@ -65,6 +66,7 @@ pub(crate) async fn run(
     let mut engine = Engine::new(paths, config, events, link_events, inbox);
     engine.start_listening();
     engine.load_shares();
+    engine.load_download_queue();
 
     // An app-level ping rather than TCP keepalive: tokio can only switch
     // keepalive on with the OS default idle time, two hours on macOS, which
@@ -86,6 +88,8 @@ pub(crate) async fn run(
             _ = keepalive.tick() => engine.send_keepalive(),
         }
     }
+
+    engine.save_download_queue_now().await;
 
     // The runtime ends with this function, so the router is told about the
     // port now or never.
@@ -129,6 +133,7 @@ struct Engine {
     user_infos: PendingRequests,
     distributed: Distributed,
     upload_status: UploadStatus,
+    transfers: Transfers,
 }
 
 impl Engine {
@@ -144,6 +149,7 @@ impl Engine {
         }
         let loaded = Settings::load(&paths);
         let upload_status = UploadStatus::idle(&loaded.settings);
+        let transfers = Transfers::new(&loaded.settings.limits);
         let engine = Self {
             paths,
             config,
@@ -168,6 +174,7 @@ impl Engine {
             user_infos: PendingRequests::default(),
             distributed: Distributed::default(),
             upload_status,
+            transfers,
         };
         engine.emit(Event::SettingsChanged(Box::new(engine.settings.clone())));
         if let Some(warning) = loaded.warning {
@@ -261,7 +268,22 @@ impl Engine {
                 self.remove_from_list(UserList::Ignored, &username);
             }
             Command::UpdateSettings(settings) => self.update_settings(*settings),
-            other => tracing::debug!(?other, "command not handled yet"),
+            Command::Download { username, file } => {
+                let folder = file
+                    .folder()
+                    .rsplit('\\')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned();
+                self.download(username, file, &[&folder]);
+            }
+            Command::DownloadFolder { username, folder } => {
+                self.download_folder(&username, folder);
+            }
+            Command::PauseTransfer(id) => self.pause_transfer(id),
+            Command::ResumeTransfer(id) | Command::RetryTransfer(id) => self.resume_transfer(id),
+            Command::RemoveTransfer(id) => self.remove_transfer(id),
+            Command::ClearFinishedTransfers => self.clear_finished_transfers(),
         }
     }
 
@@ -490,5 +512,7 @@ impl Engine {
         for username in users {
             self.send_watch(username);
         }
+        self.request_queued_downloads();
+        self.start_uploads();
     }
 }

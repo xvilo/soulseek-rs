@@ -14,7 +14,7 @@ pub(super) const FILE_NAME: &str = "transfers.json";
 
 /// A download as it is saved and restored.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct StoredDownload {
+pub(in crate::engine) struct StoredDownload {
     pub transfer: Transfer,
     pub incomplete_path: PathBuf,
 }

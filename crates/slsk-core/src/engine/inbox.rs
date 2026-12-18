@@ -10,6 +10,7 @@ use super::connect::ConnectNews;
 use super::listener::IncomingConnection;
 use super::peer_connection::{ConnectionId, PeerEvent};
 use super::shares::SharesNews;
+use super::transfers::{TransferNews, TransferTimer};
 use crate::api::{Event, PortStatus};
 
 #[derive(Debug)]
@@ -31,6 +32,7 @@ pub(super) enum Background {
         username: String,
         message: PeerMessage,
     },
+    Transfer(TransferNews),
 }
 
 #[derive(Debug)]
@@ -38,9 +40,16 @@ pub(super) enum Timer {
     /// Reaching a peer took too long.
     Connect(u32),
     /// A browse request got no answer.
-    Browse { username: String, request: u64 },
+    Browse {
+        username: String,
+        request: u64,
+    },
     /// A user-info request got no answer.
-    UserInfo { username: String, request: u64 },
+    UserInfo {
+        username: String,
+        request: u64,
+    },
+    Transfer(TransferTimer),
 }
 
 impl Engine {
@@ -54,6 +63,7 @@ impl Engine {
             Background::Timer(timer) => self.timer_fired(timer),
             Background::Reply { connection, frame } => self.send_frame_on(connection, frame),
             Background::SendToPeer { username, message } => self.send_to_peer(&username, message),
+            Background::Transfer(news) => self.handle_transfer_news(news),
         }
     }
 
@@ -74,6 +84,7 @@ impl Engine {
             Timer::UserInfo { username, request } => {
                 self.user_info_timed_out(&username, request);
             }
+            Timer::Transfer(timer) => self.transfer_timer_fired(timer),
         }
     }
 }

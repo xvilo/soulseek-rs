@@ -88,8 +88,8 @@ impl Engine {
         let port_changed = new.listen_port != old.network.listen_port;
         let mapping_changed = new.port_mapping != old.network.port_mapping;
         let folders_changed = self.settings.shares.folders != old.shares.folders;
-        self.upload_status.total_slots = self.settings.limits.upload_slots;
         self.settings_edited();
+        self.transfer_limits_changed();
         if port_changed {
             self.start_listening();
             if self.session.is_logged_in() {
