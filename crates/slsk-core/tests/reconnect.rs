@@ -1,0 +1,124 @@
+mod support;
+
+use std::time::Duration;
+
+use slsk_core::EngineConfig;
+use slsk_core::api::{Command, ConnectionState, Event};
+use slsk_proto::server::{FromServer, ToServer};
+use support::{FakeServer, RETRY_DELAY, TestClient};
+
+#[tokio::test]
+async fn dropped_connection_is_retried_with_the_same_login() {
+    let (mut server, mut client) = support::logged_in(|_| {}).await;
+
+    server.drop_connection();
+    let ConnectionState::Reconnecting {
+        retry_in_secs,
+        reason,
+    } = client.expect_connection().await
+    else {
+        panic!("expected a reconnect");
+    };
+    assert_eq!(retry_in_secs, 0);
+    assert_eq!(reason, "The server closed the connection");
+
+    assert_eq!(server.accept_login("again").await, "me");
+    assert_eq!(
+        client.expect_connection().await,
+        ConnectionState::Connecting
+    );
+    assert_eq!(
+        client.expect_connection().await,
+        ConnectionState::LoggedIn {
+            username: "me".into(),
+            motd: "again".into()
+        }
+    );
+}
+
+#[tokio::test]
+async fn relogged_elsewhere_stops_for_good() {
+    let (mut server, mut client) = support::logged_in(|_| {}).await;
+
+    server.send(FromServer::Relogged).await;
+    server.drop_connection();
+
+    assert_eq!(client.next_event().await, Event::LoggedInElsewhere);
+    assert!(matches!(
+        client.next_event().await,
+        Event::Connection(ConnectionState::Disconnected { reason: Some(_) })
+    ));
+    server.assert_no_connection_within(RETRY_DELAY * 10).await;
+}
+
+#[tokio::test]
+async fn refused_login_during_a_retry_ends_it() {
+    let (mut server, mut client) = support::logged_in(|_| {}).await;
+
+    server.drop_connection();
+    server.accept().await;
+    server
+        .expect(|message| matches!(message, ToServer::Login { .. }).then_some(()))
+        .await;
+    server
+        .send(FromServer::LoginFailed {
+            reason: "INVALIDPASS".into(),
+            detail: None,
+        })
+        .await;
+    server.drop_connection();
+
+    let reason = client
+        .expect_event(|event| match event {
+            Event::Connection(ConnectionState::Disconnected { reason }) => Some(reason.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(reason.as_deref(), Some("Wrong password"));
+    server.assert_no_connection_within(RETRY_DELAY * 10).await;
+}
+
+#[tokio::test]
+async fn disconnect_while_waiting_cancels_the_retry() {
+    let mut server = FakeServer::start().await;
+    let config = EngineConfig {
+        reconnect_delays: vec![Duration::from_millis(200)],
+        ..EngineConfig::default()
+    };
+    let mut client = TestClient::start_configured(&server, |_| {}, config).await;
+    client.connect("me", "secret");
+    server.accept_login("hi").await;
+
+    server.drop_connection();
+    client
+        .expect_event(|event| {
+            matches!(
+                event,
+                Event::Connection(ConnectionState::Reconnecting { .. })
+            )
+            .then_some(())
+        })
+        .await;
+    client.send(Command::Disconnect);
+    assert_eq!(
+        client.expect_connection().await,
+        ConnectionState::Disconnected { reason: None }
+    );
+    server
+        .assert_no_connection_within(Duration::from_millis(500))
+        .await;
+}
+
+#[tokio::test]
+async fn keepalive_pings_the_server() {
+    let mut server = FakeServer::start().await;
+    let config = EngineConfig {
+        keepalive_interval: Duration::from_millis(20),
+        ..support::fast_config()
+    };
+    let client = TestClient::start_configured(&server, |_| {}, config).await;
+    client.connect("me", "secret");
+    server.accept_login("hi").await;
+
+    server.expect_message(ToServer::CheckPrivileges).await;
+}

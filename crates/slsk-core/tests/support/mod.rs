@@ -39,6 +39,14 @@ impl TestClient {
     /// Writes a settings file pointing at `server`, after `edit` has
     /// changed it, and starts an engine on it.
     pub async fn start_with(server: &FakeServer, edit: impl FnOnce(&mut Settings)) -> Self {
+        Self::start_configured(server, edit, fast_config()).await
+    }
+
+    pub async fn start_configured(
+        server: &FakeServer,
+        edit: impl FnOnce(&mut Settings),
+        config: EngineConfig,
+    ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let paths = Paths::under(root.path());
         paths.ensure_dirs().unwrap();
@@ -48,7 +56,7 @@ impl TestClient {
         edit(&mut settings);
         settings.save(&paths).unwrap();
 
-        let (client, events) = Client::start_with(paths.clone(), fast_config());
+        let (client, events) = Client::start_with(paths.clone(), config);
         let mut test_client = Self {
             client,
             events,
