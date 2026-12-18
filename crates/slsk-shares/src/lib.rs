@@ -4,13 +4,17 @@
 //! The library is synchronous; the engine runs it on a blocking task.
 
 mod attributes;
+mod index;
 mod model;
+mod query;
 mod scanner;
 #[cfg(test)]
 mod test_support;
 mod virtual_root;
 mod walk;
+mod words;
 
+pub use index::{DEFAULT_MAX_RESULTS, ShareIndex};
 pub use model::{
     ScannedFile, ScannedFolder, ScannedShare, ScannedShares, StoredAttributes, Timestamp,
 };
