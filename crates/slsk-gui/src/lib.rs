@@ -4,5 +4,14 @@
 // attribute would sit on almost all of them and say nothing.
 #![allow(clippy::must_use_candidate)]
 
+pub mod app;
+pub mod components;
+pub mod demo;
+pub mod inputs;
 pub mod model;
+pub mod platform;
 pub mod theme;
+pub mod views;
+
+#[cfg(test)]
+mod ui_tests;

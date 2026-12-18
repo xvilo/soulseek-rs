@@ -1,9 +1,12 @@
 //! The resolved theme from `slsk-config`, converted into the colours and
 //! sizes GPUI draws with.
 
-use gpui::{Hsla, Pixels, Rgba, px};
+use gpui::{App, Hsla, Pixels, Rgba, px};
+use gpui_component::theme::{Theme as ComponentTheme, ThemeMode};
 use slsk_config::resolved::ResolvedTheme;
+use slsk_config::settings::Appearance;
 use slsk_config::theme::Color;
+use slsk_config::theme::ThemeLibrary;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Colors {
@@ -61,6 +64,13 @@ pub fn hsla(color: Color) -> Hsla {
 }
 
 impl SeekTheme {
+    /// The built-in Dark theme with default appearance, for windows shown
+    /// before settings are loaded.
+    pub fn default_dark() -> Self {
+        let (library, _) = ThemeLibrary::load(std::path::Path::new(""));
+        Self::from_resolved(&ResolvedTheme::resolve(&library, &Appearance::default()))
+    }
+
     pub fn from_resolved(resolved: &ResolvedTheme) -> Self {
         let palette = &resolved.palette;
         let colors = Colors {
@@ -100,10 +110,67 @@ impl SeekTheme {
     }
 }
 
+/// gpui-component draws inputs, sliders and switches from its own global
+/// theme, so our colours are copied into it whenever ours change.
+pub fn apply_to_components(theme: &SeekTheme, cx: &mut App) {
+    let mode = if theme.is_dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    // Switching mode reloads the stock colours, so it has to happen in its
+    // own update before ours are written.
+    if ComponentTheme::global(cx).mode != mode {
+        ComponentTheme::change(mode, None, cx);
+    }
+    let c = theme.colors;
+    ComponentTheme::update(cx, |target| {
+        target.font_size = theme.text.body;
+        target.radius = theme.radius;
+        target.radius_lg = theme.radius * 1.5;
+        target.shadow = false;
+        let colors = &mut target.colors;
+        colors.background = c.background;
+        colors.foreground = c.text;
+        colors.border = c.border;
+        colors.input = c.border;
+        colors.ring = c.accent;
+        colors.caret = c.accent;
+        colors.selection = c.accent.opacity(0.35);
+        colors.primary = c.accent;
+        colors.primary_hover = c.accent.opacity(0.9);
+        colors.primary_active = c.accent.opacity(0.8);
+        colors.primary_foreground = c.accent_text;
+        colors.secondary = c.surface;
+        colors.secondary_hover = c.surface_hover;
+        colors.secondary_active = c.surface_hover;
+        colors.secondary_foreground = c.text;
+        colors.muted = c.surface;
+        colors.muted_foreground = c.text_muted;
+        colors.accent = c.surface_hover;
+        colors.accent_foreground = c.text;
+        colors.popover = c.surface;
+        colors.popover_foreground = c.text;
+        colors.list_hover = c.surface_hover;
+        colors.list_active = c.selection;
+        colors.sidebar = c.sidebar;
+        colors.sidebar_foreground = c.text;
+        colors.slider_bar = c.accent;
+        colors.slider_thumb = c.accent_text;
+        colors.switch = c.surface_hover;
+        colors.switch_thumb = c.text;
+        colors.progress_bar = c.accent;
+        colors.success = c.success;
+        colors.warning = c.warning;
+        colors.danger = c.danger;
+        colors.scrollbar_thumb = c.text_muted.opacity(0.4);
+        colors.scrollbar_thumb_hover = c.text_muted.opacity(0.6);
+    });
+}
+
 #[cfg(test)]
 mod tests {
-    use slsk_config::settings::{Appearance, Density};
-    use slsk_config::theme::ThemeLibrary;
+    use slsk_config::settings::Density;
 
     use super::*;
 

@@ -1,0 +1,215 @@
+//! Tests that drive the root view through GPUI's test context, with a
+//! detached client standing in for the engine.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::{Entity, TestAppContext, VisualTestContext, px};
+use gpui_component::theme::{Theme as ComponentTheme, ThemeMode};
+use slsk_config::credentials::{CredentialStore, MemoryStore};
+use slsk_config::settings::Settings;
+use slsk_core::Client;
+use slsk_core::api::{Command, ConnectionState, Event, RemoteFile, SearchResult};
+use slsk_proto::types::FileAttributes;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+use crate::app::{SeekApp, Startup};
+use crate::inputs::Inputs;
+
+struct Harness<'a> {
+    app: Entity<SeekApp>,
+    cx: &'a mut VisualTestContext,
+    events: UnboundedSender<Event>,
+    commands: UnboundedReceiver<Command>,
+    credentials: Arc<MemoryStore>,
+}
+
+impl Harness<'_> {
+    fn send(&mut self, event: Event) {
+        self.events.send(event).unwrap();
+        self.cx.run_until_parked();
+    }
+
+    fn sent(&mut self) -> Vec<Command> {
+        std::iter::from_fn(|| self.commands.try_recv().ok()).collect()
+    }
+
+    fn shows(&mut self, selector: &'static str) -> bool {
+        self.cx.update(|window, _| window.refresh());
+        self.cx.run_until_parked();
+        self.cx.debug_bounds(selector).is_some()
+    }
+}
+
+fn open(cx: &mut TestAppContext) -> Harness<'_> {
+    cx.update(gpui_component::init);
+    let detached = Client::detached();
+    let credentials = Arc::new(MemoryStore::default());
+    let startup = Startup {
+        client: detached.client,
+        events: detached.event_receiver,
+        credentials: credentials.clone(),
+        themes_dir: PathBuf::from("/nonexistent/seek-themes"),
+        watch_themes: false,
+    };
+    let (app, cx) = cx.add_window_view(|window, cx| SeekApp::new(startup, window, cx));
+    cx.run_until_parked();
+    Harness {
+        app,
+        cx,
+        events: detached.events,
+        commands: detached.commands,
+        credentials,
+    }
+}
+
+fn logged_in() -> Event {
+    Event::Connection(ConnectionState::LoggedIn {
+        username: "me".into(),
+        motd: String::new(),
+    })
+}
+
+#[gpui::test]
+fn logged_out_shows_the_login_view(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    assert!(h.shows("login-view"));
+    assert!(!h.shows("main-layout"));
+}
+
+#[gpui::test]
+fn logging_in_switches_to_the_main_layout(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    h.send(logged_in());
+    assert!(h.shows("main-layout"));
+    assert!(!h.shows("login-view"));
+}
+
+#[gpui::test]
+fn a_dropped_connection_keeps_the_main_layout_while_reconnecting(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    h.send(logged_in());
+    h.send(Event::Connection(ConnectionState::Reconnecting {
+        retry_in_secs: 5,
+        reason: "Server closed the connection".into(),
+    }));
+    assert!(h.shows("main-layout"));
+    h.send(Event::Connection(ConnectionState::Disconnected {
+        reason: Some("Gave up".into()),
+    }));
+    assert!(h.shows("login-view"));
+}
+
+#[gpui::test]
+fn settings_changed_event_changes_the_theme(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    let mut settings = Settings::default();
+    settings.appearance.theme = "light".into();
+    settings.appearance.font_scale = 1.25;
+    h.send(Event::SettingsChanged(Box::new(settings)));
+
+    let (id, body, is_dark) = h.app.read_with(h.cx, |app, _| {
+        (app.theme.id.clone(), app.theme.text.body, app.theme.is_dark)
+    });
+    assert_eq!(id, "light");
+    assert_eq!(body, px(17.5));
+    assert!(!is_dark);
+    let (mode, background) = h.cx.update(|_, cx| {
+        let theme = ComponentTheme::global(cx);
+        (theme.mode, theme.colors.background)
+    });
+    assert_eq!(mode, ThemeMode::Light);
+    assert_eq!(background, gpui::rgb(0x00ff_ffff).into());
+}
+
+#[gpui::test]
+fn searching_sends_a_search_command(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    h.send(logged_in());
+    h.app.update_in(h.cx, |app, window, cx| {
+        Inputs::set(&app.inputs.search_query, "  boards of canada ", window, cx);
+        app.start_search(window, cx);
+    });
+    let sent = h.sent();
+    let [Command::Search { id, query }] = sent.as_slice() else {
+        panic!("expected one search command, got {sent:?}");
+    };
+    assert_eq!(query, "boards of canada");
+    let (tabs, active) = h.app.read_with(h.cx, |app, _| {
+        (app.state.searches.len(), app.ui.active_search)
+    });
+    assert_eq!(tabs, 1);
+    assert_eq!(active, Some(*id));
+}
+
+#[gpui::test]
+fn search_results_are_grouped_into_rows(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    h.send(logged_in());
+    let id = h.app.update_in(h.cx, |app, window, cx| {
+        Inputs::set(&app.inputs.search_query, "ambient", window, cx);
+        app.start_search(window, cx);
+        app.ui.active_search.unwrap()
+    });
+    let result = |path: &str| SearchResult {
+        username: "bob".into(),
+        file: RemoteFile {
+            path: path.into(),
+            size: 1,
+            attributes: FileAttributes::default(),
+        },
+        slot_free: true,
+        avg_speed: 1,
+        queue_length: 0,
+    };
+    h.send(Event::SearchResults {
+        id,
+        results: vec![result("Music\\a.mp3"), result("Music\\b.mp3")],
+    });
+    let rows = h
+        .app
+        .read_with(h.cx, |app, _| app.ui.search_views[&id].rows.len());
+    assert_eq!(rows, 4, "one user, one folder, two files");
+}
+
+#[gpui::test]
+fn connecting_sends_credentials_and_remembers_the_password(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    h.app.update_in(h.cx, |app, window, cx| {
+        Inputs::set(&app.inputs.login_username, "me", window, cx);
+        Inputs::set(&app.inputs.login_password, "secret", window, cx);
+        app.connect(window, cx);
+    });
+    let sent = h.sent();
+    assert!(sent.contains(&Command::Connect {
+        username: "me".into(),
+        password: "secret".into()
+    }));
+    assert!(sent.iter().any(
+        |command| matches!(command, Command::UpdateSettings(s) if s.account.username == "me")
+    ));
+    assert_eq!(
+        h.credentials.password("me").unwrap().as_deref(),
+        Some("secret")
+    );
+}
+
+#[gpui::test]
+fn appearance_changes_apply_at_once_and_are_sent(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    h.app.update_in(h.cx, |app, window, cx| {
+        app.update_settings(
+            |settings| settings.appearance.theme = "midnight".into(),
+            window,
+            cx,
+        );
+    });
+    assert_eq!(
+        h.app.read_with(h.cx, |app, _| app.theme.id.clone()),
+        "midnight"
+    );
+    let sent = h.sent();
+    assert!(
+        matches!(sent.as_slice(), [Command::UpdateSettings(s)] if s.appearance.theme == "midnight")
+    );
+}

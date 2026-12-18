@@ -57,6 +57,26 @@ pub enum ResultRow {
     File(usize),
 }
 
+pub const MEGABYTE: u64 = 1024 * 1024;
+
+/// Builds filters from the filter bar's text boxes. Sizes are typed in
+/// megabytes; text that isn't a number leaves that filter off.
+pub fn filters_from_text(
+    min_bitrate: &str,
+    min_mb: &str,
+    max_mb: &str,
+    extensions: &str,
+) -> SearchFilters {
+    let megabytes = |text: &str| text.trim().parse::<u64>().ok().map(|mb| mb * MEGABYTE);
+    SearchFilters {
+        min_bitrate: min_bitrate.trim().parse().ok(),
+        min_size: megabytes(min_mb),
+        max_size: megabytes(max_mb),
+        extensions: parse_extensions(extensions),
+        free_slot_only: false,
+    }
+}
+
 /// Splits text like "flac, .MP3 ogg" into `["flac", "mp3", "ogg"]`.
 pub fn parse_extensions(text: &str) -> Vec<String> {
     text.split(|c: char| c == ',' || c.is_whitespace())
@@ -218,6 +238,22 @@ mod tests {
             avg_speed: 100,
             queue_length: 0,
         }
+    }
+
+    #[test]
+    fn filters_are_read_from_text_boxes() {
+        let filters = filters_from_text("256", " 2 ", "abc", "flac");
+        assert_eq!(
+            filters,
+            SearchFilters {
+                min_bitrate: Some(256),
+                min_size: Some(2 * MEGABYTE),
+                max_size: None,
+                extensions: vec!["flac".into()],
+                free_slot_only: false,
+            }
+        );
+        assert!(filters_from_text("", "", "", "").is_empty());
     }
 
     #[test]

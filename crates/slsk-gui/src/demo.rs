@@ -1,0 +1,702 @@
+//! `--demo`: a pretend engine on its own thread that answers commands with
+//! made-up but realistic events, so the UI can be tried without a network.
+//! Nothing is written to disk and no password is stored.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime};
+
+use slsk_config::settings::Settings;
+use slsk_core::api::{
+    ChatLine, Command, ConnectionState, Direction, Event, PortStatus, RemoteFile, RoomMember,
+    RoomSummary, SearchResult, Transfer, TransferId, TransferState,
+};
+use slsk_core::{Client, EventReceiver};
+use slsk_proto::types::{FileAttributes, FileEntry, SharedFolder, UserStats, UserStatus};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+pub const DEMO_USERNAME: &str = "seek-demo";
+
+const PEERS: [&str; 8] = [
+    "aurora_borealis",
+    "vinyl_junkie",
+    "deep.crate",
+    "nightowl",
+    "lofi larry",
+    "bassline",
+    "m.ketola",
+    "sunday_records",
+];
+
+const TICK: Duration = Duration::from_millis(250);
+
+/// # Panics
+/// If the OS refuses to start a thread.
+pub fn start() -> (Client, EventReceiver) {
+    let detached = Client::detached();
+    let events = detached.events;
+    let commands = detached.commands;
+    std::thread::Builder::new()
+        .name("seek-demo".into())
+        .spawn(move || DemoEngine::new(events).run(commands))
+        .expect("failed to start the demo thread");
+    (detached.client, detached.event_receiver)
+}
+
+/// A small deterministic number from text, so the same query always gives
+/// the same pretend results.
+fn pick(seed: &str, modulo: usize) -> usize {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in seed.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    usize::try_from(hash % modulo as u64).unwrap_or(0)
+}
+
+fn title_case(text: &str) -> String {
+    text.split_whitespace()
+        .map(|word| {
+            let mut chars = word.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+const TRACK_NAMES: [&str; 10] = [
+    "Intro",
+    "Night Drive",
+    "Polaroid",
+    "Low Tide",
+    "Signals",
+    "Glass Harbour",
+    "Afterglow",
+    "Paper Moons",
+    "Weightless",
+    "Outro",
+];
+
+fn album_files(folder: &str, lossless: bool, seed: &str) -> Vec<RemoteFile> {
+    let count = 4 + pick(seed, 6);
+    (0..count)
+        .map(|index| {
+            let track = TRACK_NAMES[(index + pick(seed, 10)) % TRACK_NAMES.len()];
+            let duration = 150 + u32::try_from(pick(&format!("{seed}{index}"), 240)).unwrap_or(0);
+            let (extension, attributes, size) = if lossless {
+                let attributes = FileAttributes {
+                    duration_secs: Some(duration),
+                    sample_rate: Some(if pick(seed, 3) == 0 { 96_000 } else { 44_100 }),
+                    bit_depth: Some(if pick(seed, 2) == 0 { 24 } else { 16 }),
+                    ..FileAttributes::default()
+                };
+                ("flac", attributes, u64::from(duration) * 110_000)
+            } else {
+                let bitrate = [192, 256, 320][pick(seed, 3)];
+                let attributes = FileAttributes {
+                    bitrate: Some(bitrate),
+                    duration_secs: Some(duration),
+                    vbr: Some(bitrate == 256),
+                    ..FileAttributes::default()
+                };
+                (
+                    "mp3",
+                    attributes,
+                    u64::from(duration) * u64::from(bitrate) * 125,
+                )
+            };
+            RemoteFile {
+                path: format!("{folder}\\{:02} - {track}.{extension}", index + 1),
+                size,
+                attributes,
+            }
+        })
+        .collect()
+}
+
+/// Pretend answers to a search: a few users, each with an album or two
+/// named after the query.
+pub fn fake_results(query: &str) -> Vec<SearchResult> {
+    let artist = title_case(query.trim());
+    let mut results = Vec::new();
+    for (index, user) in PEERS.iter().enumerate() {
+        let seed = format!("{query}{user}");
+        if pick(&seed, 4) == 0 {
+            continue;
+        }
+        let albums = 1 + pick(&seed, 2);
+        for album in 0..albums {
+            let year = 1994 + pick(&format!("{seed}{album}"), 30);
+            let lossless = (index + album) % 2 == 0;
+            let folder = format!(
+                "@@music\\{artist}\\{artist} - Album {} ({year}){}",
+                album + 1,
+                if lossless { " [FLAC]" } else { "" }
+            );
+            for file in album_files(&folder, lossless, &format!("{seed}{album}")) {
+                results.push(SearchResult {
+                    username: (*user).to_owned(),
+                    file,
+                    slot_free: pick(&seed, 3) != 0,
+                    avg_speed: 200_000 + u32::try_from(pick(&seed, 4_000_000)).unwrap_or(0),
+                    queue_length: u32::try_from(pick(&seed, 12)).unwrap_or(0),
+                });
+            }
+        }
+    }
+    results
+}
+
+fn fake_shares(username: &str) -> Vec<SharedFolder> {
+    let artists = [
+        "Boards of Canada",
+        "Bonobo",
+        "Floating Points",
+        "Khruangbin",
+        "Nujabes",
+    ];
+    let mut folders = Vec::new();
+    for (index, artist) in artists.iter().enumerate() {
+        if pick(&format!("{username}{artist}"), 3) == 0 {
+            continue;
+        }
+        for album in 0..=pick(&format!("{artist}{username}"), 3) {
+            let folder = format!(
+                "Music\\{artist}\\Album {} ({})",
+                album + 1,
+                2001 + index * 3 + album
+            );
+            let lossless = album % 2 == 0;
+            let files = album_files(&folder, lossless, &folder)
+                .into_iter()
+                .map(|file| FileEntry {
+                    name: file.file_name().to_owned(),
+                    size: file.size,
+                    attributes: file.attributes,
+                })
+                .collect();
+            folders.push(SharedFolder {
+                path: folder,
+                files,
+            });
+        }
+    }
+    folders.push(SharedFolder {
+        path: "Mixes\\Late Night".into(),
+        files: Vec::new(),
+    });
+    folders
+}
+
+fn line(username: &str, text: &str, incoming: bool, minutes_ago: u64) -> ChatLine {
+    ChatLine {
+        username: username.to_owned(),
+        text: text.to_owned(),
+        time: SystemTime::now() - Duration::from_secs(minutes_ago * 60),
+        incoming,
+    }
+}
+
+fn member(username: &str) -> RoomMember {
+    RoomMember {
+        username: username.to_owned(),
+        status: if pick(username, 4) == 0 {
+            UserStatus::Away
+        } else {
+            UserStatus::Online
+        },
+        stats: UserStats {
+            avg_speed: 500_000,
+            files: 4000 + u32::try_from(pick(username, 30_000)).unwrap_or(0),
+            dirs: 300,
+            ..UserStats::default()
+        },
+    }
+}
+
+struct DemoEngine {
+    events: UnboundedSender<Event>,
+    settings: Settings,
+    username: String,
+    transfers: BTreeMap<TransferId, Transfer>,
+    next_transfer: u64,
+    scheduled: Vec<(Instant, Event)>,
+    ticks: u64,
+}
+
+impl DemoEngine {
+    fn new(events: UnboundedSender<Event>) -> Self {
+        let mut settings = Settings::default();
+        settings.account.username = DEMO_USERNAME.into();
+        settings.downloads.folder = PathBuf::from("/tmp/seek-demo/downloads");
+        settings.users.buddies = vec!["vinyl_junkie".into(), "nightowl".into(), "m.ketola".into()];
+        settings.users.ignored = vec!["spam_bot_3000".into()];
+        settings.shares.folders = vec![PathBuf::from("/Users/demo/Music")];
+        Self {
+            events,
+            settings,
+            username: DEMO_USERNAME.into(),
+            transfers: BTreeMap::new(),
+            next_transfer: 1,
+            scheduled: Vec::new(),
+            ticks: 0,
+        }
+    }
+
+    fn send(&self, event: Event) {
+        let _ = self.events.send(event);
+    }
+
+    fn later(&mut self, delay: Duration, event: Event) {
+        self.scheduled.push((Instant::now() + delay, event));
+    }
+
+    fn run(mut self, mut commands: UnboundedReceiver<Command>) {
+        self.send(Event::SettingsChanged(Box::new(self.settings.clone())));
+        self.send(Event::Port(PortStatus::Mapped {
+            external_port: 2234,
+        }));
+        self.send(Event::SharesScanned {
+            folders: 214,
+            files: 3187,
+        });
+        // The demo logs in by itself so the main layout shows straight away.
+        self.handle(Command::Connect {
+            username: DEMO_USERNAME.into(),
+            password: String::new(),
+        });
+        loop {
+            loop {
+                match commands.try_recv() {
+                    Ok(command) => self.handle(command),
+                    Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                    Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return,
+                }
+            }
+            self.deliver_due();
+            self.tick();
+            std::thread::sleep(TICK);
+        }
+    }
+
+    fn deliver_due(&mut self) {
+        let now = Instant::now();
+        let (due, waiting): (Vec<_>, Vec<_>) =
+            self.scheduled.drain(..).partition(|(at, _)| *at <= now);
+        self.scheduled = waiting;
+        for (_, event) in due {
+            self.send(event);
+        }
+    }
+
+    fn handle(&mut self, command: Command) {
+        match command {
+            Command::Connect { username, .. } => self.connect(username),
+            Command::Disconnect => self.send(Event::Connection(ConnectionState::Disconnected {
+                reason: None,
+            })),
+            Command::Search { id, query } => {
+                let results = fake_results(&query);
+                let mut delay = Duration::from_millis(300);
+                for batch in results.chunks(12) {
+                    self.later(
+                        delay,
+                        Event::SearchResults {
+                            id,
+                            results: batch.to_vec(),
+                        },
+                    );
+                    delay += Duration::from_millis(400);
+                }
+            }
+            Command::Download { username, file } => {
+                self.add_transfer(&username, file, Direction::Download);
+            }
+            Command::DownloadFolder { username, folder } => {
+                for file in album_files(&folder, folder.contains("FLAC"), &folder) {
+                    self.add_transfer(&username, file, Direction::Download);
+                }
+            }
+            Command::PauseTransfer(id) => self.set_state(id, TransferState::Paused),
+            Command::ResumeTransfer(id) | Command::RetryTransfer(id) => {
+                self.set_state(id, TransferState::Queued { place: Some(1) });
+            }
+            Command::RemoveTransfer(id) => {
+                self.transfers.remove(&id);
+                self.send(Event::TransferRemoved(id));
+            }
+            Command::ClearFinishedTransfers => {
+                let finished: Vec<TransferId> = self
+                    .transfers
+                    .values()
+                    .filter(|t| t.state.is_finished())
+                    .map(|t| t.id)
+                    .collect();
+                for id in finished {
+                    self.transfers.remove(&id);
+                    self.send(Event::TransferRemoved(id));
+                }
+            }
+            Command::BrowseUser(username) => {
+                let folders = fake_shares(&username);
+                self.later(
+                    Duration::from_millis(600),
+                    Event::BrowseResult { username, folders },
+                );
+            }
+            Command::SendPrivateMessage { username, text } => {
+                let own = self.username.clone();
+                self.send(Event::PrivateMessage {
+                    username: username.clone(),
+                    line: line(&own, &text, false, 0),
+                });
+                self.later(
+                    Duration::from_secs(2),
+                    Event::PrivateMessage {
+                        username: username.clone(),
+                        line: line(&username, "haha nice, I'll check it out", true, 0),
+                    },
+                );
+            }
+            Command::RefreshRoomList => self.send(Event::RoomList(room_list())),
+            Command::JoinRoom(room) => self.join_room(&room),
+            Command::LeaveRoom(room) => self.send(Event::RoomLeft(room)),
+            Command::SayInRoom { room, text } => {
+                let own = self.username.clone();
+                self.send(Event::RoomMessage {
+                    room,
+                    line: line(&own, &text, false, 0),
+                });
+            }
+            Command::AddBuddy(user) => {
+                self.edit_users(|users| push_unique(&mut users.buddies, user));
+            }
+            Command::RemoveBuddy(user) => {
+                self.edit_users(|users| users.buddies.retain(|u| *u != user));
+            }
+            Command::BanUser(user) => self.edit_users(|users| push_unique(&mut users.banned, user)),
+            Command::UnbanUser(user) => {
+                self.edit_users(|users| users.banned.retain(|u| *u != user));
+            }
+            Command::IgnoreUser(user) => {
+                self.edit_users(|users| push_unique(&mut users.ignored, user));
+            }
+            Command::UnignoreUser(user) => {
+                self.edit_users(|users| users.ignored.retain(|u| *u != user));
+            }
+            Command::RescanShares => self.later(
+                Duration::from_secs(1),
+                Event::SharesScanned {
+                    folders: 215,
+                    files: 3201,
+                },
+            ),
+            Command::UpdateSettings(settings) => {
+                self.settings = *settings;
+                self.send(Event::SettingsChanged(Box::new(self.settings.clone())));
+            }
+            Command::SetAway(_)
+            | Command::CancelSearch(_)
+            | Command::GetUserInfo(_)
+            | Command::WatchUser(_) => {}
+        }
+    }
+
+    fn connect(&mut self, username: String) {
+        self.username.clone_from(&username);
+        self.send(Event::Connection(ConnectionState::Connecting));
+        let motd = "Welcome to the demo. Nothing here touches the real network.".to_owned();
+        self.later(
+            Duration::from_millis(900),
+            Event::Connection(ConnectionState::LoggedIn { username, motd }),
+        );
+        self.later(Duration::from_millis(1000), Event::RoomList(room_list()));
+        self.join_room("indieheads");
+        self.join_room("electronic");
+        for buddy in self.settings.users.buddies.clone() {
+            let status = if buddy == "nightowl" {
+                UserStatus::Away
+            } else {
+                UserStatus::Online
+            };
+            self.later(
+                Duration::from_millis(1100),
+                Event::UserStatus {
+                    username: buddy,
+                    status,
+                    privileged: false,
+                },
+            );
+        }
+        let chats = [
+            (
+                "vinyl_junkie",
+                "hey! saw you have the full Boards of Canada discography?",
+                42,
+            ),
+            ("vinyl_junkie", "mind if I queue a few albums?", 41),
+            (
+                "m.ketola",
+                "thanks for the upload, the FLACs are perfect",
+                7,
+            ),
+        ];
+        for (user, text, minutes) in chats {
+            self.later(
+                Duration::from_millis(1200),
+                Event::PrivateMessage {
+                    username: user.into(),
+                    line: line(user, text, true, minutes),
+                },
+            );
+        }
+        self.seed_transfers();
+    }
+
+    fn join_room(&mut self, room: &str) {
+        let members: Vec<RoomMember> = PEERS.iter().map(|user| member(user)).collect();
+        self.later(
+            Duration::from_millis(1000),
+            Event::RoomJoined {
+                room: room.to_owned(),
+                members,
+            },
+        );
+        let backlog = [
+            (
+                "aurora_borealis",
+                "anyone got the new Floating Points in 24 bit?",
+                30,
+            ),
+            (
+                "aurora_borealis",
+                "the vinyl rip floating around is clipped",
+                29,
+            ),
+            (
+                "deep.crate",
+                "check vinyl_junkie, they usually have hi-res stuff",
+                27,
+            ),
+            ("lofi larry", "good morning room ☕", 12),
+            (
+                "bassline",
+                "morning! anyone up for a listening session later?",
+                11,
+            ),
+            ("bassline", "thinking ambient / downtempo", 11),
+        ];
+        for (user, text, minutes) in backlog {
+            self.later(
+                Duration::from_millis(1050),
+                Event::RoomMessage {
+                    room: room.to_owned(),
+                    line: line(user, text, true, minutes),
+                },
+            );
+        }
+    }
+
+    fn seed_transfers(&mut self) {
+        let examples = [
+            (
+                "vinyl_junkie",
+                "Music\\Bonobo\\Migration (2017)\\01 - Migration.flac",
+                TransferState::InProgress {
+                    bytes_per_sec: 1_400_000,
+                },
+            ),
+            (
+                "vinyl_junkie",
+                "Music\\Bonobo\\Migration (2017)\\02 - Break Apart.flac",
+                TransferState::Queued { place: Some(2) },
+            ),
+            (
+                "deep.crate",
+                "Shared\\Nujabes\\Modal Soul\\03 - Feather.mp3",
+                TransferState::Completed,
+            ),
+            (
+                "bassline",
+                "Music\\Khruangbin\\Mordechai\\05 - Time.mp3",
+                TransferState::Failed {
+                    reason: "User went offline".into(),
+                },
+            ),
+            (
+                "nightowl",
+                "Music\\Floating Points\\Crush\\04 - Bias.flac",
+                TransferState::Paused,
+            ),
+        ];
+        for (user, path, state) in examples {
+            let id = self.add_transfer(
+                user,
+                RemoteFile {
+                    path: path.into(),
+                    size: 38_000_000,
+                    attributes: FileAttributes::default(),
+                },
+                Direction::Download,
+            );
+            if let Some(transfer) = self.transfers.get_mut(&id) {
+                transfer.bytes_done = match state {
+                    TransferState::Completed => 38_000_000,
+                    TransferState::Queued { .. } => 0,
+                    _ => 12_500_000,
+                };
+                transfer.state = state;
+                let update = Event::TransferUpdated(transfer.clone());
+                self.send(update);
+            }
+        }
+        let upload = self.add_transfer(
+            "lofi larry",
+            RemoteFile {
+                path: "Music\\Boards of Canada\\Geogaddi\\07 - Julie and Candy.flac".into(),
+                size: 41_000_000,
+                attributes: FileAttributes::default(),
+            },
+            Direction::Upload,
+        );
+        self.set_state(
+            upload,
+            TransferState::InProgress {
+                bytes_per_sec: 650_000,
+            },
+        );
+    }
+
+    fn add_transfer(
+        &mut self,
+        username: &str,
+        file: RemoteFile,
+        direction: Direction,
+    ) -> TransferId {
+        let id = TransferId(self.next_transfer);
+        self.next_transfer += 1;
+        let local_path = self.settings.downloads.folder.join(file.file_name());
+        let transfer = Transfer {
+            id,
+            direction,
+            username: username.to_owned(),
+            file,
+            local_path,
+            bytes_done: 0,
+            state: TransferState::Queued { place: Some(3) },
+        };
+        self.send(Event::TransferUpdated(transfer.clone()));
+        self.transfers.insert(id, transfer);
+        id
+    }
+
+    fn set_state(&mut self, id: TransferId, state: TransferState) {
+        if let Some(transfer) = self.transfers.get_mut(&id) {
+            transfer.state = state;
+            let update = Event::TransferUpdated(transfer.clone());
+            self.send(update);
+        }
+    }
+
+    /// Moves every transfer along: queued ones start after a while, running
+    /// ones gain bytes until they finish.
+    fn tick(&mut self) {
+        self.ticks += 1;
+        let ticks_per_sec = 4;
+        let mut updates = Vec::new();
+        for transfer in self.transfers.values_mut() {
+            match transfer.state {
+                TransferState::Queued { .. } if self.ticks % 8 == transfer.id.0 % 8 => {
+                    transfer.state = TransferState::InProgress {
+                        bytes_per_sec: 400_000 + transfer.id.0 * 150_000,
+                    };
+                }
+                TransferState::InProgress { bytes_per_sec } => {
+                    transfer.bytes_done = (transfer.bytes_done + bytes_per_sec / ticks_per_sec)
+                        .min(transfer.file.size);
+                    if transfer.bytes_done == transfer.file.size {
+                        transfer.state = TransferState::Completed;
+                    }
+                }
+                _ => continue,
+            }
+            updates.push(Event::TransferUpdated(transfer.clone()));
+        }
+        for update in updates {
+            self.send(update);
+        }
+        if self.ticks.is_multiple_of(40) {
+            let user = PEERS[pick(&self.ticks.to_string(), PEERS.len())];
+            let chatter = [
+                "nice",
+                "anyone tried the new Seek client?",
+                "brb",
+                "that track is a classic",
+                "queueing now, thanks!",
+            ];
+            let text = chatter[pick(&format!("{}x", self.ticks), chatter.len())];
+            self.send(Event::RoomMessage {
+                room: "indieheads".into(),
+                line: line(user, text, true, 0),
+            });
+        }
+    }
+
+    fn edit_users(&mut self, edit: impl FnOnce(&mut slsk_config::settings::Users)) {
+        edit(&mut self.settings.users);
+        self.send(Event::SettingsChanged(Box::new(self.settings.clone())));
+    }
+}
+
+fn push_unique(list: &mut Vec<String>, user: String) {
+    if !list.contains(&user) {
+        list.push(user);
+    }
+}
+
+fn room_list() -> Vec<RoomSummary> {
+    [
+        ("indieheads", 412),
+        ("electronic", 388),
+        ("jazz", 157),
+        ("hip-hop", 642),
+        ("ambient", 96),
+        ("classical", 74),
+        ("metal", 233),
+        ("nicotine", 51),
+        ("vinyl rips", 129),
+    ]
+    .into_iter()
+    .map(|(name, user_count)| RoomSummary {
+        name: name.into(),
+        user_count,
+        private: false,
+    })
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fake_results_are_stable_and_named_after_the_query() {
+        let results = fake_results("boards of canada");
+        assert!(results.len() > 10, "{}", results.len());
+        assert!(
+            results
+                .iter()
+                .all(|r| r.file.path.contains("Boards Of Canada"))
+        );
+        assert_eq!(results, fake_results("boards of canada"));
+    }
+
+    #[test]
+    fn fake_shares_give_every_user_a_tree() {
+        for user in PEERS {
+            assert!(fake_shares(user).len() > 1, "{user}");
+        }
+    }
+}
