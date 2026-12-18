@@ -45,6 +45,65 @@ impl Color {
     pub fn to_hex(self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
     }
+
+    /// The nearest colour in the xterm 256-colour palette, for terminals
+    /// without truecolour. Indexes 0-15 are skipped because terminals
+    /// remap them to their own scheme.
+    #[must_use]
+    pub fn to_ansi256(self) -> u8 {
+        let (cube_index, cube_color) = self.nearest_cube_color();
+        let (grey_index, grey_color) = self.nearest_grey();
+        if self.distance_squared(grey_color) < self.distance_squared(cube_color) {
+            grey_index
+        } else {
+            cube_index
+        }
+    }
+
+    fn nearest_cube_color(self) -> (u8, Self) {
+        const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+        let nearest_level = |channel: u8| -> u8 {
+            let mut best = 0;
+            for (index, level) in (0u8..).zip(LEVELS) {
+                if level.abs_diff(channel) < LEVELS[usize::from(best)].abs_diff(channel) {
+                    best = index;
+                }
+            }
+            best
+        };
+        let (r, g, b) = (
+            nearest_level(self.r),
+            nearest_level(self.g),
+            nearest_level(self.b),
+        );
+        let color = Self {
+            r: LEVELS[usize::from(r)],
+            g: LEVELS[usize::from(g)],
+            b: LEVELS[usize::from(b)],
+        };
+        (16 + 36 * r + 6 * g + b, color)
+    }
+
+    /// The grey ramp at 232-255 runs from 8 to 238 in steps of 10.
+    fn nearest_grey(self) -> (u8, Self) {
+        let average = (u16::from(self.r) + u16::from(self.g) + u16::from(self.b)) / 3;
+        let step = (average.saturating_sub(8) + 5) / 10;
+        let step = u8::try_from(step.min(23)).unwrap_or(23);
+        let level = 8 + 10 * step;
+        (
+            232 + step,
+            Self {
+                r: level,
+                g: level,
+                b: level,
+            },
+        )
+    }
+
+    fn distance_squared(self, other: Self) -> u32 {
+        let channel = |a: u8, b: u8| u32::from(a.abs_diff(b)).pow(2);
+        channel(self.r, other.r) + channel(self.g, other.g) + channel(self.b, other.b)
+    }
 }
 
 impl fmt::Display for Color {
