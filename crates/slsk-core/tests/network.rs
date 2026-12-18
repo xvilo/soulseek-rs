@@ -1,0 +1,137 @@
+mod support;
+
+use std::net::Ipv4Addr;
+use std::time::Duration;
+
+use slsk_config::settings::Settings;
+use slsk_core::api::{Command, PortStatus};
+use slsk_core::{EngineConfig, PortMappingMode};
+use slsk_proto::peer::PeerMessage;
+use slsk_proto::server::ToServer;
+use slsk_proto::types::ConnectionType;
+use support::{FakeServer, PeerStream, TestClient};
+
+async fn assert_answers_user_info(port: u16, username: &str) -> PeerStream {
+    let mut peer = PeerStream::connect_as(port, username, ConnectionType::Peer).await;
+    peer.send(PeerMessage::UserInfoRequest).await;
+    assert!(matches!(
+        peer.recv().await,
+        PeerMessage::UserInfoResponse { .. }
+    ));
+    peer
+}
+
+#[tokio::test]
+async fn without_port_mapping_the_port_is_reported_unmapped() {
+    let server = FakeServer::start().await;
+    let client = TestClient::start(&server).await;
+    assert_eq!(client.initial_port, PortStatus::Unmapped);
+}
+
+#[tokio::test]
+async fn port_mapping_switched_off_in_settings_never_asks_the_router() {
+    let server = FakeServer::start().await;
+    let config = EngineConfig {
+        port_mapping: PortMappingMode::Upnp,
+        port_mapping_timeout: Duration::from_millis(1),
+        ..support::fast_config()
+    };
+    let client = TestClient::start_configured(
+        server.port,
+        |settings| settings.network.port_mapping = false,
+        config,
+    )
+    .await;
+    assert_eq!(client.initial_port, PortStatus::Unmapped);
+}
+
+#[tokio::test]
+async fn a_taken_port_is_reported() {
+    let taken = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let server = FakeServer::start().await;
+    let client =
+        TestClient::start_with(&server, |settings| settings.network.listen_port = port).await;
+
+    let PortStatus::Failed { reason } = client.initial_port else {
+        panic!("expected a failure, got {:?}", client.initial_port);
+    };
+    assert!(reason.contains(&port.to_string()), "{reason}");
+}
+
+#[tokio::test]
+async fn changing_the_listen_port_moves_the_listener() {
+    let (mut server, client) = support::logged_in(|_| {}).await;
+    let old_port = client.listen_port;
+    let new_port = support::free_port();
+    let mut settings = Settings::load(&client.paths).settings;
+    settings.network.listen_port = new_port;
+
+    client.send(Command::UpdateSettings(Box::new(settings)));
+
+    server
+        .expect_message(ToServer::SetWaitPort {
+            port: u32::from(new_port),
+        })
+        .await;
+    assert_answers_user_info(new_port, "bob").await;
+    assert!(
+        tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, old_port))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn a_peer_sending_garbage_is_disconnected_and_nothing_else_breaks() {
+    let (_server, client) = support::logged_in(|_| {}).await;
+
+    let mut bad_init = PeerStream::connect(client.listen_port).await;
+    bad_init.send_raw(&[0xff; 64]).await;
+    bad_init.expect_closed().await;
+
+    let mut bad_message =
+        PeerStream::connect_as(client.listen_port, "mallory", ConnectionType::Peer).await;
+    bad_message.send_raw(&[5, 0, 0, 0, 9, 0, 0, 0, 1]).await;
+    bad_message.expect_closed().await;
+
+    let mut huge_message =
+        PeerStream::connect_as(client.listen_port, "mallory", ConnectionType::Peer).await;
+    huge_message.send_raw(&u32::MAX.to_le_bytes()).await;
+    huge_message.expect_closed().await;
+
+    assert_answers_user_info(client.listen_port, "bob").await;
+}
+
+#[tokio::test]
+async fn the_quietest_connection_is_closed_when_there_are_too_many() {
+    let mut server = FakeServer::start().await;
+    let config = EngineConfig {
+        max_peer_connections: 2,
+        peer_idle_timeout: Duration::from_mins(1),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    support::log_in(&mut server, &mut client).await;
+
+    let mut first = assert_answers_user_info(client.listen_port, "one").await;
+    let _second = assert_answers_user_info(client.listen_port, "two").await;
+    let _third = assert_answers_user_info(client.listen_port, "three").await;
+
+    first.expect_closed().await;
+}
+
+#[tokio::test]
+async fn quiet_connections_are_closed() {
+    let mut server = FakeServer::start().await;
+    let config = EngineConfig {
+        peer_idle_timeout: Duration::from_millis(50),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    support::log_in(&mut server, &mut client).await;
+
+    let mut peer = assert_answers_user_info(client.listen_port, "bob").await;
+
+    peer.expect_closed().await;
+}

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use slsk_config::paths::Paths;
 use slsk_config::settings::Settings;
-use slsk_core::api::{Command, ConnectionState, Event};
+use slsk_core::api::{Command, ConnectionState, Event, PortStatus};
 use slsk_core::{Client, EngineConfig, EventReceiver, PortMappingMode};
 use tempfile::TempDir;
 use tokio::time::timeout;
@@ -28,6 +28,8 @@ pub struct TestClient {
     pub listen_port: u16,
     /// The share counts from the scan the engine runs at startup.
     pub initial_shares: (u32, u32),
+    /// The first port status the engine reported.
+    pub initial_port: PortStatus,
     _root: TempDir,
 }
 
@@ -88,12 +90,16 @@ impl TestClient {
             paths,
             listen_port,
             initial_shares: (0, 0),
+            initial_port: PortStatus::Unknown,
             _root: root,
         };
         let first = test_client.next_event().await;
         assert!(matches!(first, Event::SettingsChanged(_)), "{first:?}");
-        test_client
-            .expect_event(|event| matches!(event, Event::Port(_)).then_some(()))
+        test_client.initial_port = test_client
+            .expect_event(|event| match event {
+                Event::Port(status) => Some(status.clone()),
+                _ => None,
+            })
             .await;
         test_client.initial_shares = test_client.expect_shares_scanned().await;
         test_client

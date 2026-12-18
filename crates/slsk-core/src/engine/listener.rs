@@ -121,8 +121,10 @@ impl Engine {
             Err(err) => {
                 self.stop_port_mapping();
                 let reason = format!("Could not listen on port {port}: {err}");
-                self.notice(NoticeLevel::Error, reason.clone());
-                self.emit(Event::Port(PortStatus::Failed { reason }));
+                self.emit(Event::Port(PortStatus::Failed {
+                    reason: reason.clone(),
+                }));
+                self.notice(NoticeLevel::Error, reason);
             }
         }
     }
