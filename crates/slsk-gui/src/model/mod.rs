@@ -1,0 +1,9 @@
+//! Plain functions behind the views: formatting, filtering, sorting and
+//! grouping. Nothing here touches GPUI, so it is all unit-tested.
+
+pub mod browse;
+pub mod chat;
+pub mod format;
+pub mod search;
+pub mod status;
+pub mod transfers;

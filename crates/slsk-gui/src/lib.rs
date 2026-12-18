@@ -1,0 +1,8 @@
+//! Seek's desktop front-end.
+
+// Nearly every function in a front-end is called for its result, so the
+// attribute would sit on almost all of them and say nothing.
+#![allow(clippy::must_use_candidate)]
+
+pub mod model;
+pub mod theme;
