@@ -24,6 +24,9 @@ pub struct EngineConfig {
     /// How long a browse or user-info request waits for the peer's answer.
     pub peer_request_timeout: Duration,
     pub max_peer_connections: usize,
+    /// Accepted connections that haven't said who they are yet. More are
+    /// closed at once, so silent sockets can't use up our file descriptors.
+    pub max_pending_handshakes: usize,
     /// The largest message a peer may send. A shared file list of a big
     /// share is the largest legitimate one.
     pub max_peer_message_len: usize,
@@ -71,6 +74,7 @@ impl Default for EngineConfig {
             peer_idle_timeout: Duration::from_mins(2),
             peer_request_timeout: Duration::from_mins(2),
             max_peer_connections: 200,
+            max_pending_handshakes: 100,
             max_peer_message_len: 64 * 1024 * 1024,
             max_results_per_search: 2000,
             file_handshake_timeout: Duration::from_mins(1),

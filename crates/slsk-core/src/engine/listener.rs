@@ -4,13 +4,14 @@
 
 use std::io;
 use std::net::Ipv4Addr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use slsk_proto::Message;
 use slsk_proto::peer_init::PeerInit;
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
 use super::{Background, Engine};
@@ -41,14 +42,14 @@ impl Listener {
     pub fn bind(
         ip: Ipv4Addr,
         port: u16,
-        handshake_timeout: Duration,
+        handshake: Handshake,
         events: mpsc::UnboundedSender<Background>,
     ) -> io::Result<Self> {
         let std_listener = std::net::TcpListener::bind((ip, port))?;
         std_listener.set_nonblocking(true)?;
         let listener = TcpListener::from_std(std_listener)?;
         let port = listener.local_addr()?.port();
-        let task = tokio::spawn(accept_loop(listener, handshake_timeout, events));
+        let task = tokio::spawn(accept_loop(listener, handshake, events));
         Ok(Self { port, task })
     }
 }
@@ -59,11 +60,20 @@ impl Drop for Listener {
     }
 }
 
+/// How long an accepted connection may take to send its init message, and
+/// how many may be waiting to at once.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Handshake {
+    pub timeout: Duration,
+    pub max_pending: usize,
+}
+
 async fn accept_loop(
     listener: TcpListener,
-    handshake_timeout: Duration,
+    handshake: Handshake,
     events: mpsc::UnboundedSender<Background>,
 ) {
+    let pending = Arc::new(Semaphore::new(handshake.max_pending));
     loop {
         let (stream, address) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -73,9 +83,14 @@ async fn accept_loop(
                 continue;
             }
         };
+        let Ok(slot) = Arc::clone(&pending).try_acquire_owned() else {
+            tracing::debug!(%address, "too many connections waiting to say who they are");
+            continue;
+        };
         let events = events.clone();
         tokio::spawn(async move {
-            match tokio::time::timeout(handshake_timeout, read_init(stream)).await {
+            let _slot = slot;
+            match tokio::time::timeout(handshake.timeout, read_init(stream)).await {
                 Ok(Ok(incoming)) => {
                     let _ = events.send(Background::Incoming(incoming));
                 }
@@ -128,12 +143,11 @@ impl Engine {
     pub(super) fn start_listening(&mut self) {
         self.listener = None;
         let port = self.settings.network.listen_port;
-        let bound = Listener::bind(
-            self.config.listen_ip,
-            port,
-            self.config.peer_connect_timeout,
-            self.inbox.clone(),
-        );
+        let handshake = Handshake {
+            timeout: self.config.peer_connect_timeout,
+            max_pending: self.config.max_pending_handshakes,
+        };
+        let bound = Listener::bind(self.config.listen_ip, port, handshake, self.inbox.clone());
         match bound {
             Ok(listener) => {
                 self.listener = Some(listener);

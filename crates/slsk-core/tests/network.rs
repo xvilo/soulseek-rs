@@ -135,3 +135,38 @@ async fn quiet_connections_are_closed() {
 
     peer.expect_closed().await;
 }
+
+#[tokio::test]
+async fn connections_that_never_say_who_they_are_are_capped() {
+    let server = FakeServer::start().await;
+    let config = EngineConfig {
+        max_pending_handshakes: 2,
+        // Longer than the test waits, so only the cap can close a socket.
+        peer_connect_timeout: Duration::from_secs(30),
+        ..support::fast_config()
+    };
+    let client = TestClient::start_configured(server.port, |_| {}, config).await;
+    let port = client.listen_port;
+
+    let mut first = PeerStream::connect(port).await;
+    let mut second = PeerStream::connect(port).await;
+    let mut third = PeerStream::connect(port).await;
+
+    third.expect_closed().await;
+    assert_eq!(first.count_until_quiet(Duration::from_millis(200)).await, 0);
+    assert_eq!(
+        second.count_until_quiet(Duration::from_millis(200)).await,
+        0
+    );
+
+    first
+        .send_init(slsk_proto::peer_init::PeerInit::PeerInit {
+            username: "alice".into(),
+            kind: ConnectionType::Peer,
+            token: 0,
+        })
+        .await;
+    first.send(PeerMessage::UserInfoRequest).await;
+    first.recv().await;
+    assert_answers_user_info(port, "bob").await;
+}
