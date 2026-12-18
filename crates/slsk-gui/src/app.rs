@@ -207,6 +207,9 @@ pub struct Startup {
 pub struct SeekApp {
     pub client: Client,
     pub credentials: Arc<dyn CredentialStore>,
+    /// Each keychain read can show a macOS prompt, so it is read once per
+    /// username rather than on every settings change.
+    keychain_read_for: Option<String>,
     pub state: AppState,
     pub library: ThemeLibrary,
     pub theme: SeekTheme,
@@ -238,6 +241,7 @@ impl SeekApp {
         let mut app = Self {
             client: startup.client,
             credentials: startup.credentials,
+            keychain_read_for: None,
             state: AppState::default(),
             library,
             theme,
@@ -369,7 +373,11 @@ impl SeekApp {
     }
 
     fn fill_saved_password(&mut self, username: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if username.is_empty() || !self.inputs.text(&self.inputs.login_password, cx).is_empty() {
+        if username.is_empty() || self.keychain_read_for.as_deref() == Some(username) {
+            return;
+        }
+        self.keychain_read_for = Some(username.to_owned());
+        if !self.inputs.text(&self.inputs.login_password, cx).is_empty() {
             return;
         }
         if let Ok(Some(password)) = self.credentials.password(username) {

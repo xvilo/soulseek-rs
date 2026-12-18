@@ -339,3 +339,72 @@ fn reloading_themes_picks_up_a_new_theme_file(cx: &mut TestAppContext) {
     assert_eq!(id, "forest");
     assert_eq!(background, gpui::rgb(0x001b_2420).into());
 }
+
+/// Counts keychain reads; each one can show a macOS prompt.
+#[derive(Default)]
+struct CountingStore {
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+impl CredentialStore for CountingStore {
+    fn password(
+        &self,
+        _username: &str,
+    ) -> Result<Option<String>, slsk_config::credentials::CredentialError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(None)
+    }
+
+    fn set_password(
+        &self,
+        _username: &str,
+        _password: &str,
+    ) -> Result<(), slsk_config::credentials::CredentialError> {
+        Ok(())
+    }
+
+    fn delete_password(
+        &self,
+        _username: &str,
+    ) -> Result<(), slsk_config::credentials::CredentialError> {
+        Ok(())
+    }
+}
+
+#[gpui::test]
+fn the_keychain_is_read_once_per_username(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let detached = Client::detached();
+    let credentials = Arc::new(CountingStore::default());
+    let startup = Startup {
+        client: detached.client,
+        events: detached.event_receiver,
+        credentials: credentials.clone(),
+        themes_dir: PathBuf::from("/nonexistent/seek-themes"),
+        watch_themes: false,
+    };
+    let (_app, cx) = cx.add_window_view(|window, cx| SeekApp::new(startup, window, cx));
+    cx.run_until_parked();
+
+    let mut settings = Settings::default();
+    settings.account.username = "me".into();
+    for step in 0..5_u8 {
+        settings.appearance.font_scale = 1.0 + f32::from(step) / 10.0;
+        detached
+            .events
+            .send(Event::SettingsChanged(Box::new(settings.clone())))
+            .unwrap();
+        cx.run_until_parked();
+    }
+    settings.account.username = "other".into();
+    detached
+        .events
+        .send(Event::SettingsChanged(Box::new(settings)))
+        .unwrap();
+    cx.run_until_parked();
+
+    assert_eq!(
+        credentials.reads.load(std::sync::atomic::Ordering::SeqCst),
+        2
+    );
+}
