@@ -1,0 +1,424 @@
+//! The whole UI's state: what the engine told us (`AppState`) plus what only
+//! the terminal cares about (focus, selections, typed text). Key presses and
+//! engine events come in here; commands go out through the `Client`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use chrono::FixedOffset;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use slsk_config::credentials::CredentialStore;
+use slsk_config::resolved::ResolvedTheme;
+use slsk_config::settings::Settings;
+use slsk_config::theme::ThemeLibrary;
+use slsk_core::Client;
+use slsk_core::api::{Command, ConnectionState, Event, NoticeLevel};
+use slsk_core::state::{AppState, Notice};
+
+use crate::screens::Section;
+use crate::screens::chat::ChatScreen;
+use crate::screens::login::{LoginForm, LoginRequest};
+use crate::screens::rooms::RoomsScreen;
+use crate::screens::search::SearchScreen;
+use crate::theme::{ColorMode, Theme};
+
+const TOAST_DURATION: Duration = Duration::from_secs(6);
+
+/// Things a screen asks for that reach beyond itself.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    Show(Section),
+    Browse(String),
+    OpenPrivateChat(String),
+    OpenFolder(PathBuf),
+    SaveSettings(Box<Settings>),
+}
+
+/// What a screen's key handler may touch.
+pub struct Context<'a> {
+    pub state: &'a mut AppState,
+    pub client: &'a Client,
+    pub actions: &'a mut Vec<Action>,
+}
+
+impl Context<'_> {
+    pub fn send(&self, command: Command) {
+        self.client.send(command);
+    }
+
+    pub fn act(&mut self, action: Action) {
+        self.actions.push(action);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overlay {
+    Help,
+    ConfirmQuit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Toast {
+    pub notice: Notice,
+    /// Set on the first tick after the toast appears, so event handling
+    /// never needs the clock.
+    expires_at: Option<Instant>,
+}
+
+pub struct App {
+    pub(crate) state: AppState,
+    client: Client,
+    credentials: Arc<dyn CredentialStore>,
+    themes: ThemeLibrary,
+    color_mode: ColorMode,
+    pub(crate) theme: Theme,
+    pub(crate) utc_offset: FixedOffset,
+    pub(crate) section: Section,
+    pub(crate) overlay: Option<Overlay>,
+    pub(crate) toast: Option<Toast>,
+    pub(crate) login: LoginForm,
+    pub(crate) search: SearchScreen,
+    pub(crate) chat: ChatScreen,
+    pub(crate) rooms: RoomsScreen,
+    pending_login: Option<LoginRequest>,
+    has_logged_in: bool,
+    open_folder_requests: Vec<PathBuf>,
+    quit: bool,
+}
+
+impl App {
+    #[must_use]
+    pub fn new(
+        client: Client,
+        credentials: Arc<dyn CredentialStore>,
+        themes: ThemeLibrary,
+        color_mode: ColorMode,
+        utc_offset: FixedOffset,
+    ) -> Self {
+        let resolved = ResolvedTheme::resolve(&themes, &Settings::default().appearance);
+        Self {
+            state: AppState::default(),
+            client,
+            credentials,
+            theme: Theme::new(&resolved, color_mode),
+            themes,
+            color_mode,
+            utc_offset,
+            section: Section::Search,
+            overlay: None,
+            toast: None,
+            login: LoginForm::default(),
+            search: SearchScreen::default(),
+            chat: ChatScreen::default(),
+            rooms: RoomsScreen::default(),
+            pending_login: None,
+            has_logged_in: false,
+            open_folder_requests: Vec::new(),
+            quit: false,
+        }
+    }
+
+    #[must_use]
+    pub fn should_quit(&self) -> bool {
+        self.quit
+    }
+
+    /// Folders the user asked to open in the file manager. `main` opens
+    /// them, so tests never launch Finder.
+    pub fn take_open_folder_requests(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.open_folder_requests)
+    }
+
+    /// The login screen stays up until the first login succeeds. After that
+    /// a dropped connection keeps the main screen and shows the reconnect in
+    /// the status bar.
+    #[must_use]
+    pub fn showing_login(&self) -> bool {
+        match self.state.connection {
+            ConnectionState::Disconnected { .. } => true,
+            ConnectionState::Connecting | ConnectionState::Reconnecting { .. } => {
+                !self.has_logged_in
+            }
+            ConnectionState::LoggedIn { .. } => false,
+        }
+    }
+
+    pub fn tick(&mut self, now: Instant) {
+        if let Some(toast) = &mut self.toast {
+            match toast.expires_at {
+                None => toast.expires_at = Some(now + TOAST_DURATION),
+                Some(expiry) if now >= expiry => self.toast = None,
+                Some(_) => {}
+            }
+        }
+    }
+
+    /// Reloads the theme files, e.g. after one changed on disk.
+    pub fn set_themes(&mut self, themes: ThemeLibrary) {
+        self.themes = themes;
+        self.apply_appearance();
+    }
+
+    pub fn handle_event(&mut self, event: &Event) {
+        let was_logged_in = self.state.is_logged_in();
+        self.state.apply(event);
+        match event {
+            Event::Connection(ConnectionState::LoggedIn { username, .. }) if !was_logged_in => {
+                self.on_logged_in(username);
+            }
+            Event::SettingsChanged(settings) => self.on_settings_changed(settings),
+            Event::Notice { level, text } => self.show_toast(*level, text),
+            Event::RoomJoined { room, .. } => self.rooms.room_joined(room),
+            _ => {}
+        }
+        self.mark_visible_conversation_read();
+    }
+
+    /// `AppState::apply` counts every incoming line as unread, including
+    /// those in the conversation on screen, so that one is cleared here.
+    fn mark_visible_conversation_read(&mut self) {
+        if self.showing_login() {
+            return;
+        }
+        match self.section {
+            Section::Chat => {
+                let names: Vec<&str> = self
+                    .state
+                    .private_chats
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                if let Some(current) = self.chat.current(&names).map(str::to_owned) {
+                    self.state.mark_private_chat_read(&current);
+                }
+            }
+            Section::Rooms => {
+                let names: Vec<&str> = self.state.rooms.keys().map(String::as_str).collect();
+                if let Some(current) = self.rooms.current(&names).map(str::to_owned) {
+                    self.state.mark_room_read(&current);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) {
+        if key.kind == KeyEventKind::Release {
+            return;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            self.request_quit();
+            return;
+        }
+        if let Some(overlay) = self.overlay {
+            self.handle_overlay_key(overlay, key);
+            return;
+        }
+        if self.showing_login() {
+            let connecting = matches!(self.state.connection, ConnectionState::Connecting);
+            if let Some(request) = self.login.handle_key(key)
+                && !connecting
+            {
+                self.connect(request);
+            }
+            return;
+        }
+        if let Some(section) = section_shortcut(key) {
+            self.section = section;
+            self.mark_visible_conversation_read();
+            return;
+        }
+        if !self.is_typing() {
+            match key.code {
+                KeyCode::Char('?') => {
+                    self.overlay = Some(Overlay::Help);
+                    return;
+                }
+                KeyCode::Char('q') => {
+                    self.request_quit();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let mut actions = Vec::new();
+        let mut context = Context {
+            state: &mut self.state,
+            client: &self.client,
+            actions: &mut actions,
+        };
+        match self.section {
+            Section::Search => self.search.handle_key(key, &mut context),
+            Section::Chat => self.chat.handle_key(key, &mut context),
+            Section::Rooms => self.rooms.handle_key(key, &mut context),
+            Section::Transfers | Section::Browse | Section::Users | Section::Settings => {}
+        }
+        for action in actions {
+            self.run(action);
+        }
+        self.mark_visible_conversation_read();
+    }
+
+    /// The number shown on a sidebar item, if any.
+    #[must_use]
+    pub(crate) fn badge(&self, section: Section) -> Option<usize> {
+        let count = match section {
+            Section::Transfers => self.active_transfer_count(),
+            Section::Chat => self
+                .state
+                .private_chats
+                .values()
+                .map(|chat| chat.unread as usize)
+                .sum(),
+            Section::Rooms => self
+                .state
+                .rooms
+                .values()
+                .map(|room| room.unread as usize)
+                .sum(),
+            _ => 0,
+        };
+        (count > 0).then_some(count)
+    }
+
+    fn is_typing(&self) -> bool {
+        match self.section {
+            Section::Search => self.search.is_typing(),
+            Section::Chat => self.chat.is_typing(),
+            Section::Rooms => self.rooms.is_typing(),
+            Section::Transfers | Section::Browse | Section::Users | Section::Settings => false,
+        }
+    }
+
+    fn handle_overlay_key(&mut self, overlay: Overlay, key: KeyEvent) {
+        match overlay {
+            Overlay::Help => self.overlay = None,
+            Overlay::ConfirmQuit => match key.code {
+                KeyCode::Char('y' | 'Y') | KeyCode::Enter => self.quit = true,
+                _ => self.overlay = None,
+            },
+        }
+    }
+
+    fn request_quit(&mut self) {
+        if self.active_transfer_count() > 0 {
+            self.overlay = Some(Overlay::ConfirmQuit);
+        } else {
+            self.quit = true;
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn active_transfer_count(&self) -> usize {
+        self.state
+            .transfers
+            .values()
+            .filter(|transfer| !transfer.state.is_finished())
+            .count()
+    }
+
+    fn run(&mut self, action: Action) {
+        match action {
+            Action::Show(section) => self.section = section,
+            Action::OpenFolder(path) => self.open_folder_requests.push(path),
+            Action::SaveSettings(settings) => self.save_settings(*settings),
+            Action::Browse(username) => {
+                self.client.send(Command::BrowseUser(username.clone()));
+                self.state.start_browse(&username);
+                self.section = Section::Browse;
+            }
+            Action::OpenPrivateChat(username) => {
+                self.state
+                    .private_chats
+                    .entry(username.clone())
+                    .or_default();
+                self.chat.open(&username);
+                self.section = Section::Chat;
+            }
+        }
+    }
+
+    fn connect(&mut self, request: LoginRequest) {
+        self.state.logged_in_elsewhere = false;
+        self.client.send(Command::Connect {
+            username: request.username.clone(),
+            password: request.password.clone(),
+        });
+        self.pending_login = Some(request);
+    }
+
+    fn on_logged_in(&mut self, username: &str) {
+        self.has_logged_in = true;
+        if let Some(request) = self.pending_login.take() {
+            let saved = if request.remember {
+                self.credentials.set_password(username, &request.password)
+            } else {
+                self.credentials.delete_password(username)
+            };
+            if let Err(err) = saved {
+                self.show_toast(NoticeLevel::Warning, &err.to_string());
+            }
+        }
+        if let Some(settings) = &self.state.settings
+            && settings.account.username != username
+        {
+            let mut settings = settings.clone();
+            username.clone_into(&mut settings.account.username);
+            self.save_settings(settings);
+        }
+        self.client.send(Command::RefreshRoomList);
+    }
+
+    fn on_settings_changed(&mut self, settings: &Settings) {
+        let username = &settings.account.username;
+        let saved_password = if username.is_empty() {
+            None
+        } else {
+            self.credentials.password(username).ok().flatten()
+        };
+        self.login.prefill(username, saved_password.as_deref());
+        self.apply_appearance();
+    }
+
+    /// The engine echoes `SettingsChanged`, but applying the change here too
+    /// makes the theme picker feel instant. Applying it twice is harmless.
+    fn save_settings(&mut self, settings: Settings) {
+        self.client
+            .send(Command::UpdateSettings(Box::new(settings.clone())));
+        self.state.settings = Some(settings);
+        self.apply_appearance();
+    }
+
+    fn apply_appearance(&mut self) {
+        let appearance = self
+            .state
+            .settings
+            .as_ref()
+            .map_or_else(Default::default, |settings| settings.appearance.clone());
+        let resolved = ResolvedTheme::resolve(&self.themes, &appearance);
+        self.theme = Theme::new(&resolved, self.color_mode);
+    }
+
+    fn show_toast(&mut self, level: NoticeLevel, text: &str) {
+        self.toast = Some(Toast {
+            notice: Notice {
+                level,
+                text: text.to_owned(),
+            },
+            expires_at: None,
+        });
+    }
+}
+
+/// F1-F7, or Alt+1-7 for terminals that pass Option through as Meta.
+fn section_shortcut(key: KeyEvent) -> Option<Section> {
+    match key.code {
+        KeyCode::F(number) => Section::from_number(number),
+        KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::ALT) => c
+            .to_digit(10)
+            .and_then(|digit| u8::try_from(digit).ok())
+            .and_then(Section::from_number),
+        _ => None,
+    }
+}
