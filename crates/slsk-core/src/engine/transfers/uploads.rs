@@ -70,6 +70,11 @@ impl Engine {
         {
             return;
         }
+        // A ban can land while the share lookup runs.
+        if self.is_banned(username) {
+            self.deny_upload(username, filename, BANNED);
+            return;
+        }
         let Some((local_path, size)) = file else {
             self.deny_upload(username, filename, NOT_SHARED);
             return;
