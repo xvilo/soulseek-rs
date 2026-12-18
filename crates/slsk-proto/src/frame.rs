@@ -63,7 +63,7 @@ pub fn take_frame(buf: &mut BytesMut, width: CodeWidth) -> Result<Option<RawFram
     if buf.len() < LENGTH_PREFIX_LEN {
         return Ok(None);
     }
-    let length = u32::from_le_bytes(buf[..LENGTH_PREFIX_LEN].try_into().expect("4 bytes"));
+    let length = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
     if length > MAX_FRAME_LEN {
         return Err(FrameError::TooLarge(length));
     }
