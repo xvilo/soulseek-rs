@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::cache::{load_cache, save_cache};
@@ -86,7 +87,7 @@ fn scan_share(
     counts: &mut WalkCounts,
 ) -> ScannedShare {
     let cached_folders = cached.map_or(&[][..], |share| share.folders.as_slice());
-    if !root.is_dir() {
+    if !is_readable_folder(root) {
         return ScannedShare {
             root: root.to_path_buf(),
             virtual_name,
@@ -100,6 +101,12 @@ fn scan_share(
         online: true,
         folders: ShareWalker::new(root, cached_folders, counts).walk(),
     }
+}
+
+/// A root we can't list is treated like an unplugged volume: walking it
+/// would find nothing and throw away the cached files.
+fn is_readable_folder(root: &Path) -> bool {
+    root.is_dir() && fs::read_dir(root).is_ok()
 }
 
 #[cfg(test)]
@@ -272,6 +279,25 @@ mod tests {
         assert_eq!(share.folders, first.shares[0].folders);
         assert_eq!(result.offline_shares, vec![music]);
         assert_eq!(result.files, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_root_keeps_its_cache_and_goes_offline() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("Music");
+        write(&music.join("song.mp3"), b"x");
+        let (first, _) = scan(&[&music], None);
+
+        fs::set_permissions(&music, fs::Permissions::from_mode(0o000)).unwrap();
+        let (second, result) = scan(&[&music], Some(&first));
+        fs::set_permissions(&music, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(!second.shares[0].online);
+        assert_eq!(second.shares[0].folders, first.shares[0].folders);
+        assert_eq!(result.offline_shares, vec![music]);
     }
 
     #[test]
