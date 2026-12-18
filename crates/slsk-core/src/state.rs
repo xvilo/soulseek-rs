@@ -135,6 +135,14 @@ impl AppState {
             .insert(username.to_owned(), BrowseState::Loading);
     }
 
+    pub fn close_private_chat(&mut self, username: &str) {
+        self.private_chats.remove(username);
+    }
+
+    pub fn close_browse(&mut self, username: &str) {
+        self.browses.remove(username);
+    }
+
     pub fn mark_private_chat_read(&mut self, username: &str) {
         if let Some(chat) = self.private_chats.get_mut(username) {
             chat.unread = 0;
@@ -149,7 +157,12 @@ impl AppState {
 
     pub fn apply(&mut self, event: &Event) {
         match event {
-            Event::Connection(connection) => self.connection = connection.clone(),
+            Event::Connection(connection) => {
+                if *connection == ConnectionState::Connecting {
+                    self.logged_in_elsewhere = false;
+                }
+                self.connection = connection.clone();
+            }
             Event::LoggedInElsewhere => self.logged_in_elsewhere = true,
             Event::Port(port) => self.port = port.clone(),
             Event::SearchResults { id, results } => {
@@ -405,6 +418,29 @@ mod tests {
             messages.back().unwrap().text,
             (MAX_CHAT_LINES + 9).to_string()
         );
+    }
+
+    #[test]
+    fn closing_a_private_chat_or_browse_forgets_it() {
+        let mut state = AppState::default();
+        state.apply(&Event::PrivateMessage {
+            username: "erin".into(),
+            line: line("erin", "hey", true),
+        });
+        state.start_browse("erin");
+        state.close_private_chat("erin");
+        state.close_browse("erin");
+        assert!(state.private_chats.is_empty(), "{:?}", state.private_chats);
+        assert!(state.browses.is_empty(), "{:?}", state.browses);
+    }
+
+    #[test]
+    fn connecting_again_clears_logged_in_elsewhere() {
+        let mut state = AppState::default();
+        state.apply(&Event::LoggedInElsewhere);
+        assert!(state.logged_in_elsewhere);
+        state.apply(&Event::Connection(ConnectionState::Connecting));
+        assert!(!state.logged_in_elsewhere);
     }
 
     #[test]

@@ -8,10 +8,11 @@ use super::Engine;
 use crate::api::{ChatLine, Event, RoomMember, RoomSummary};
 
 impl Engine {
-    pub(super) fn send_private_message(&self, username: String, text: String) {
+    pub(super) fn send_private_message(&mut self, username: String, text: String) {
         if !self.ensure_logged_in() {
             return;
         }
+        self.watch_chat_partner(&username);
         self.send(ToServer::MessageUser {
             username: username.clone(),
             message: text.clone(),
@@ -28,7 +29,7 @@ impl Engine {
     /// The server resends a message until it is acked, so messages from
     /// ignored users are acked too.
     pub(super) fn private_message_received(
-        &self,
+        &mut self,
         id: u32,
         timestamp: u32,
         username: String,
@@ -38,6 +39,7 @@ impl Engine {
         if self.is_ignored(&username) {
             return;
         }
+        self.watch_chat_partner(&username);
         let line = ChatLine {
             username: username.clone(),
             text,
@@ -45,6 +47,20 @@ impl Engine {
             incoming: true,
         };
         self.emit(Event::PrivateMessage { username, line });
+    }
+
+    /// So the chat can show whether the other user is online.
+    fn watch_chat_partner(&mut self, username: &str) {
+        let is_buddy = self
+            .settings
+            .users
+            .buddies
+            .iter()
+            .any(|name| name == username);
+        if is_buddy || !self.watched_users.insert(username.to_owned()) {
+            return;
+        }
+        self.send_watch(username.to_owned());
     }
 
     /// Our own lines come back from the server like everyone else's, which

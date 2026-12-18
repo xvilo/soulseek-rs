@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use slsk_config::settings::Settings;
-use slsk_proto::types::{FileAttributes, SharedFolder, UserStats, UserStatus};
+pub use slsk_proto::types::{FileAttributes, FileEntry, SharedFolder, UserStats, UserStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SearchId(pub u32);

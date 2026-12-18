@@ -306,3 +306,35 @@ async fn chatting_while_offline_warns() {
         }
     ));
 }
+
+#[tokio::test]
+async fn chatting_with_someone_watches_them_once() {
+    let (mut server, client) = support::logged_in(|_| {}).await;
+
+    client.send(Command::SendPrivateMessage {
+        username: "bob".into(),
+        text: "hi".into(),
+    });
+    server
+        .expect_message(ToServer::WatchUser {
+            username: "bob".into(),
+        })
+        .await;
+    server.send(private_message(1, "carol", "hello")).await;
+    server
+        .expect_message(ToServer::WatchUser {
+            username: "carol".into(),
+        })
+        .await;
+
+    client.send(Command::SendPrivateMessage {
+        username: "bob".into(),
+        text: "again".into(),
+    });
+    server
+        .assert_not_sent_within(
+            Duration::from_millis(100),
+            |message| matches!(message, ToServer::WatchUser { username } if username == "bob"),
+        )
+        .await;
+}
