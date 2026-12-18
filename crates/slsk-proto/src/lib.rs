@@ -36,6 +36,7 @@ pub trait Message: Sized {
     }
 }
 pub mod compress;
+pub mod distributed;
 pub mod file;
 pub mod peer;
 pub mod peer_init;
