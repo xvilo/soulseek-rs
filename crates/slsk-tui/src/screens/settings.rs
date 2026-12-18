@@ -361,12 +361,13 @@ impl SettingsScreen {
                 cx.send(Command::RescanShares);
                 false
             }
-            (Kind::Button, KeyCode::Char('x') | KeyCode::Delete) => {
-                if let Item::SharedFolder(index) = item {
+            (Kind::Button, KeyCode::Char('x') | KeyCode::Delete) => match item {
+                Item::SharedFolder(index) => {
                     settings.shares.folders.remove(index);
+                    true
                 }
-                true
-            }
+                _ => false,
+            },
             _ => false,
         };
         if changed {

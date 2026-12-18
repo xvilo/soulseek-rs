@@ -80,6 +80,7 @@ fn main() -> ExitCode {
 
     let mut terminal = ratatui::init();
     let _ = execute!(stdout(), EnableMouseCapture);
+    release_mouse_on_panic();
     let result = run(&mut terminal, &mut app, events, &theme_changes, &themes_dir);
     let _ = execute!(stdout(), DisableMouseCapture);
     ratatui::restore();
@@ -92,6 +93,16 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `ratatui::init` restores the screen on a panic but doesn't know about
+/// mouse capture, which would leave the shell reporting mouse movement.
+fn release_mouse_on_panic() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = execute!(stdout(), DisableMouseCapture);
+        previous(info);
+    }));
 }
 
 fn run(

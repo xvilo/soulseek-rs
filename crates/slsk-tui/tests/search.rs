@@ -266,3 +266,9 @@ fn the_selection_stays_on_its_file_while_results_arrive() {
         }]
     );
 }
+
+#[test]
+fn narrow_results_keep_the_quality_column() {
+    let mut harness = with_search();
+    assert!(harness.render(80, 24).contains("320 kbps"));
+}

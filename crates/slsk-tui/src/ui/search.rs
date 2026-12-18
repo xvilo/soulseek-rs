@@ -271,9 +271,9 @@ const MIN_FILE_WIDTH: u16 = 24;
 /// Columns are dropped from the end of this list when space runs out.
 const OPTIONAL_COLUMNS: [Column; 6] = [
     Column::Size,
-    Column::Speed,
-    Column::Slot,
     Column::Quality,
+    Column::Slot,
+    Column::Speed,
     Column::Queue,
     Column::User,
 ];

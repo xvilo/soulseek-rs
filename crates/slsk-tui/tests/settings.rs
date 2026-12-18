@@ -184,3 +184,11 @@ fn settings_in_a_narrow_terminal() {
     select(&mut harness, "Accent colour");
     insta::assert_snapshot!(harness.render(80, 24));
 }
+
+#[test]
+fn x_on_a_row_that_is_not_a_folder_does_nothing() {
+    let mut harness = on_settings();
+    select(&mut harness, "Rescan shares");
+    harness.char('x');
+    assert_eq!(harness.sent(), vec![]);
+}
