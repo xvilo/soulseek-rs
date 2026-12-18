@@ -2,7 +2,7 @@
 
 This page explains how to write your own theme for Seek, and how a theme combines with the appearance settings.
 
-Seek ships four themes: Dark, Light, Midnight (true black) and Ocean. A theme is a TOML file that sets up to 13 colour tokens. The desktop app and the terminal UI draw with the same colour tokens.
+Seek ships four themes: Dark, Light, Midnight (true black) and Ocean. A theme is a TOML file that sets up to 13 colour tokens. The desktop app and the terminal app draw with the same colour tokens.
 
 ## Where theme files go
 
@@ -102,12 +102,14 @@ reduce_motion = true
   | cozy | 6 px | 34 px | 10 px |
   | roomy | 8 px | 42 px | 14 px |
 
-  The terminal UI adds one blank line between rows at `roomy` and none otherwise.
-- **`font_scale`** multiplies text size in the desktop app, from `0.75` to `1.5`. Values outside that range are clamped. The terminal decides its own font size, so the terminal UI ignores this setting.
-- **`reduce_motion`** turns off animations and transitions.
+  The desktop app also multiplies the row height by `font_scale`, so rows keep room for larger text. The terminal app adds one blank line between rows at `roomy` and none otherwise.
+- **`font_scale`** multiplies text size in the desktop app, from `0.75` to `1.5`. Values outside that range are clamped. The terminal decides its own font size, so the terminal app ignores this setting.
+- **`reduce_motion`** turns off animations and transitions in the desktop app. When it's `false`, the desktop app follows the "Reduce motion" setting in the Accessibility section of macOS System Settings. The terminal app has no animations, so the setting changes nothing there.
 
-In a terminal without 24-bit colour, the terminal UI uses the nearest colour from the standard 256-colour palette for each colour token.
+The terminal app draws in 24-bit colour when the `COLORTERM` environment variable is `truecolor` or `24bit`. Otherwise it uses the nearest colour from the standard 256-colour palette for each colour token.
 
 ## Editing a theme while Seek runs
 
-Seek watches the themes folder. When you save, add or delete a `.toml` file there, Seek reloads the themes and redraws with the new colours. You don't need to restart.
+Both apps watch the themes folder. When you save, add or delete a `.toml` file there, Seek reloads the themes and redraws with the new colours. You don't need to restart. The desktop app's `--demo` mode loads the themes once and doesn't watch the folder.
+
+`settings.toml` isn't watched. Changes made in the Settings section of either app apply at once. Seek reads the file only at start and writes all of it whenever a setting changes, so quit Seek before you edit it by hand.
