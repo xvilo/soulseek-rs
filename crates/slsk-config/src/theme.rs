@@ -507,4 +507,33 @@ mod tests {
         assert_eq!(errors, []);
         assert_eq!(library.ids(), ["dark", "light", "midnight", "ocean"]);
     }
+
+    /// Readers copy these examples, so they must keep parsing.
+    #[test]
+    fn doc_example_theme_parses() {
+        let doc = include_str!("../../../docs/theming.md");
+        let examples: Vec<&str> = doc
+            .split("```toml\n")
+            .skip(1)
+            .filter_map(|rest| rest.split_once("```").map(|(block, _)| block))
+            .filter(|block| block.contains("[colors]"))
+            .collect();
+        assert_eq!(
+            examples.len(),
+            2,
+            "expected the extends and complete examples"
+        );
+
+        let file = Path::new("example.toml");
+        for example in &examples {
+            parse_theme(file, example, &builtin_themes(), false).unwrap();
+        }
+        let complete = examples
+            .iter()
+            .find(|block| block.contains("Forest"))
+            .unwrap();
+        let no_parents = [];
+        parse_theme(file, complete, &no_parents, false)
+            .expect("the complete example must set all 13 tokens");
+    }
 }
