@@ -21,6 +21,7 @@ pub struct Settings {
     pub appearance: Appearance,
     pub chat: Chat,
     pub users: Users,
+    pub profile: Profile,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +151,15 @@ pub struct Users {
     pub buddies: Vec<String>,
     pub banned: Vec<String>,
     pub ignored: Vec<String>,
+}
+
+/// What other users see when they ask for our user info.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub description: String,
+    /// An image file sent along with the description.
+    pub picture: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

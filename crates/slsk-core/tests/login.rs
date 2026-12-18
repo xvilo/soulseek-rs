@@ -11,7 +11,6 @@ use support::{FakeServer, TestClient};
 async fn login_sends_credentials_then_announces_itself() {
     let mut server = FakeServer::start().await;
     let mut client = TestClient::start_with(&server, |settings| {
-        settings.network.listen_port = 4000;
         settings.chat.auto_join_rooms = vec!["nicotine".into()];
         settings.users.buddies = vec!["bob".into()];
     })
@@ -44,7 +43,9 @@ async fn login_sends_credentials_then_announces_itself() {
         })
     );
     let expected = [
-        ToServer::SetWaitPort { port: 4000 },
+        ToServer::SetWaitPort {
+            port: u32::from(client.listen_port),
+        },
         ToServer::SetStatus {
             status: UserStatus::Online,
         },
@@ -53,6 +54,7 @@ async fn login_sends_credentials_then_announces_itself() {
             files: 0,
         },
         ToServer::HaveNoParent { no_parent: true },
+        ToServer::AcceptChildren { accept: false },
         ToServer::GetRoomList,
         ToServer::JoinRoom {
             room: "nicotine".into(),

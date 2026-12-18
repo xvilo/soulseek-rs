@@ -1,17 +1,20 @@
 // Each test file uses a different part of this module.
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
+pub mod fake_peer;
 pub mod fake_server;
 
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use slsk_config::paths::Paths;
 use slsk_config::settings::Settings;
 use slsk_core::api::{Command, ConnectionState, Event};
-use slsk_core::{Client, EngineConfig, EventReceiver};
+use slsk_core::{Client, EngineConfig, EventReceiver, PortMappingMode};
 use tempfile::TempDir;
 use tokio::time::timeout;
 
+pub use fake_peer::{FakePeer, PeerStream};
 pub use fake_server::FakeServer;
 
 pub const TIMEOUT: Duration = Duration::from_secs(5);
@@ -21,14 +24,34 @@ pub struct TestClient {
     pub client: Client,
     pub events: EventReceiver,
     pub paths: Paths,
+    /// The port our engine accepts peer connections on.
+    pub listen_port: u16,
+    /// The share counts from the scan the engine runs at startup.
+    pub initial_shares: (u32, u32),
     _root: TempDir,
 }
 
+/// Short timings, a loopback-only listener and no router traffic.
 pub fn fast_config() -> EngineConfig {
     EngineConfig {
         reconnect_delays: vec![RETRY_DELAY],
+        listen_ip: Ipv4Addr::LOCALHOST,
+        port_mapping: PortMappingMode::Disabled,
+        peer_connect_timeout: Duration::from_secs(2),
+        peer_idle_timeout: Duration::from_secs(5),
+        peer_request_timeout: Duration::from_secs(2),
         ..EngineConfig::default()
     }
+}
+
+/// A port nothing listens on right now. Another process could take it
+/// before the engine binds it, but on a test machine that is rare.
+pub fn free_port() -> u16 {
+    std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
 impl TestClient {
@@ -53,19 +76,35 @@ impl TestClient {
         let mut settings = Settings::default_for(&paths);
         settings.network.server_host = "127.0.0.1".into();
         settings.network.server_port = server_port;
+        settings.network.listen_port = free_port();
         edit(&mut settings);
         settings.save(&paths).unwrap();
+        let listen_port = settings.network.listen_port;
 
         let (client, events) = Client::start_with(paths.clone(), config);
         let mut test_client = Self {
             client,
             events,
             paths,
+            listen_port,
+            initial_shares: (0, 0),
             _root: root,
         };
         let first = test_client.next_event().await;
         assert!(matches!(first, Event::SettingsChanged(_)), "{first:?}");
         test_client
+            .expect_event(|event| matches!(event, Event::Port(_)).then_some(()))
+            .await;
+        test_client.initial_shares = test_client.expect_shares_scanned().await;
+        test_client
+    }
+
+    pub async fn expect_shares_scanned(&mut self) -> (u32, u32) {
+        self.expect_event(|event| match event {
+            Event::SharesScanned { folders, files } => Some((*folders, *files)),
+            _ => None,
+        })
+        .await
     }
 
     pub fn send(&self, command: Command) {
@@ -114,6 +153,12 @@ impl TestClient {
 pub async fn logged_in(edit: impl FnOnce(&mut Settings)) -> (FakeServer, TestClient) {
     let mut server = FakeServer::start().await;
     let mut client = TestClient::start_with(&server, edit).await;
+    log_in(&mut server, &mut client).await;
+    (server, client)
+}
+
+/// Logs `client` in to `server` as `me` and waits until it says so.
+pub async fn log_in(server: &mut FakeServer, client: &mut TestClient) {
     client.connect("me", "secret");
     server.accept_login("welcome").await;
     let state = client
@@ -123,5 +168,4 @@ pub async fn logged_in(edit: impl FnOnce(&mut Settings)) -> (FakeServer, TestCli
         })
         .await;
     assert!(matches!(state, ConnectionState::LoggedIn { .. }));
-    (server, client)
 }

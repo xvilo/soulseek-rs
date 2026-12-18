@@ -72,14 +72,6 @@ impl Engine {
         self.joined_rooms.remove(&room);
         self.emit(Event::RoomLeft(room));
     }
-
-    fn is_ignored(&self, username: &str) -> bool {
-        self.settings
-            .users
-            .ignored
-            .iter()
-            .any(|ignored| ignored == username)
-    }
 }
 
 pub(super) fn room_member(user: RoomUser) -> RoomMember {

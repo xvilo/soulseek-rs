@@ -2,16 +2,32 @@
 //! protocol traffic and protocol traffic into events.
 //!
 //! One loop waits on everything at once: front-end commands, news from the
-//! server connection, the reconnect timer and the keepalive tick. All state
-//! lives in [`Engine`], so handlers are plain methods with no locking.
+//! server connection, news from peer connections and other background
+//! tasks, the reconnect timer and the keepalive tick. All state lives in
+//! [`Engine`], so handlers are plain methods with no locking.
 
+mod browse;
 mod chat;
 mod config;
+mod connect;
+mod distributed;
+mod files;
+mod inbox;
+mod listener;
+mod peer_connection;
+mod peers;
+mod port_mapping;
+mod requests;
+mod search;
 mod server;
 mod session;
+mod shares;
+mod upload_status;
+mod user_info;
 mod users;
 
 use std::collections::BTreeSet;
+use std::net::SocketAddrV4;
 
 use slsk_config::paths::Paths;
 use slsk_config::settings::Settings;
@@ -22,9 +38,19 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::api::{Command, ConnectionState, Event, NoticeLevel};
-pub use config::EngineConfig;
+pub use config::{EngineConfig, PortMappingMode};
+use connect::PendingConnects;
+use distributed::Distributed;
+use inbox::{Background, Timer};
+use listener::Listener;
+use peers::Peers;
+use port_mapping::PortMapping;
+use requests::PendingRequests;
+use search::Searches;
 use server::{LinkEvent, LinkId, ServerLink};
 use session::{Credentials, Phase, Session, login_failure_text};
+use shares::Shares;
+use upload_status::UploadStatus;
 use users::UserList;
 
 pub(crate) async fn run(
@@ -34,7 +60,10 @@ pub(crate) async fn run(
     events: mpsc::UnboundedSender<Event>,
 ) {
     let (link_events, mut link_inbox) = mpsc::unbounded_channel();
-    let mut engine = Engine::new(paths, config, events, link_events);
+    let (inbox, mut background) = mpsc::unbounded_channel();
+    let mut engine = Engine::new(paths, config, events, link_events, inbox);
+    engine.start_listening();
+    engine.load_shares();
 
     // An app-level ping rather than TCP keepalive: tokio can only switch
     // keepalive on with the OS default idle time, two hours on macOS, which
@@ -51,9 +80,16 @@ pub(crate) async fn run(
                 None => break,
             },
             Some(event) = link_inbox.recv() => engine.handle_link_event(event),
+            Some(news) = background.recv() => engine.handle_background(news),
             () = sleep_until(reconnect_at) => engine.reconnect(),
             _ = keepalive.tick() => engine.send_keepalive(),
         }
+    }
+
+    // The runtime ends with this function, so the router is told about the
+    // port now or never.
+    if let Some(mapping) = engine.port_mapping.take() {
+        let _ = tokio::time::timeout(engine.config.port_mapping_timeout, mapping.stop()).await;
     }
 }
 
@@ -78,6 +114,20 @@ struct Engine {
     /// an automatic reconnect.
     joined_rooms: BTreeSet<String>,
     watched_users: BTreeSet<String>,
+    inbox: mpsc::UnboundedSender<Background>,
+    listener: Option<Listener>,
+    port_mapping: Option<PortMapping>,
+    peers: Peers,
+    pending_connects: PendingConnects,
+    /// Tokens for our searches and connection requests. The server and
+    /// peers echo them back, so they only need to be unique to us.
+    last_token: u32,
+    searches: Searches,
+    shares: Shares,
+    browses: PendingRequests,
+    user_infos: PendingRequests,
+    distributed: Distributed,
+    upload_status: UploadStatus,
 }
 
 impl Engine {
@@ -86,11 +136,13 @@ impl Engine {
         config: EngineConfig,
         events: mpsc::UnboundedSender<Event>,
         link_events: mpsc::UnboundedSender<LinkEvent>,
+        inbox: mpsc::UnboundedSender<Background>,
     ) -> Self {
         if let Err(err) = paths.ensure_dirs() {
             tracing::warn!(%err, "could not create the app folders");
         }
         let loaded = Settings::load(&paths);
+        let upload_status = UploadStatus::idle(&loaded.settings);
         let engine = Self {
             paths,
             config,
@@ -103,12 +155,29 @@ impl Engine {
             reconnect_at: None,
             joined_rooms: BTreeSet::new(),
             watched_users: BTreeSet::new(),
+            inbox,
+            listener: None,
+            port_mapping: None,
+            peers: Peers::default(),
+            pending_connects: PendingConnects::default(),
+            last_token: 0,
+            searches: Searches::default(),
+            shares: Shares::default(),
+            browses: PendingRequests::default(),
+            user_infos: PendingRequests::default(),
+            distributed: Distributed::default(),
+            upload_status,
         };
         engine.emit(Event::SettingsChanged(Box::new(engine.settings.clone())));
         if let Some(warning) = loaded.warning {
             engine.notice(NoticeLevel::Warning, warning);
         }
         engine
+    }
+
+    fn next_token(&mut self) -> u32 {
+        self.last_token = self.last_token.wrapping_add(1);
+        self.last_token
     }
 
     fn emit(&self, event: Event) {
@@ -177,9 +246,11 @@ impl Engine {
                 message: text,
             }),
             Command::WatchUser(username) => self.watch_user(username),
-            // User info comes from the peer, which the peer connections will
-            // handle.
-            Command::GetUserInfo(_) => {}
+            Command::Search { id, query } => self.start_search(id, query),
+            Command::CancelSearch(id) => self.cancel_search(id),
+            Command::BrowseUser(username) => self.browse_user(&username),
+            Command::GetUserInfo(username) => self.get_user_info(&username),
+            Command::RescanShares => self.rescan_shares(),
             Command::AddBuddy(username) => self.add_to_list(UserList::Buddies, username),
             Command::RemoveBuddy(username) => self.remove_from_list(UserList::Buddies, &username),
             Command::BanUser(username) => self.add_to_list(UserList::Banned, username),
@@ -221,6 +292,7 @@ impl Engine {
         self.server = None;
         self.reconnect_at = None;
         self.session.end();
+        self.server_session_ended();
         self.emit_connection(ConnectionState::Disconnected { reason: None });
     }
 
@@ -259,6 +331,8 @@ impl Engine {
 
     fn connection_lost(&mut self, reason: String) {
         self.server = None;
+        self.session.phase = Phase::WaitingToReconnect;
+        self.server_session_ended();
         if !self.session.reconnect {
             self.session.end();
             self.emit_connection(ConnectionState::Disconnected {
@@ -288,6 +362,7 @@ impl Engine {
                 self.server = None;
                 self.reconnect_at = None;
                 self.session.end();
+                self.server_session_ended();
                 self.emit(Event::LoggedInElsewhere);
                 self.emit_connection(ConnectionState::Disconnected {
                     reason: Some("Your account logged in from somewhere else".into()),
@@ -340,8 +415,47 @@ impl Engine {
                 username,
                 message,
             } => self.room_message_received(room, username, message),
+            FromServer::PeerAddress {
+                username, ip, port, ..
+            } => {
+                self.peer_address_received(&username, ip, port);
+            }
+            FromServer::ConnectToPeerRequest {
+                username,
+                kind,
+                ip,
+                port,
+                token,
+                ..
+            } => match u16::try_from(port) {
+                Ok(port) if port != 0 => {
+                    self.connect_back(username, kind, SocketAddrV4::new(ip, port), token);
+                }
+                _ => self.send(ToServer::CantConnectToPeer { token, username }),
+            },
+            FromServer::CantConnectToPeer { token } => self.indirect_failed(token),
+            FromServer::SearchRequest {
+                username,
+                token,
+                query,
+            } => self.answer_search(username, token, &query),
+            FromServer::PossibleParents { parents } => self.possible_parents_received(parents),
+            FromServer::Embedded { code, message } => {
+                self.embedded_message_received(code, &message);
+            }
+            FromServer::ResetDistributed => self.reset_distributed(),
+            FromServer::ExcludedSearchPhrases { phrases } => {
+                self.shares.excluded_phrases = phrases;
+            }
             other => tracing::debug!(?other, "server message not handled"),
         }
+    }
+
+    /// Our place in the distributed network and our connection requests
+    /// went through the server, so they end with the session.
+    fn server_session_ended(&mut self) {
+        self.reset_distributed();
+        self.pending_connects.clear();
     }
 
     fn logged_in(&mut self, motd: String) {
@@ -356,11 +470,9 @@ impl Engine {
         self.send(ToServer::SetStatus {
             status: self.own_status(),
         });
-        self.send(ToServer::SharedFoldersFiles {
-            folders: 0,
-            files: 0,
-        });
+        self.announce_shares();
         self.send(ToServer::HaveNoParent { no_parent: true });
+        self.send(ToServer::AcceptChildren { accept: false });
         self.send(ToServer::GetRoomList);
 
         let mut rooms: BTreeSet<String> =

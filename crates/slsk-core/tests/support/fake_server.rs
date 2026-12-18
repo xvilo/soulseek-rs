@@ -9,6 +9,7 @@ use bytes::BytesMut;
 use slsk_proto::Message;
 use slsk_proto::frame::{CodeWidth, take_frame};
 use slsk_proto::server::{FromServer, ToServer};
+use slsk_proto::types::ConnectionType;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
@@ -18,6 +19,9 @@ use super::TIMEOUT;
 pub struct FakeServer {
     listener: TcpListener,
     connection: Option<Connection>,
+    /// Messages an `expect` passed over, so a later `expect` can still find
+    /// them. The client sends some messages together in no promised order.
+    backlog: Vec<ToServer>,
     pub port: u16,
 }
 
@@ -33,6 +37,7 @@ impl FakeServer {
         Self {
             listener,
             connection: None,
+            backlog: Vec::new(),
             port,
         }
     }
@@ -46,6 +51,7 @@ impl FakeServer {
             stream,
             buffer: BytesMut::new(),
         });
+        self.backlog.clear();
     }
 
     pub async fn assert_no_connection_within(&mut self, wait: Duration) {
@@ -62,6 +68,10 @@ impl FakeServer {
 
     /// Skips messages until `matcher` accepts one.
     pub async fn expect<T>(&mut self, mut matcher: impl FnMut(&ToServer) -> Option<T>) -> T {
+        if let Some(position) = self.backlog.iter().position(|m| matcher(m).is_some()) {
+            let message = self.backlog.remove(position);
+            return matcher(&message).unwrap();
+        }
         let mut skipped = Vec::new();
         let found = timeout(TIMEOUT, async {
             loop {
@@ -73,7 +83,11 @@ impl FakeServer {
             }
         })
         .await;
-        found.unwrap_or_else(|_| panic!("expected message never came; got {skipped:?}"))
+        let Ok(found) = found else {
+            panic!("expected message never came; got {skipped:?}");
+        };
+        self.backlog.extend(skipped);
+        found
     }
 
     pub async fn expect_message(&mut self, wanted: ToServer) {
@@ -122,6 +136,61 @@ impl FakeServer {
                 .unwrap();
             assert!(read > 0, "the client closed the connection");
         }
+    }
+}
+
+impl FakeServer {
+    /// Answers the client's `GetPeerAddress` for `username` with a loopback
+    /// address; port 0 means the peer can't be reached directly.
+    pub async fn answer_peer_address(&mut self, username: &str, port: u16) {
+        self.expect_message(ToServer::GetPeerAddress {
+            username: username.into(),
+        })
+        .await;
+        self.send(peer_address(username, port)).await;
+    }
+
+    /// Waits for the client to ask the server to have `username` connect
+    /// back, and returns the token.
+    pub async fn expect_connect_to_peer(&mut self, username: &str) -> (u32, ConnectionType) {
+        self.expect(|message| match message {
+            ToServer::ConnectToPeer {
+                token,
+                username: name,
+                kind,
+            } if name == username => Some((*token, *kind)),
+            _ => None,
+        })
+        .await
+    }
+}
+
+pub fn peer_address(username: &str, port: u16) -> FromServer {
+    FromServer::PeerAddress {
+        username: username.into(),
+        ip: Ipv4Addr::LOCALHOST,
+        port: u32::from(port),
+        obfuscation_type: 0,
+        obfuscated_port: 0,
+    }
+}
+
+/// The server asking us to connect to `username`, who listens on `port`.
+pub fn connect_to_peer_request(
+    username: &str,
+    kind: ConnectionType,
+    port: u16,
+    token: u32,
+) -> FromServer {
+    FromServer::ConnectToPeerRequest {
+        username: username.into(),
+        kind,
+        ip: Ipv4Addr::LOCALHOST,
+        port: u32::from(port),
+        token,
+        privileged: false,
+        obfuscation_type: 0,
+        obfuscated_port: 0,
     }
 }
 

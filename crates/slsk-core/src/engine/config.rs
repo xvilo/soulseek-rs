@@ -1,12 +1,40 @@
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
-/// Timings the engine uses. Tests shorten them so they don't wait minutes.
+/// Timings and limits the engine uses. Tests shorten the timings so they
+/// don't wait minutes, and keep the engine off the real network.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineConfig {
     /// How long to wait before each reconnect attempt. The last value is
     /// repeated for every attempt after it.
     pub reconnect_delays: Vec<Duration>,
     pub keepalive_interval: Duration,
+    /// The address the peer listener binds to, with the port from the
+    /// settings.
+    pub listen_ip: Ipv4Addr,
+    pub port_mapping: PortMappingMode,
+    /// How long to wait for the router to answer a port-mapping request.
+    pub port_mapping_timeout: Duration,
+    pub port_mapping_lease: Duration,
+    /// How long reaching a peer may take, direct and through the server
+    /// together, before the peer counts as unreachable.
+    pub peer_connect_timeout: Duration,
+    /// A peer connection with no traffic either way for this long is closed.
+    pub peer_idle_timeout: Duration,
+    /// How long a browse or user-info request waits for the peer's answer.
+    pub peer_request_timeout: Duration,
+    pub max_peer_connections: usize,
+    /// The largest message a peer may send. A shared file list of a big
+    /// share is the largest legitimate one.
+    pub max_peer_message_len: usize,
+    pub max_results_per_search: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortMappingMode {
+    Upnp,
+    /// Never talk to the router, as if it had no `UPnP`.
+    Disabled,
 }
 
 impl Default for EngineConfig {
@@ -14,6 +42,16 @@ impl Default for EngineConfig {
         Self {
             reconnect_delays: [5, 10, 30, 60].map(Duration::from_secs).to_vec(),
             keepalive_interval: Duration::from_mins(5),
+            listen_ip: Ipv4Addr::UNSPECIFIED,
+            port_mapping: PortMappingMode::Upnp,
+            port_mapping_timeout: Duration::from_secs(5),
+            port_mapping_lease: Duration::from_hours(1),
+            peer_connect_timeout: Duration::from_secs(20),
+            peer_idle_timeout: Duration::from_mins(2),
+            peer_request_timeout: Duration::from_mins(2),
+            max_peer_connections: 200,
+            max_peer_message_len: 64 * 1024 * 1024,
+            max_results_per_search: 2000,
         }
     }
 }

@@ -118,7 +118,12 @@ mod tests {
     fn started_engine_reports_settings_first() {
         let root = tempfile::tempdir().unwrap();
         let paths = Paths::under(root.path());
-        let (client, mut events) = Client::start(paths);
+        let config = EngineConfig {
+            listen_ip: std::net::Ipv4Addr::LOCALHOST,
+            port_mapping: crate::PortMappingMode::Disabled,
+            ..EngineConfig::default()
+        };
+        let (client, mut events) = Client::start_with(paths, config);
         let first = events.blocking_recv().unwrap();
         assert!(matches!(first, Event::SettingsChanged(_)));
         client.send(Command::Disconnect);

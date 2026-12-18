@@ -1,0 +1,129 @@
+//! The TCP port other peers connect to. Each accepted connection first
+//! sends a peer-init message saying who it is and what it's for; the
+//! listener reads that and hands the connection to the engine.
+
+use std::io;
+use std::net::Ipv4Addr;
+use std::time::Duration;
+
+use slsk_proto::Message;
+use slsk_proto::peer_init::PeerInit;
+use tokio::io::AsyncReadExt;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+use super::{Background, Engine};
+use crate::api::{Event, NoticeLevel, PortStatus};
+
+/// A real peer-init message is a username and a few bytes; anything longer
+/// is not a Soulseek peer.
+const MAX_INIT_LEN: usize = 4096;
+
+#[derive(Debug)]
+pub(super) struct IncomingConnection {
+    pub init: PeerInit,
+    pub stream: TcpStream,
+}
+
+pub(super) struct Listener {
+    pub port: u16,
+    task: JoinHandle<()>,
+}
+
+impl Listener {
+    /// Binds right away, so a port that is taken is reported at once.
+    pub fn bind(
+        ip: Ipv4Addr,
+        port: u16,
+        handshake_timeout: Duration,
+        events: mpsc::UnboundedSender<Background>,
+    ) -> io::Result<Self> {
+        let std_listener = std::net::TcpListener::bind((ip, port))?;
+        std_listener.set_nonblocking(true)?;
+        let listener = TcpListener::from_std(std_listener)?;
+        let port = listener.local_addr()?.port();
+        let task = tokio::spawn(accept_loop(listener, handshake_timeout, events));
+        Ok(Self { port, task })
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn accept_loop(
+    listener: TcpListener,
+    handshake_timeout: Duration,
+    events: mpsc::UnboundedSender<Background>,
+) {
+    loop {
+        let (stream, address) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(err) => {
+                tracing::warn!(%err, "could not accept a peer connection");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let events = events.clone();
+        tokio::spawn(async move {
+            match tokio::time::timeout(handshake_timeout, read_init(stream)).await {
+                Ok(Ok(incoming)) => {
+                    let _ = events.send(Background::Incoming(incoming));
+                }
+                Ok(Err(err)) => tracing::debug!(%address, %err, "dropped a peer connection"),
+                Err(_) => tracing::debug!(%address, "peer sent no init in time"),
+            }
+        });
+    }
+}
+
+/// Reads exactly the init frame and nothing after it, so whatever the peer
+/// sent next is still in the socket for the connection's new owner.
+async fn read_init(mut stream: TcpStream) -> io::Result<IncomingConnection> {
+    let mut length = [0; 4];
+    stream.read_exact(&mut length).await?;
+    let length = usize::try_from(u32::from_le_bytes(length)).unwrap_or(usize::MAX);
+    if length == 0 || length > MAX_INIT_LEN {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("peer init of {length} bytes"),
+        ));
+    }
+    let mut body = vec![0; length];
+    stream.read_exact(&mut body).await?;
+    let init = PeerInit::decode(u32::from(body[0]), &body[1..])
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
+    Ok(IncomingConnection { init, stream })
+}
+
+impl Engine {
+    /// Binds the listen port from the settings, replacing any earlier
+    /// listener, and maps it on the router. A port that is taken is
+    /// reported, not fatal: we can still reach peers that accept us.
+    pub(super) fn start_listening(&mut self) {
+        self.listener = None;
+        let port = self.settings.network.listen_port;
+        let bound = Listener::bind(
+            self.config.listen_ip,
+            port,
+            self.config.peer_connect_timeout,
+            self.inbox.clone(),
+        );
+        match bound {
+            Ok(listener) => {
+                self.listener = Some(listener);
+                self.start_port_mapping();
+            }
+            Err(err) => {
+                self.stop_port_mapping();
+                let reason = format!("Could not listen on port {port}: {err}");
+                self.notice(NoticeLevel::Error, reason.clone());
+                self.emit(Event::Port(PortStatus::Failed { reason }));
+            }
+        }
+    }
+}

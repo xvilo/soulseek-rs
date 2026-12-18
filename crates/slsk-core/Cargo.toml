@@ -10,6 +10,8 @@ repository.workspace = true
 [dependencies]
 slsk-proto = { path = "../slsk-proto" }
 slsk-config = { path = "../slsk-config" }
+slsk-shares = { path = "../slsk-shares" }
+igd-next.workspace = true
 bytes.workspace = true
 tokio.workspace = true
 tracing.workspace = true

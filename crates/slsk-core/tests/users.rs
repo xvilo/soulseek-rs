@@ -173,7 +173,7 @@ async fn broken_settings_file_raises_a_warning() {
     paths.ensure_dirs().unwrap();
     std::fs::write(paths.settings_file(), "not = [valid").unwrap();
 
-    let (_client, mut events) = Client::start(paths);
+    let (_client, mut events) = Client::start_with(paths, support::fast_config());
 
     assert!(matches!(
         events.recv().await,

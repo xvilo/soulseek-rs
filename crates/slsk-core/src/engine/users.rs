@@ -65,15 +65,43 @@ impl Engine {
         }
     }
 
+    pub(super) fn is_banned(&self, username: &str) -> bool {
+        self.settings
+            .users
+            .banned
+            .iter()
+            .any(|name| name == username)
+    }
+
+    pub(super) fn is_ignored(&self, username: &str) -> bool {
+        self.settings
+            .users
+            .ignored
+            .iter()
+            .any(|name| name == username)
+    }
+
     pub(super) fn update_settings(&mut self, mut settings: Settings) {
         settings.validate();
-        let port_changed = settings.network.listen_port != self.settings.network.listen_port;
-        self.settings = settings;
+        let old = std::mem::replace(&mut self.settings, settings);
+        let new = &self.settings.network;
+        let port_changed = new.listen_port != old.network.listen_port;
+        let mapping_changed = new.port_mapping != old.network.port_mapping;
+        let folders_changed = self.settings.shares.folders != old.shares.folders;
+        self.upload_status.total_slots = self.settings.limits.upload_slots;
         self.settings_edited();
-        if port_changed && self.session.is_logged_in() {
-            self.send(ToServer::SetWaitPort {
-                port: u32::from(self.settings.network.listen_port),
-            });
+        if port_changed {
+            self.start_listening();
+            if self.session.is_logged_in() {
+                self.send(ToServer::SetWaitPort {
+                    port: u32::from(self.settings.network.listen_port),
+                });
+            }
+        } else if mapping_changed {
+            self.start_port_mapping();
+        }
+        if folders_changed {
+            self.rescan_shares();
         }
     }
 
