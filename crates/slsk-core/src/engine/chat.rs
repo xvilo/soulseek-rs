@@ -12,7 +12,7 @@ impl Engine {
         if !self.ensure_logged_in() {
             return;
         }
-        self.watch_chat_partner(&username);
+        self.watch_quietly(&username);
         self.send(ToServer::MessageUser {
             username: username.clone(),
             message: text.clone(),
@@ -39,7 +39,7 @@ impl Engine {
         if self.is_ignored(&username) {
             return;
         }
-        self.watch_chat_partner(&username);
+        self.watch_quietly(&username);
         let line = ChatLine {
             username: username.clone(),
             text,
@@ -47,20 +47,6 @@ impl Engine {
             incoming: true,
         };
         self.emit(Event::PrivateMessage { username, line });
-    }
-
-    /// So the chat can show whether the other user is online.
-    fn watch_chat_partner(&mut self, username: &str) {
-        let is_buddy = self
-            .settings
-            .users
-            .buddies
-            .iter()
-            .any(|name| name == username);
-        if is_buddy || !self.watched_users.insert(username.to_owned()) {
-            return;
-        }
-        self.send_watch(username.to_owned());
     }
 
     /// Our own lines come back from the server like everyone else's, which

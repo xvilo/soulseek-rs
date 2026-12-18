@@ -5,7 +5,8 @@ use slsk_core::api::{
 };
 use slsk_proto::file::{decode_file_offset, encode_transfer_init};
 use slsk_proto::peer::{PeerMessage, TransferReply};
-use slsk_proto::types::{ConnectionType, TransferDirection};
+use slsk_proto::server::{FromServer, ToServer};
+use slsk_proto::types::{ConnectionType, TransferDirection, UserStatus};
 use support::{FakePeer, FakeServer, PeerStream, TestClient};
 
 const SONG: &str = "Music\\Album\\song.mp3";
@@ -243,33 +244,76 @@ async fn the_place_in_queue_is_shown() {
 }
 
 #[tokio::test]
-async fn an_unreachable_user_fails_the_download_until_retried() {
+async fn an_unreachable_uploader_stays_queued_until_they_come_online() {
     let (mut server, mut client) = support::logged_in(|_| {}).await;
     client.send(Command::Download {
         username: "bob".into(),
         file: remote_file(SONG, 10),
     });
+    let queued = transfer_update(&mut client, |t| t.file.path == SONG).await;
     let (token, _) = server.expect_connect_to_peer("bob").await;
     server.answer_peer_address("bob", 0).await;
+    server.send(FromServer::CantConnectToPeer { token }).await;
     server
-        .send(slsk_proto::server::FromServer::CantConnectToPeer { token })
+        .expect_message(ToServer::WatchUser {
+            username: "bob".into(),
+        })
         .await;
-    let failed = transfer_update(&mut client, |t| t.state.is_finished()).await;
+
+    for status in [UserStatus::Offline, UserStatus::Online] {
+        server
+            .send(FromServer::UserStatusUpdate {
+                username: "bob".into(),
+                status,
+                privileged: false,
+            })
+            .await;
+    }
+    let peer = FakePeer::listen().await;
+    server.answer_peer_address("bob", peer.port).await;
+    let mut connection = peer.accept().await;
+    connection.recv_init().await;
     assert_eq!(
-        failed.state,
-        TransferState::Failed {
-            reason: "User is offline or unreachable".into()
+        connection.recv().await,
+        PeerMessage::QueueUpload {
+            filename: SONG.into()
         }
     );
-
-    client.send(Command::RetryTransfer(failed.id));
+    connection
+        .send(PeerMessage::PlaceInQueueResponse {
+            filename: SONG.into(),
+            place: 3,
+        })
+        .await;
     wait_for_state(
         &mut client,
-        failed.id,
-        TransferState::Queued { place: None },
+        queued.id,
+        TransferState::Queued { place: Some(3) },
     )
     .await;
-    server.expect_connect_to_peer("bob").await;
+}
+
+#[tokio::test]
+async fn queued_downloads_are_asked_about_regularly() {
+    let mut server = FakeServer::start().await;
+    let config = slsk_core::EngineConfig {
+        download_queue_check_interval: std::time::Duration::from_millis(200),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    support::log_in(&mut server, &mut client).await;
+    let (mut bob, _) = Uploader::queue(&mut server, &mut client, SONG, 10).await;
+
+    loop {
+        match bob.connection.recv().await {
+            PeerMessage::PlaceInQueueRequest { filename } => {
+                assert_eq!(filename, SONG);
+                break;
+            }
+            PeerMessage::QueueUpload { filename } => assert_eq!(filename, SONG),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
 }
 
 #[tokio::test]

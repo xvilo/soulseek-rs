@@ -4,6 +4,7 @@
 //! have, and they send the rest.
 
 use slsk_proto::peer::{PeerMessage, TransferReply};
+use slsk_proto::types::UserStatus;
 use tokio::net::TcpStream;
 
 use super::file_stream::{self, Done, Failure, Receive, Reporter, Timing};
@@ -13,8 +14,6 @@ use crate::api::{Direction, RemoteFile, Transfer, TransferId, TransferState};
 use crate::engine::files::FileConnection;
 use crate::engine::peer_connection::ConnectionId;
 use crate::engine::{Engine, Timer};
-
-const UNREACHABLE: &str = "User is offline or unreachable";
 
 impl Engine {
     /// `folders` are the remote folder names to recreate under the
@@ -66,17 +65,7 @@ impl Engine {
     }
 
     pub(in crate::engine) fn request_queued_downloads(&mut self) {
-        let queued: Vec<TransferId> = self
-            .transfers
-            .entries
-            .values()
-            .filter(|entry| {
-                entry.transfer.direction == Direction::Download
-                    && matches!(entry.transfer.state, TransferState::Queued { .. })
-            })
-            .map(|entry| entry.transfer.id)
-            .collect();
-        for id in queued {
+        for id in self.queued_downloads_from(None) {
             self.request_download(id);
         }
     }
@@ -297,8 +286,10 @@ impl Engine {
         }
     }
 
-    /// Losing the server fails every message waiting for a connection; those
-    /// downloads stay queued and are asked for again after the next login.
+    /// The uploader couldn't be reached. The download stays queued: we
+    /// watch them and ask again when they come online, and the regular
+    /// queue check asks too. Losing the server fails every message waiting
+    /// for a connection; those are asked for again after the next login.
     pub(in crate::engine) fn download_request_undelivered(
         &mut self,
         username: &str,
@@ -311,8 +302,67 @@ impl Engine {
             entry.transfer.file.path == filename
                 && matches!(entry.transfer.state, TransferState::Queued { .. })
         });
-        if let Some(id) = queued {
-            self.fail_download(id, UNREACHABLE);
+        if queued.is_none() {
+            return;
         }
+        self.transfers.ask_when_online.insert(username.to_owned());
+        self.watch_quietly(username);
+    }
+
+    /// The server's answer to `GetUserStatus` is a status update too, so
+    /// an online status alone means nothing new; only a user we couldn't
+    /// reach or saw go offline is asked again.
+    pub(in crate::engine) fn uploader_status_changed(
+        &mut self,
+        username: &str,
+        status: UserStatus,
+    ) {
+        if status == UserStatus::Offline {
+            if !self.queued_downloads_from(Some(username)).is_empty() {
+                self.transfers.ask_when_online.insert(username.to_owned());
+            }
+            return;
+        }
+        if self.transfers.ask_when_online.remove(username) {
+            for id in self.queued_downloads_from(Some(username)) {
+                self.request_download(id);
+            }
+        }
+    }
+
+    /// Asks every uploader about our queued downloads again: whether they
+    /// still have them, and where they are in the queue. Unreachable users
+    /// just stay queued.
+    pub(in crate::engine) fn check_queued_downloads(&mut self) {
+        if !self.session.is_logged_in() {
+            return;
+        }
+        for id in self.queued_downloads_from(None) {
+            let Some(entry) = self.transfers.entries.get(&id) else {
+                continue;
+            };
+            let username = entry.transfer.username.clone();
+            let filename = entry.transfer.file.path.clone();
+            self.send_to_peer(
+                &username,
+                PeerMessage::QueueUpload {
+                    filename: filename.clone(),
+                },
+            );
+            self.send_to_peer(&username, PeerMessage::PlaceInQueueRequest { filename });
+        }
+    }
+
+    fn queued_downloads_from(&self, username: Option<&str>) -> Vec<TransferId> {
+        self.transfers
+            .entries
+            .values()
+            .filter(|entry| {
+                entry.transfer.direction == Direction::Download
+                    && matches!(entry.transfer.state, TransferState::Queued { .. })
+                    && username.is_none_or(|name| entry.transfer.username == name)
+            })
+            .map(|entry| entry.transfer.id)
+            .collect()
     }
 }

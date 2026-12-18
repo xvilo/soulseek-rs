@@ -74,6 +74,9 @@ pub(crate) async fn run(
     let interval = engine.config.keepalive_interval;
     let mut keepalive = tokio::time::interval_at(Instant::now() + interval, interval);
     keepalive.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let interval = engine.config.download_queue_check_interval;
+    let mut queue_check = tokio::time::interval_at(Instant::now() + interval, interval);
+    queue_check.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
     loop {
         let reconnect_at = engine.reconnect_at;
@@ -86,6 +89,7 @@ pub(crate) async fn run(
             Some(news) = background.recv() => engine.handle_background(news),
             () = sleep_until(reconnect_at) => engine.reconnect(),
             _ = keepalive.tick() => engine.send_keepalive(),
+            _ = queue_check.tick() => engine.check_queued_downloads(),
         }
     }
 
@@ -398,11 +402,14 @@ impl Engine {
                 username,
                 status,
                 privileged,
-            } => self.emit(Event::UserStatus {
-                username,
-                status,
-                privileged,
-            }),
+            } => {
+                self.uploader_status_changed(&username, status);
+                self.emit(Event::UserStatus {
+                    username,
+                    status,
+                    privileged,
+                });
+            }
             FromServer::UserStatsReply { username, stats } => {
                 self.emit(Event::UserStats { username, stats });
             }

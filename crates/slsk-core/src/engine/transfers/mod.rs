@@ -15,7 +15,7 @@ mod saving;
 mod throttle;
 mod uploads;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -38,6 +38,8 @@ pub(super) struct Transfers {
     download_limit: Arc<Throttle>,
     upload_limit: Arc<Throttle>,
     saving: saving::SaveState,
+    /// Uploaders to ask for our queued downloads again once they're online.
+    ask_when_online: BTreeSet<String>,
 }
 
 impl Transfers {
@@ -50,6 +52,7 @@ impl Transfers {
             download_limit: Arc::new(Throttle::new(limits.max_download_kib_s)),
             upload_limit: Arc::new(Throttle::new(limits.max_upload_kib_s)),
             saving: saving::SaveState::default(),
+            ask_when_online: BTreeSet::new(),
         }
     }
 

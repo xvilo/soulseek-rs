@@ -23,6 +23,21 @@ impl Engine {
         }
     }
 
+    /// Watches a user the front-end didn't ask about, such as a chat
+    /// partner or an uploader, unless they are watched already.
+    pub(super) fn watch_quietly(&mut self, username: &str) {
+        let is_buddy = self
+            .settings
+            .users
+            .buddies
+            .iter()
+            .any(|name| name == username);
+        if is_buddy || !self.watched_users.insert(username.to_owned()) {
+            return;
+        }
+        self.send_watch(username.to_owned());
+    }
+
     /// The server answers `WatchUser` with stats and `GetUserStatus` with
     /// the status and privilege flag, and pushes status changes from then on.
     pub(super) fn send_watch(&self, username: String) {
