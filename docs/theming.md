@@ -2,7 +2,7 @@
 
 This page explains how to write your own theme for Seek, and how a theme combines with the appearance settings.
 
-Seek ships four themes: Dark, Light, Midnight (true black) and Ocean. A theme is a TOML file that sets up to 13 colour tokens. The desktop app and the terminal UI draw with the same tokens.
+Seek ships four themes: Dark, Light, Midnight (true black) and Ocean. A theme is a TOML file that sets up to 13 colour tokens. The desktop app and the terminal UI draw with the same colour tokens.
 
 ## Where theme files go
 
@@ -16,7 +16,7 @@ Every file ending in `.toml` in that folder is loaded. The file name, lowercased
 
 A file named after a built-in theme (`dark.toml`, `light.toml`, `midnight.toml` or `ocean.toml`) replaces that built-in.
 
-## The tokens
+## The colour tokens
 
 Colours are written as `"#rrggbb"`. Upper and lower case both work.
 
@@ -38,7 +38,7 @@ Colours are written as `"#rrggbb"`. Upper and lower case both work.
 
 ## Building on another theme with `extends`
 
-A theme file doesn't have to set every token. Any token it leaves out comes from the built-in theme named in `extends`. Without `extends`, missing tokens come from Dark.
+A theme file doesn't have to set every colour token. Any colour token it leaves out comes from the built-in theme named in `extends`. Without `extends`, missing colour tokens come from Dark.
 
 This file changes only the accent of Light:
 
@@ -54,7 +54,7 @@ accent = "#e8590c"
 
 ## A complete example
 
-This theme sets all 13 tokens, so it doesn't depend on any other theme. Save it as `forest.toml` in the themes folder.
+This theme sets all 13 colour tokens, so it doesn't depend on any other theme. Save it as `forest.toml` in the themes folder.
 
 ```toml
 name = "Forest"
@@ -77,7 +77,7 @@ selection = "#2b3832"
 
 ## When a theme file has a mistake
 
-A theme with a bad colour, an unknown token name, or an `extends` that names a theme that doesn't exist is skipped. Seek reports the error with the file's path, and the other themes still load. Token names are checked strictly so that a typo such as `backgroud` is reported instead of quietly falling back to the parent's colour.
+A theme with a bad colour, an unknown colour token name, or an `extends` that names a theme that doesn't exist is skipped. Seek reports the error with the file's path, and the other themes still load. Colour token names are checked strictly so that a typo such as `backgroud` is reported instead of quietly falling back to the parent's colour.
 
 ## How the appearance settings combine with a theme
 
@@ -106,7 +106,7 @@ reduce_motion = true
 - **`font_scale`** multiplies text size in the desktop app, from `0.75` to `1.5`. Values outside that range are clamped. The terminal decides its own font size, so the terminal UI ignores this setting.
 - **`reduce_motion`** turns off animations and transitions.
 
-In a terminal without 24-bit colour, the terminal UI uses the nearest colour from the standard 256-colour palette for each token.
+In a terminal without 24-bit colour, the terminal UI uses the nearest colour from the standard 256-colour palette for each colour token.
 
 ## Editing a theme while Seek runs
 

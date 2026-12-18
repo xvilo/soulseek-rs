@@ -26,15 +26,14 @@ impl Density {
             gap,
         }
     }
+}
 
-    /// Blank lines between rows in the terminal UI, where a pixel gap is
-    /// meaningless and only the roomiest setting can afford a whole line.
+impl Spacing {
+    /// Blank lines between rows in the terminal UI. A terminal line is about
+    /// 14 px tall, so only a gap that large is worth a whole blank line.
     #[must_use]
-    pub fn row_gap_lines(self) -> u16 {
-        match self {
-            Self::Compact | Self::Cozy => 0,
-            Self::Roomy => 1,
-        }
+    pub fn row_gap_lines(&self) -> u16 {
+        u16::from(self.gap >= 14.0)
     }
 }
 
@@ -42,7 +41,6 @@ impl Density {
 pub struct ResolvedTheme {
     pub id: String,
     pub palette: Palette,
-    pub density: Density,
     pub spacing: Spacing,
     pub font_scale: f32,
     pub reduce_motion: bool,
@@ -68,7 +66,6 @@ impl ResolvedTheme {
         Self {
             id: theme.id.clone(),
             palette,
-            density: appearance.density,
             spacing: appearance.density.spacing(),
             font_scale: appearance.font_scale,
             reduce_motion: appearance.reduce_motion,
@@ -186,7 +183,7 @@ mod tests {
                     gap
                 }
             );
-            assert_eq!(resolved.density.row_gap_lines(), gap_lines);
+            assert_eq!(resolved.spacing.row_gap_lines(), gap_lines);
         }
     }
 
