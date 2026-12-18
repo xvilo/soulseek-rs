@@ -8,6 +8,7 @@ use slsk_config::paths::Paths;
 use tokio::sync::mpsc;
 
 use crate::api::{Command, Event, SearchId};
+use crate::engine::EngineConfig;
 
 pub type EventReceiver = mpsc::UnboundedReceiver<Event>;
 
@@ -31,6 +32,17 @@ impl Client {
     /// If the OS refuses to start a thread or an async runtime.
     #[must_use]
     pub fn start(paths: Paths) -> (Self, EventReceiver) {
+        Self::start_with(paths, EngineConfig::default())
+    }
+
+    /// Like [`Client::start`], with engine timings other than the defaults.
+    /// Tests use it to shorten the reconnect delays.
+    ///
+    /// # Panics
+    /// If the OS refuses to start a thread or an async runtime.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn start_with(paths: Paths, config: EngineConfig) -> (Self, EventReceiver) {
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         std::thread::Builder::new()
@@ -40,7 +52,7 @@ impl Client {
                     .enable_all()
                     .build()
                     .expect("failed to start the async runtime")
-                    .block_on(crate::engine::run(paths, command_rx, event_tx));
+                    .block_on(crate::engine::run(paths, config, command_rx, event_tx));
             })
             .expect("failed to start the engine thread");
         (Self::new(command_tx), event_rx)

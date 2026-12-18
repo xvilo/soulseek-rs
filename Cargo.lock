@@ -1386,6 +1386,7 @@ dependencies = [
 name = "slsk-core"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "slsk-config",
  "slsk-proto",
  "tempfile",

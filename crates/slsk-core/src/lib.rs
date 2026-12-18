@@ -8,3 +8,4 @@ mod engine;
 pub mod state;
 
 pub use client::{Client, DetachedClient, EventReceiver};
+pub use engine::EngineConfig;
