@@ -34,7 +34,7 @@ pub(crate) async fn run(
     events: mpsc::UnboundedSender<Event>,
 ) {
     let (link_events, mut link_inbox) = mpsc::unbounded_channel();
-    let mut engine = Engine::new(&paths, config, events, link_events);
+    let mut engine = Engine::new(paths, config, events, link_events);
 
     // An app-level ping rather than TCP keepalive: tokio can only switch
     // keepalive on with the OS default idle time, two hours on macOS, which
@@ -82,7 +82,7 @@ struct Engine {
 
 impl Engine {
     fn new(
-        paths: &Paths,
+        paths: Paths,
         config: EngineConfig,
         events: mpsc::UnboundedSender<Event>,
         link_events: mpsc::UnboundedSender<LinkEvent>,
@@ -90,9 +90,9 @@ impl Engine {
         if let Err(err) = paths.ensure_dirs() {
             tracing::warn!(%err, "could not create the app folders");
         }
-        let loaded = Settings::load(paths);
+        let loaded = Settings::load(&paths);
         let engine = Self {
-            paths: paths.clone(),
+            paths,
             config,
             settings: loaded.settings,
             events,
