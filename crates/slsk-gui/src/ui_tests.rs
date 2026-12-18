@@ -42,6 +42,10 @@ impl Harness<'_> {
 }
 
 fn open(cx: &mut TestAppContext) -> Harness<'_> {
+    open_with_themes(cx, PathBuf::from("/nonexistent/seek-themes"))
+}
+
+fn open_with_themes(cx: &mut TestAppContext, themes_dir: PathBuf) -> Harness<'_> {
     cx.update(gpui_component::init);
     let detached = Client::detached();
     let credentials = Arc::new(MemoryStore::default());
@@ -49,7 +53,7 @@ fn open(cx: &mut TestAppContext) -> Harness<'_> {
         client: detached.client,
         events: detached.event_receiver,
         credentials: credentials.clone(),
-        themes_dir: PathBuf::from("/nonexistent/seek-themes"),
+        themes_dir,
         watch_themes: false,
     };
     let (app, cx) = cx.add_window_view(|window, cx| SeekApp::new(startup, window, cx));
@@ -305,4 +309,28 @@ fn every_section_and_settings_page_renders(cx: &mut TestAppContext) {
         });
         assert!(h.shows("main-layout"), "{page:?}");
     }
+}
+
+#[gpui::test]
+fn reloading_themes_picks_up_a_new_theme_file(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let h = open_with_themes(cx, dir.path().to_path_buf());
+    std::fs::write(
+        dir.path().join("forest.toml"),
+        "name = \"Forest\"\n\n[colors]\nbackground = \"#1b2420\"\n",
+    )
+    .unwrap();
+    h.app.update_in(h.cx, |app, window, cx| {
+        app.reload_themes(cx);
+        app.update_settings(
+            |settings| settings.appearance.theme = "forest".into(),
+            window,
+            cx,
+        );
+    });
+    let (id, background) = h.app.read_with(h.cx, |app, _| {
+        (app.theme.id.clone(), app.theme.colors.background)
+    });
+    assert_eq!(id, "forest");
+    assert_eq!(background, gpui::rgb(0x001b_2420).into());
 }

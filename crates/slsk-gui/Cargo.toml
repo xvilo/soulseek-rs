@@ -21,6 +21,17 @@ notify.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.bundle]
+name = "Seek"
+identifier = "org.soulseek-rs.Seek"
+category = "Music"
+short_description = "A Soulseek client for searching, sharing and chatting."
+copyright = "Licensed under GPL-3.0-or-later"
+
+[package.metadata.bundle.osx]
+minimum_system_version = "11.0"

@@ -1,6 +1,9 @@
 //! The slim bar along the bottom: connection, port, shares and speeds.
 
-use gpui::{Context, IntoElement, ParentElement, Styled, div, px};
+use gpui::{
+    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    div, px,
+};
 use slsk_core::api::NoticeLevel;
 
 use crate::app::SeekApp;
@@ -21,7 +24,7 @@ pub fn tone_color(tone: Tone, theme: &SeekTheme) -> gpui::Hsla {
     }
 }
 
-pub fn status_bar(app: &SeekApp, _cx: &mut Context<SeekApp>) -> impl IntoElement {
+pub fn status_bar(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
     let theme = &app.theme;
     let c = theme.colors;
     let state = &app.state;
@@ -66,7 +69,19 @@ pub fn status_bar(app: &SeekApp, _cx: &mut Context<SeekApp>) -> impl IntoElement
         )
         .child(item(port_label(&state.port)))
         .child(item(shares))
-        .children(latest_problem.map(|text| div().text_color(c.warning).truncate().child(text)))
+        .children(latest_problem.map(|text| {
+            div()
+                .id("latest-notice")
+                .min_w_0()
+                .truncate()
+                .text_color(c.warning)
+                .cursor_pointer()
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.ui.dismissed_notices = app.state.notices.len();
+                    cx.notify();
+                }))
+                .child(format!("{text}  ✕"))
+        }))
         .child(div().flex_1())
         .child(item(format!("↓ {}", format::speed(speeds.download))))
         .child(item(format!("↑ {}", format::speed(speeds.upload))))
