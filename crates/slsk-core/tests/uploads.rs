@@ -28,7 +28,9 @@ async fn sharing(
     (share_root, server, client)
 }
 
-async fn sharing_with_config(config: slsk_core::EngineConfig) -> (tempfile::TempDir, TestClient) {
+async fn sharing_with_config(
+    config: slsk_core::EngineConfig,
+) -> (tempfile::TempDir, FakeServer, TestClient) {
     let (share_root, music) = support::music_share();
     let mut server = FakeServer::start().await;
     let mut client = TestClient::start_configured(
@@ -38,7 +40,7 @@ async fn sharing_with_config(config: slsk_core::EngineConfig) -> (tempfile::Temp
     )
     .await;
     support::log_in(&mut server, &mut client).await;
-    (share_root, client)
+    (share_root, server, client)
 }
 
 async fn queue_from(client: &TestClient, username: &str, filename: &str) -> PeerStream {
@@ -293,7 +295,7 @@ async fn the_whole_upload_queue_is_capped_across_users() {
         max_queued_uploads: 2,
         ..support::fast_config()
     };
-    let (_share, mut client) = sharing_with_config(config).await;
+    let (_share, _server, mut client) = sharing_with_config(config).await;
     let _bob = queue_from(&client, "bob", ONE).await;
     upload_update(&mut client, |t| t.username == "bob").await;
     let _carol = queue_from(&client, "carol", OTHER).await;
@@ -315,7 +317,7 @@ async fn only_so_many_users_can_queue_at_once() {
         max_queuing_users: 2,
         ..support::fast_config()
     };
-    let (_share, mut client) = sharing_with_config(config).await;
+    let (_share, _server, mut client) = sharing_with_config(config).await;
     let mut bob = queue_from(&client, "bob", ONE).await;
     upload_update(&mut client, |t| t.username == "bob").await;
     let _carol = queue_from(&client, "carol", OTHER).await;
