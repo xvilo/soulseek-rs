@@ -213,3 +213,96 @@ fn appearance_changes_apply_at_once_and_are_sent(cx: &mut TestAppContext) {
         matches!(sent.as_slice(), [Command::UpdateSettings(s)] if s.appearance.theme == "midnight")
     );
 }
+
+#[gpui::test]
+fn every_section_and_settings_page_renders(cx: &mut TestAppContext) {
+    use crate::app::{Section, SettingsPage};
+    use slsk_core::api::{
+        ChatLine, Direction, PortStatus, RoomMember, RoomSummary, Transfer, TransferId,
+        TransferState,
+    };
+    use slsk_proto::types::{SharedFolder, UserStats, UserStatus};
+
+    let mut h = open(cx);
+    h.send(Event::SettingsChanged(Box::default()));
+    h.send(logged_in());
+    h.send(Event::Port(PortStatus::Mapped {
+        external_port: 2234,
+    }));
+    let id = h.app.update_in(h.cx, |app, window, cx| {
+        Inputs::set(&app.inputs.search_query, "ambient", window, cx);
+        app.start_search(window, cx);
+        app.ui.show_filters = true;
+        app.ui.active_search.unwrap()
+    });
+    h.send(Event::SearchResults {
+        id,
+        results: crate::demo::fake_results("ambient"),
+    });
+    h.send(Event::TransferUpdated(Transfer {
+        id: TransferId(1),
+        direction: Direction::Download,
+        username: "bob".into(),
+        file: RemoteFile {
+            path: "Music\\a.flac".into(),
+            size: 100,
+            attributes: FileAttributes::default(),
+        },
+        local_path: "/tmp/a.flac".into(),
+        bytes_done: 40,
+        state: TransferState::InProgress {
+            bytes_per_sec: 2000,
+        },
+    }));
+    h.send(Event::BrowseResult {
+        username: "bob".into(),
+        folders: vec![SharedFolder {
+            path: "Music\\Album".into(),
+            files: Vec::new(),
+        }],
+    });
+    let chat_line = ChatLine {
+        username: "bob".into(),
+        text: "hello".into(),
+        time: std::time::SystemTime::now(),
+        incoming: true,
+    };
+    h.send(Event::PrivateMessage {
+        username: "bob".into(),
+        line: chat_line.clone(),
+    });
+    h.send(Event::RoomList(vec![RoomSummary {
+        name: "indie".into(),
+        user_count: 3,
+        private: false,
+    }]));
+    h.send(Event::RoomJoined {
+        room: "indie".into(),
+        members: vec![RoomMember {
+            username: "bob".into(),
+            status: UserStatus::Online,
+            stats: UserStats::default(),
+        }],
+    });
+    h.send(Event::RoomMessage {
+        room: "indie".into(),
+        line: chat_line,
+    });
+
+    for section in Section::ALL {
+        h.app.update(h.cx, |app, cx| {
+            app.select_section(section, cx);
+            app.ui.browse_user = Some("bob".into());
+            app.ui.browse_folder = Some("Music\\Album".into());
+            app.ui.active_chat = Some("bob".into());
+        });
+        assert!(h.shows("main-layout"), "{section:?}");
+    }
+    for page in SettingsPage::ALL {
+        h.app.update(h.cx, |app, cx| {
+            app.ui.settings_page = page;
+            cx.notify();
+        });
+        assert!(h.shows("main-layout"), "{page:?}");
+    }
+}

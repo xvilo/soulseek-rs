@@ -3,6 +3,7 @@
 
 use gpui::{AppContext, Context, Entity, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::slider::{SliderEvent, SliderState, SliderValue};
 use slsk_config::settings::Settings;
 use slsk_core::api::Command;
 
@@ -25,6 +26,7 @@ pub struct Inputs {
     pub add_user: Entity<InputState>,
     pub room_filter: Entity<InputState>,
     pub accent_hex: Entity<InputState>,
+    pub font_scale: Entity<SliderState>,
     pub settings_fields: Vec<(Field, Entity<InputState>)>,
 }
 
@@ -89,6 +91,13 @@ impl Inputs {
             add_user: input("Username", window, cx),
             room_filter: input("Find a room", window, cx),
             accent_hex: input("#5865f2", window, cx),
+            font_scale: cx.new(|_| {
+                SliderState::new()
+                    .min(0.75)
+                    .max(1.5)
+                    .step(0.05)
+                    .default_value(1.0)
+            }),
             settings_fields: Field::ALL
                 .iter()
                 .map(|field| (*field, input("", window, cx)))
@@ -132,6 +141,29 @@ impl Inputs {
             on_change(&inputs.room_filter, window, cx, |_, _, cx| cx.notify()),
             on_enter(&inputs.accent_hex, window, cx, SeekApp::apply_accent_hex),
         ];
+        subscriptions.push(cx.subscribe_in(
+            &inputs.font_scale,
+            window,
+            |app, _, event: &SliderEvent, window, cx| match event {
+                SliderEvent::Change(SliderValue::Single(scale)) => {
+                    let scale = *scale;
+                    app.preview_settings(
+                        |settings| settings.appearance.font_scale = scale,
+                        window,
+                        cx,
+                    );
+                }
+                SliderEvent::Release(SliderValue::Single(scale)) => {
+                    let scale = *scale;
+                    app.update_settings(
+                        |settings| settings.appearance.font_scale = scale,
+                        window,
+                        cx,
+                    );
+                }
+                _ => {}
+            },
+        ));
         for filter in [
             &inputs.filter_min_bitrate,
             &inputs.filter_min_size,
@@ -193,6 +225,12 @@ impl Inputs {
         if self.text(&self.login_username, cx).is_empty() {
             Self::set(&self.login_username, &settings.account.username, window, cx);
         }
+        let scale = settings.appearance.font_scale;
+        self.font_scale.update(cx, |slider, cx| {
+            if slider.value() != SliderValue::Single(scale) {
+                slider.set_value(scale, window, cx);
+            }
+        });
         for (field, entity) in &self.settings_fields {
             if self.text(entity, cx).is_empty() {
                 Self::set(entity, &field_text(settings, *field), window, cx);

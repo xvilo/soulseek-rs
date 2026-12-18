@@ -9,7 +9,7 @@ pub struct FolderRow {
     /// The full backslash-separated path, used as the row's identity.
     pub path: String,
     pub name: String,
-    pub depth: usize,
+    pub depth: u16,
     pub has_children: bool,
     pub expanded: bool,
 }
@@ -29,7 +29,7 @@ pub fn folder_rows(folders: &[SharedFolder], expanded: &BTreeSet<String>) -> Vec
         rows.push(FolderRow {
             path: path.clone(),
             name: path.rsplit('\\').next().unwrap_or(path).to_owned(),
-            depth: path.matches('\\').count(),
+            depth: u16::try_from(path.matches('\\').count()).unwrap_or(u16::MAX),
             has_children: paths
                 .range(child_prefix.clone()..)
                 .next()
@@ -84,7 +84,11 @@ mod tests {
                     (true, false) => "+",
                     (true, true) => "-",
                 };
-                format!("{}{marker}{}", "  ".repeat(row.depth), row.name)
+                format!(
+                    "{}{marker}{}",
+                    "  ".repeat(usize::from(row.depth)),
+                    row.name
+                )
             })
             .collect()
     }

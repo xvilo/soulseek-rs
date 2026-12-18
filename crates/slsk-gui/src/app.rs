@@ -61,6 +61,13 @@ impl Section {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsersTab {
+    Buddies,
+    Banned,
+    Ignored,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPage {
     Account,
     Network,
@@ -152,6 +159,7 @@ pub struct UiState {
     pub browse_expanded: BTreeSet<String>,
     pub browse_folder: Option<String>,
     pub settings_page: SettingsPage,
+    pub users_tab: UsersTab,
     pub context_menu: Option<ContextMenu>,
     pub remember_password: bool,
     /// Set after the first login, so a dropped connection keeps the main
@@ -177,6 +185,7 @@ impl Default for UiState {
             browse_expanded: BTreeSet::new(),
             browse_folder: None,
             settings_page: SettingsPage::Account,
+            users_tab: UsersTab::Buddies,
             context_menu: None,
             remember_password: true,
             has_logged_in: false,
@@ -394,6 +403,21 @@ impl SeekApp {
         );
         self.client
             .send(Command::UpdateSettings(Box::new(settings)));
+        cx.notify();
+    }
+
+    /// Shows a change without saving it, for values that change
+    /// continuously such as a slider being dragged.
+    pub fn preview_settings(
+        &mut self,
+        edit: impl FnOnce(&mut Settings),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut settings = self.settings();
+        edit(&mut settings);
+        settings.validate();
+        self.handle_event(&Event::SettingsChanged(Box::new(settings)), window, cx);
         cx.notify();
     }
 

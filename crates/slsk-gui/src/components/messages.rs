@@ -87,3 +87,16 @@ pub fn message_list(
             )
         })
 }
+
+/// The message box under a conversation.
+pub fn composer(
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    theme: &SeekTheme,
+) -> impl IntoElement {
+    div()
+        .flex_none()
+        .px(theme.unit * 3.0)
+        .pb(theme.unit * 3.0)
+        .pt(theme.unit)
+        .child(crate::components::text_field::text_field(input, theme))
+}

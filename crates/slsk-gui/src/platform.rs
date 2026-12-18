@@ -1,6 +1,7 @@
 //! The few things that go through the operating system: Finder and the
 //! native folder picker. Kept here so other platforms only change this file.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use gpui::{App, PathPromptOptions};
@@ -14,20 +15,18 @@ pub fn reveal_in_finder(path: &Path, cx: &App) {
     }
 }
 
-/// Opens the native folder picker. The answer arrives later because the
-/// dialog is asynchronous; `None` means the user cancelled.
-pub async fn pick_folders(
-    cx: &gpui::AsyncApp,
+/// Opens the native folder picker. It answers later because the dialog is
+/// asynchronous; `None` means the user cancelled.
+pub fn pick_folders(
+    cx: &App,
     multiple: bool,
     prompt: &str,
-) -> Option<Vec<PathBuf>> {
-    let receiver = cx.update(|cx| {
-        cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple,
-            prompt: Some(prompt.to_owned().into()),
-        })
+) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
+    let receiver = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple,
+        prompt: Some(prompt.to_owned().into()),
     });
-    receiver.await.ok()?.ok()?
+    async move { receiver.await.ok()?.ok()? }
 }
