@@ -1,0 +1,138 @@
+# Architecture
+
+This page describes the six crates in the workspace, how the engine talks to the two front-ends, and the path three common actions take through the code. The wire format itself is in [Protocol notes](protocol.md). File paths that start with `engine/` are under `crates/slsk-core/src/`.
+
+## The crates
+
+```
+  slsk-tui      slsk-gui        front-ends: draw AppState, send Commands
+       \          /
+        v        v
+        slsk-core               the engine: every socket, file and timer
+        /        \
+       v          v
+ slsk-shares    slsk-config     shares index; settings, themes, keychain
+       |
+       v
+  slsk-proto                    message types and their encoding, no I/O
+```
+
+An arrow means "depends on". Dependencies only point down. The diagram leaves out a few edges to keep it readable: `slsk-core` also uses `slsk-proto` directly, and both front-ends use `slsk-config` (themes, the keychain, the instance lock) and `slsk-proto` (the types inside events).
+
+| Crate | What it owns |
+|---|---|
+| `slsk-proto` | Encoding and decoding every message. It never opens a socket. |
+| `slsk-config` | `settings.toml`, themes and their live reload, the keychain, the folder paths, and the lock that keeps a second copy from starting. |
+| `slsk-shares` | Scanning shared folders, the word index that answers searches, browse listings, mapping a requested path back to a file on disk, and the scan cache. It's synchronous and has no networking. |
+| `slsk-core` | The engine: the server connection, peer connections, the listening port, port mapping, searches, transfers and the distributed network. Its public API is `Client`, `Command`, `Event` and `AppState`. |
+| `slsk-tui` | The terminal app, on ratatui and crossterm. |
+| `slsk-gui` | The desktop app, on GPUI and gpui-component. |
+
+## The engine and the front-ends
+
+A front-end calls `Client::start` (`crates/slsk-core/src/client.rs`). That starts a thread named `slsk-engine` with its own tokio runtime and returns a `Client` handle plus an `EventReceiver`. The front-end sends `Command`s through the handle and reads `Event`s from the receiver. Both types are in `crates/slsk-core/src/api.rs`.
+
+The engine has its own thread so that neither front-end needs an async runtime. The terminal app runs a plain loop that polls the keyboard and the receiver every 50 ms (`crates/slsk-tui/src/main.rs`). The desktop app reads events on GPUI's executor (`SeekApp::pump_events` in `crates/slsk-gui/src/app.rs`). Front-ends never open a socket or write to the downloads folder. Anything they want done is a `Command`, so whatever the engine can do is open to both apps.
+
+Inside the thread, `engine::run` (`crates/slsk-core/src/engine/mod.rs`) is one loop that waits on front-end commands, server messages, news from background tasks, the reconnect timer and a keepalive tick. All engine state lives in the `Engine` struct, so the handlers are plain methods with no locks. Work that would block the loop runs elsewhere and reports back through an inbox channel as a `Background` value (`engine/inbox.rs`):
+
+- each socket has a task that reads and writes it (`ServerLink` in `engine/server.rs`, `PeerConnection` in `engine/peer_connection.rs`, file transfers in `engine/transfers/file_stream.rs`);
+- share scans and index lookups run on tokio's blocking pool (`engine/shares.rs`).
+
+Each piece of news carries the id of the connection or transfer attempt it belongs to, so news from a connection that has since closed, or a transfer that was paused, is ignored.
+
+### AppState
+
+`AppState` (`crates/slsk-core/src/state.rs`) holds what both apps show: the connection, searches and their results, transfers, rooms, private chats, browsed shares, settings and notices. Each front-end keeps one and passes every event to `AppState::apply`. Because the reducer lives in the engine crate, both apps draw from the same state built the same way, and the reducer has its own unit tests.
+
+A few changes start in the front-end. `AppState::start_search` opens a search tab, and the front-end calls it when it sends `Command::Search`; `apply` drops results for an id with no tab. `start_browse`, `close_search`, `mark_room_read` and the other methods next to them work the same way. State that only matters to one app, such as which pane has focus, stays in that app: `App` in `crates/slsk-tui/src/app.rs`, `SeekApp` and `UiState` in `crates/slsk-gui/src/app.rs`.
+
+Settings go round the same loop. The engine loads `settings.toml` and sends `Event::SettingsChanged` before anything else. To change a setting, a front-end edits a copy and sends `Command::UpdateSettings`. The engine saves it, applies what changed (a new port, new shared folders, new speed limits) and sends `SettingsChanged` again.
+
+## Connection kinds
+
+Seek keeps one connection to the server and opens three kinds of direct connection to peers. Every direct connection starts with a `PeerInit` or `PierceFirewall` message saying who is connecting and what for (`crates/slsk-proto/src/peer_init.rs`).
+
+- The server connection carries `ToServer` and `FromServer` messages: login, chat, searches, and requests to reach peers.
+- A `P` connection carries `PeerMessage`s: search results, browsing, user info and transfer negotiation. The engine keeps one per peer to send on.
+- An `F` connection carries one file. It has no message framing: a token, an offset, then raw bytes.
+- A `D` connection links us to our parent in the distributed network, which passes searches from other peers down to us.
+
+Seek reaches a peer two ways at once (`engine/connect.rs`). It connects to the address the server gives for the peer and sends `PeerInit`. At the same time it sends `ToServer::ConnectToPeer`, and the server asks the peer to connect to us; the peer then opens with `PierceFirewall` and our token. The first connection to arrive wins. The other direction works the same: when a peer can't reach us, the server sends `FromServer::ConnectToPeerRequest` and `Engine::connect_back` connects to the peer with `PierceFirewall` and the peer's token. The protocol document describes this in [Modern Peer Connection Message Order](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#modern-peer-connection-message-order).
+
+Connections other peers open come in on the listening port. `engine/listener.rs` reads the first message, and `Engine::incoming_connection` in `engine/peers.rs` hands the connection on by kind.
+
+## A search
+
+1. You type a query. The terminal app (`crates/slsk-tui/src/screens/search/mod.rs`) and the desktop app (`SeekApp::start_search`) both call `Client::search`, which picks a new `SearchId` and sends `Command::Search`, then call `AppState::start_search` with the same id.
+2. `Engine::handle_command` passes it to `Engine::start_search` in `engine/search.rs`. That takes a fresh token, remembers which `SearchId` it belongs to, and sends [`ToServer::FileSearch`](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#filesearch) with the token and query.
+3. The server passes the query to other peers. Each peer with matches has to reach us. Either it connects to our listening port with `PeerInit`, or it can't, and the server sends us a `ConnectToPeerRequest` so that we connect to it with `PierceFirewall`.
+4. The peer sends [`PeerMessage::SearchResponse`](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#filesearchresponse) with our token. The `PeerConnection` task decodes it and sends it to the engine, where `Engine::handle_peer_event` and `Engine::peer_message` (`engine/peers.rs`) route it to `Engine::search_response_received`.
+5. `search_response_received` drops results from peers you banned or ignored, caps the number of results per search, and sends `Event::SearchResults` with the `SearchId`.
+6. Each front-end applies the event, and `AppState::apply` adds the results to the tab with that id.
+
+Tests: `results_arrive_from_a_peer_that_connects_to_us` and `results_arrive_when_we_connect_back_through_the_server` in `crates/slsk-core/tests/search.rs`.
+
+## A download
+
+1. `Command::Download` names a peer and a `RemoteFile`. `Engine::download` (`engine/transfers/downloads.rs`) works out where the file will go (`download_destination` in `engine/transfers/local_path.rs`) and where the partial file lives (`incomplete_path`). It sends `Event::TransferUpdated` with the transfer queued, and asks the peer to queue the file with [`PeerMessage::QueueUpload`](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#queueupload).
+2. `Engine::send_to_peer` (`engine/peers.rs`) sends on the open `P` connection to that peer, or holds the message and opens one as described under [Connection kinds](#connection-kinds).
+3. When an upload slot frees up, the peer offers the file with [`PeerMessage::TransferRequest`](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#transferrequest). `Engine::transfer_message` (`engine/files.rs`) passes it to `Engine::download_offered`, which accepts with `PeerMessage::TransferResponse` and marks the transfer as connecting.
+4. The peer opens an `F` connection to us, directly or through `PierceFirewall`. `Engine::incoming_file_connection` reads the 4-byte transfer token from it on a separate task, then `Engine::download_connection_ready` matches the token to the transfer and starts `receive_file` (`engine/transfers/file_stream.rs`).
+5. `receive_file` opens the partial file in the incomplete folder and sends its length as the [file offset](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#fileoffset), so a download that stopped halfway continues from there. The peer sends the rest of the bytes. Progress goes back to the engine as `TransferNews`, which `Engine::handle_transfer_news` turns into `TransferUpdated` events.
+6. After the last byte, `move_into_place` renames the partial file into the downloads folder. If the folders are on different disks it copies the file and deletes the partial one instead. If the name is taken, `free_name` picks `name (1).ext`.
+7. `Engine::download_finished` marks the transfer completed. A failure puts the download back in the queue and asks the peer again after a pause, up to a retry limit.
+
+The download queue is written to `transfers.json` in the data folder (`engine/transfers/saving.rs`, `engine/transfers/persist.rs`), so downloads that were running come back queued after a restart.
+
+Tests: `a_download_lands_in_the_users_folder`, `a_dropped_upload_is_queued_again_and_resumes`, `a_download_arrives_when_we_connect_to_the_uploader` and `unfinished_downloads_resume_after_a_restart` in `crates/slsk-core/tests/downloads.rs`.
+
+## Answering a search from another peer
+
+1. Searches from other peers reach us three ways: from the server as `FromServer::SearchRequest`, from our distributed parent as a [`DistributedMessage::Search`](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#distribsearch) on the `D` connection (`engine/distributed.rs`), or wrapped by the server in an [embedded message](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#embeddedmessage). All three end in `Engine::answer_search` (`engine/search.rs`).
+2. `answer_search` ignores the search if we're offline, the searcher is us or is banned, the query is shorter than three characters, or we share nothing.
+3. `Engine::with_index` (`engine/shares.rs`) runs `ShareIndex::search` (`crates/slsk-shares/src/index/search.rs`) on the blocking pool. It returns at most `DEFAULT_MAX_RESULTS` files, and nothing for a query that contains one of the phrases the server sent in `ExcludedSearchPhrases`.
+4. If anything matched, the task returns `Background::SendToPeer` with a `PeerMessage::SearchResponse`, and the engine sends it with `send_to_peer`, connecting to the searcher the same way as for a download.
+
+The index comes from `slsk-shares`. At start, `Engine::load_shares` builds a `ShareIndex` from the scan cache (`load_cache`), so searches get answers right away, then `Scanner::scan_with_cache` scans the folders again and the engine swaps in the new index. Peers see each shared folder under its own name, with a number added when two have the same name (`crates/slsk-shares/src/virtual_root.rs`). When a peer later asks for a file, `ShareIndex::resolve` maps the path back to the file on disk, and accepts only paths of files in the index.
+
+Seek joins the distributed network as a leaf: it connects to one parent from the server's `PossibleParents` list and never accepts children of its own.
+
+Tests: `searches_from_the_server_are_answered_with_our_files` in `crates/slsk-core/tests/shares.rs`, and `we_join_the_first_reachable_parent_and_answer_its_searches`, `searches_embedded_by_the_server_are_answered` and `we_take_no_children` in `crates/slsk-core/tests/distributed.rs`.
+
+## Tests
+
+Unit tests sit next to the code they test, in `#[cfg(test)]` modules. Tests that need more than one module:
+
+| Crate | Where | What |
+|---|---|---|
+| `slsk-proto` | `tests/server_roundtrip.rs`, `tests/peer_roundtrip.rs` | Messages encode and decode back to themselves (`proptest`), and golden-byte checks for chosen messages. |
+| `slsk-shares` | `tests/cached_scan.rs` | Scanning folders on disk and reusing the cache. |
+| `slsk-core` | `tests/*.rs`, one file per feature | A real engine on loopback against a fake server and fake peers. |
+| `slsk-tui` | `tests/*.rs`, `tests/snapshots/` | Screens drawn on ratatui's `TestBackend` and compared with `insta` snapshots. |
+| `slsk-gui` | `src/ui_tests.rs` | The root view driven through GPUI's `TestAppContext`. |
+
+The `slsk-core` tests share `crates/slsk-core/tests/support/`. `FakeServer` (`fake_server.rs`) accepts the engine's server connection on a loopback port and lets a test read what the engine sends and script the replies. `FakePeer` (`fake_peer.rs`) connects to the engine's listening port or accepts the engine's connections. `TestClient` (`mod.rs`) starts a real engine in a temporary folder with short timeouts and port mapping off. The fakes use the `slsk-proto` types, so they speak exactly the messages the engine does.
+
+The front-end tests use `Client::detached`, a `Client` with no engine behind it. A test reads the commands the UI sends and feeds it events by hand.
+
+To run one crate's tests, or one test file:
+
+```sh
+cargo test -p slsk-tui
+cargo test -p slsk-core --test search
+```
+
+```
+test failing_to_connect_back_is_reported_to_the_server ... ok
+test results_per_search_are_capped ... ok
+test banned_and_ignored_users_results_are_dropped ... ok
+test late_results_for_a_cancelled_search_are_dropped ... ok
+test searching_offline_warns_instead ... ok
+test results_arrive_from_a_peer_that_connects_to_us ... ok
+test results_arrive_when_we_connect_back_through_the_server ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+```
+
+The checks to run before a commit are in [Contributing](contributing.md).
