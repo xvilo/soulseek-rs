@@ -8,6 +8,7 @@ use tokio::net::TcpStream;
 
 use super::Engine;
 use super::connect::Purpose;
+use super::peer_connection::ConnectionId;
 
 /// An `F` connection a peer opened to us, either with `PeerInit` (no token)
 /// or by answering our request through the server (`PierceFirewall`, with
@@ -66,9 +67,28 @@ impl Engine {
     }
 
     /// Transfer negotiation on a `P` connection: `TransferRequest`,
-    /// `QueueUpload`, `PlaceInQueueRequest` and the rest.
+    /// `QueueUpload`, `PlaceInQueueRequest` and the rest. Answer on
+    /// `connection` with [`Engine::send_on`], or to the user with
+    /// [`Engine::send_to_peer`].
     #[expect(clippy::unused_self, reason = "a placeholder until transfers exist")]
-    pub(super) fn transfer_message(&mut self, username: &str, message: &PeerMessage) {
-        tracing::debug!(%username, ?message, "peer message not handled yet");
+    pub(super) fn transfer_message(
+        &mut self,
+        connection: ConnectionId,
+        username: &str,
+        message: &PeerMessage,
+    ) {
+        tracing::debug!(connection, %username, ?message, "peer message not handled yet");
+    }
+
+    /// A message queued with [`Engine::send_to_peer`] could not be sent
+    /// because the user can't be reached.
+    #[expect(clippy::unused_self, reason = "a placeholder until transfers exist")]
+    pub(super) fn transfer_message_undelivered(
+        &mut self,
+        username: &str,
+        message: &PeerMessage,
+        reason: &str,
+    ) {
+        tracing::debug!(%username, ?message, %reason, "dropped a message for an unreachable user");
     }
 }

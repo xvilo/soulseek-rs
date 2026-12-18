@@ -45,11 +45,12 @@ impl Peers {
         Some(removed)
     }
 
-    /// The connection that has been quiet longest, other than `keep`.
-    fn least_recently_used(&self, keep: Option<ConnectionId>) -> Option<ConnectionId> {
+    /// The connection that has been quiet longest, other than those in
+    /// `keep`.
+    fn least_recently_used(&self, keep: &[ConnectionId]) -> Option<ConnectionId> {
         self.connections
             .iter()
-            .filter(|(id, _)| Some(**id) != keep)
+            .filter(|(id, _)| !keep.contains(id))
             .min_by_key(|(_, connection)| connection.last_activity)
             .map(|(id, _)| *id)
     }
@@ -82,6 +83,12 @@ impl Engine {
         }
     }
 
+    pub(super) fn send_frame_on(&mut self, connection: ConnectionId, frame: Vec<u8>) {
+        if let Some(connection) = self.peers.connections.get_mut(&connection) {
+            connection.send_frame(frame);
+        }
+    }
+
     pub(super) fn peer_connected(&mut self, username: String, stream: TcpStream) {
         let id = self.start_connection(username.clone(), ConnectionKind::Peer, stream);
         self.flush_queue(&username, id);
@@ -102,7 +109,7 @@ impl Engine {
             match message {
                 PeerMessage::GetSharedFileList => self.browse_failed(username, reason),
                 PeerMessage::UserInfoRequest => self.user_info_failed(username, reason),
-                _ => {}
+                other => self.transfer_message_undelivered(username, &other, reason),
             }
         }
     }
@@ -113,8 +120,9 @@ impl Engine {
         kind: ConnectionKind,
         stream: TcpStream,
     ) -> ConnectionId {
+        let keep = self.connections_in_use();
         while self.peers.len() >= self.config.max_peer_connections {
-            let Some(oldest) = self.peers.least_recently_used(self.parent_connection()) else {
+            let Some(oldest) = self.peers.least_recently_used(&keep) else {
                 break;
             };
             tracing::debug!(connection = oldest, "closed the quietest peer connection");
@@ -122,18 +130,28 @@ impl Engine {
         }
         self.peers.next_id += 1;
         let id = self.peers.next_id;
-        let idle_timeout = match kind {
-            ConnectionKind::Peer => Some(self.config.peer_idle_timeout),
-            ConnectionKind::Distributed => None,
-        };
+        // A quiet parent is as useless as a dead one: it should be passing
+        // searches down all the time.
         let limits = ConnectionLimits {
-            idle_timeout,
+            idle_timeout: self.config.peer_idle_timeout,
             max_message_len: self.config.max_peer_message_len,
         };
         let connection =
             PeerConnection::start(id, username, kind, stream, limits, self.inbox.clone());
         self.peers.connections.insert(id, connection);
         id
+    }
+
+    /// The parent, and connections we're waiting on for an answer, even if
+    /// a large one is still arriving and the connection looks quiet.
+    fn connections_in_use(&self) -> Vec<ConnectionId> {
+        let waiting = self.peers.by_user.iter().filter(|(username, _)| {
+            self.browses.is_waiting_on(username) || self.user_infos.is_waiting_on(username)
+        });
+        waiting
+            .map(|(_, id)| *id)
+            .chain(self.parent_connection())
+            .collect()
     }
 
     pub(super) fn incoming_connection(&mut self, incoming: IncomingConnection) {
@@ -247,7 +265,7 @@ impl Engine {
                     slots_free,
                 },
             ),
-            other => self.transfer_message(username, &other),
+            other => self.transfer_message(connection, username, &other),
         }
     }
 }

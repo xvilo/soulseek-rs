@@ -234,3 +234,29 @@ async fn we_take_no_children() {
         .assert_no_connection_within(Duration::from_millis(100))
         .await;
 }
+
+#[tokio::test]
+async fn a_silent_parent_is_dropped() {
+    let (share_root, music) = support::music_share();
+    let mut server = FakeServer::start().await;
+    let config = slsk_core::EngineConfig {
+        peer_idle_timeout: Duration::from_millis(100),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(
+        server.port,
+        |settings| settings.shares.folders = vec![music],
+        config,
+    )
+    .await;
+    support::log_in(&mut server, &mut client).await;
+    let parent = FakePeer::listen().await;
+    let mut connection = adopt_parent(&mut server, &parent).await;
+    server.clear_backlog();
+
+    server
+        .expect_message(ToServer::HaveNoParent { no_parent: true })
+        .await;
+    connection.expect_closed().await;
+    drop(share_root);
+}

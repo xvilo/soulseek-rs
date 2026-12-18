@@ -17,6 +17,10 @@ impl PendingRequests {
         self.next
     }
 
+    pub fn is_waiting_on(&self, username: &str) -> bool {
+        self.by_user.contains_key(username)
+    }
+
     pub fn finish(&mut self, username: &str) -> bool {
         self.by_user.remove(username).is_some()
     }

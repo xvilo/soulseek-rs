@@ -287,3 +287,56 @@ async fn peers_get_our_user_info() {
         }
     );
 }
+
+#[tokio::test]
+async fn losing_the_server_fails_a_browse_that_is_still_connecting() {
+    let mut server = FakeServer::start().await;
+    let config = slsk_core::EngineConfig {
+        peer_connect_timeout: Duration::from_mins(1),
+        peer_request_timeout: Duration::from_mins(1),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    support::log_in(&mut server, &mut client).await;
+
+    client.send(Command::BrowseUser("bob".into()));
+    server.expect_connect_to_peer("bob").await;
+    server.drop_connection();
+    assert!(browse_result(&mut client).await.is_err());
+
+    server.accept_login("welcome back").await;
+    client.send(Command::BrowseUser("bob".into()));
+    server.expect_connect_to_peer("bob").await;
+}
+
+#[tokio::test]
+async fn a_connection_with_a_browse_under_way_is_not_closed_for_room() {
+    let mut server = FakeServer::start().await;
+    let config = slsk_core::EngineConfig {
+        max_peer_connections: 2,
+        peer_idle_timeout: Duration::from_mins(1),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    support::log_in(&mut server, &mut client).await;
+    let bob = FakePeer::listen().await;
+    client.send(Command::BrowseUser("bob".into()));
+    server.answer_peer_address("bob", bob.port).await;
+    let mut bobs_connection = bob.accept().await;
+    bobs_connection.recv_init().await;
+    bobs_connection.recv().await;
+
+    let mut one = PeerStream::connect_as(client.listen_port, "one", ConnectionType::Peer).await;
+    one.send(PeerMessage::UserInfoRequest).await;
+    one.recv().await;
+    let _two = PeerStream::connect_as(client.listen_port, "two", ConnectionType::Peer).await;
+
+    one.expect_closed().await;
+    bobs_connection
+        .send(PeerMessage::SharedFileList {
+            folders: bobs_folders(),
+            private_folders: Vec::new(),
+        })
+        .await;
+    assert_eq!(browse_result(&mut client).await, Ok(bobs_folders()));
+}

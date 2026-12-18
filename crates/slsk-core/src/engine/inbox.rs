@@ -21,10 +21,11 @@ pub(super) enum Background {
     Port(PortStatus),
     Timer(Timer),
     /// An answer prepared off the engine task, for the connection the
-    /// request came in on.
+    /// request came in on. It comes encoded, because encoding a large file
+    /// list compresses it and that would stall the engine.
     Reply {
         connection: ConnectionId,
-        message: PeerMessage,
+        frame: Vec<u8>,
     },
     SendToPeer {
         username: String,
@@ -51,10 +52,7 @@ impl Engine {
             Background::Shares(news) => self.handle_shares_news(news),
             Background::Port(status) => self.emit(Event::Port(status)),
             Background::Timer(timer) => self.timer_fired(timer),
-            Background::Reply {
-                connection,
-                message,
-            } => self.send_on(connection, &message),
+            Background::Reply { connection, frame } => self.send_frame_on(connection, frame),
             Background::SendToPeer { username, message } => self.send_to_peer(&username, message),
         }
     }

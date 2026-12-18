@@ -1,6 +1,7 @@
 //! Browsing: asking a peer for their shared file list, and answering
 //! peers who ask for ours.
 
+use slsk_proto::Message;
 use slsk_proto::peer::PeerMessage;
 use slsk_proto::types::SharedFolder;
 
@@ -60,12 +61,13 @@ impl Engine {
             return;
         }
         self.with_index(move |index| {
+            let list = PeerMessage::SharedFileList {
+                folders: index.shared_folders(),
+                private_folders: Vec::new(),
+            };
             Some(Background::Reply {
                 connection,
-                message: PeerMessage::SharedFileList {
-                    folders: index.shared_folders(),
-                    private_folders: Vec::new(),
-                },
+                frame: list.to_frame(),
             })
         });
     }
@@ -82,13 +84,14 @@ impl Engine {
         }
         self.with_index(move |index| {
             let folders = index.folder_contents(&folder).unwrap_or_default();
+            let contents = PeerMessage::FolderContentsResponse {
+                token,
+                folder,
+                folders,
+            };
             Some(Background::Reply {
                 connection,
-                message: PeerMessage::FolderContentsResponse {
-                    token,
-                    folder,
-                    folders,
-                },
+                frame: contents.to_frame(),
             })
         });
     }

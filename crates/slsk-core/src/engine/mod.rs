@@ -455,7 +455,7 @@ impl Engine {
     /// went through the server, so they end with the session.
     fn server_session_ended(&mut self) {
         self.reset_distributed();
-        self.pending_connects.clear();
+        self.fail_all_connects("Lost the connection to the server");
     }
 
     fn logged_in(&mut self, motd: String) {

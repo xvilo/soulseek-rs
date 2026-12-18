@@ -76,12 +76,6 @@ impl Drop for PendingConnect {
     }
 }
 
-impl PendingConnects {
-    pub fn clear(&mut self) {
-        self.by_token.clear();
-    }
-}
-
 impl Engine {
     /// Starts reaching `username`. `address` skips asking the server for it,
     /// for peers whose address we already have.
@@ -207,6 +201,21 @@ impl Engine {
             });
         if both_failed && let Some(pending) = self.take_pending(token) {
             self.connect_failed(&pending, "The user can't be reached");
+        }
+    }
+
+    /// Without the server, neither the peer's address nor their connection
+    /// back can arrive, so every attempt fails now rather than at its
+    /// timeout.
+    pub(super) fn fail_all_connects(&mut self, reason: &str) {
+        let pending: Vec<PendingConnect> = self
+            .pending_connects
+            .by_token
+            .drain()
+            .map(|(_, pending)| pending)
+            .collect();
+        for pending in &pending {
+            self.connect_failed(pending, reason);
         }
     }
 

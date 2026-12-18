@@ -1,6 +1,7 @@
 //! User info: a peer's description, picture and upload numbers, in both
 //! directions.
 
+use slsk_proto::Message;
 use slsk_proto::peer::PeerMessage;
 
 use super::peer_connection::ConnectionId;
@@ -69,16 +70,17 @@ impl Engine {
         let inbox = self.inbox.clone();
         tokio::task::spawn_blocking(move || {
             let picture = picture_path.and_then(|path| read_picture(&path));
+            let info = PeerMessage::UserInfoResponse {
+                description,
+                picture,
+                total_uploads: status.total_slots,
+                queue_size: status.queue_length,
+                slots_free: status.slots_free,
+                upload_permission: Some(UPLOADS_FROM_EVERYONE),
+            };
             let _ = inbox.send(Background::Reply {
                 connection,
-                message: PeerMessage::UserInfoResponse {
-                    description,
-                    picture,
-                    total_uploads: status.total_slots,
-                    queue_size: status.queue_length,
-                    slots_free: status.slots_free,
-                    upload_permission: Some(UPLOADS_FROM_EVERYONE),
-                },
+                frame: info.to_frame(),
             });
         });
     }

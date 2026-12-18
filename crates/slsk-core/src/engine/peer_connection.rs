@@ -44,8 +44,7 @@ pub(super) enum PeerEvent {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ConnectionLimits {
-    /// `None` keeps a quiet connection open.
-    pub idle_timeout: Option<Duration>,
+    pub idle_timeout: Duration,
     pub max_message_len: usize,
 }
 
@@ -86,8 +85,12 @@ impl PeerConnection {
     }
 
     pub fn send(&mut self, message: &PeerMessage) {
+        self.send_frame(message.to_frame());
+    }
+
+    pub fn send_frame(&mut self, frame: Vec<u8>) {
         self.last_activity = Instant::now();
-        let _ = self.outgoing.send(message.to_frame());
+        let _ = self.outgoing.send(frame);
     }
 }
 
@@ -110,7 +113,7 @@ async fn run_connection(
     let (mut reader, mut writer) = stream.into_split();
     let mut buffer = BytesMut::new();
     loop {
-        let idle = sleep_or_forever(limits.idle_timeout);
+        let idle = tokio::time::sleep(limits.idle_timeout);
         tokio::select! {
             read = reader.read_buf(&mut buffer) => {
                 match read {
@@ -140,28 +143,17 @@ async fn run_connection(
     }
 }
 
-async fn sleep_or_forever(duration: Option<Duration>) {
-    match duration {
-        Some(duration) => tokio::time::sleep(duration).await,
-        None => std::future::pending().await,
-    }
-}
-
 /// A peer that stops reading would otherwise hold the write, and the
 /// connection, forever.
 async fn write_frame(
     writer: &mut tokio::net::tcp::OwnedWriteHalf,
     frame: &[u8],
-    limit: Option<Duration>,
+    limit: Duration,
 ) -> Result<(), String> {
-    let write = writer.write_all(frame);
-    let result = match limit {
-        Some(limit) => tokio::time::timeout(limit, write)
-            .await
-            .map_err(|_| "The peer stopped reading".to_owned())?,
-        None => write.await,
-    };
-    result.map_err(|err| format!("Lost the connection: {err}"))
+    tokio::time::timeout(limit, writer.write_all(frame))
+        .await
+        .map_err(|_| "The peer stopped reading".to_owned())?
+        .map_err(|err| format!("Lost the connection: {err}"))
 }
 
 /// Takes every complete message out of `buffer`. Anything that doesn't
