@@ -144,7 +144,7 @@ The README is a short what/why/how with links into `docs/`.
 ## Calls made after review (Claude's, correctable)
 
 - **Distributed network:** v1 joins a parent and receives searches as a leaf. It doesn't accept child connections or act as a branch root. That's enough for others' searches to reach our shares.
-- **Large shares:** the shares index is an in-memory word → file index, so incoming searches are answered quickly. It is cached on disk in a compact binary format (`bincode`), keyed by folder mtimes. Settings, themes and the download queue stay in readable TOML/JSON. An unplugged volume marks its share offline and doesn't delete it from the index.
+- **Large shares:** the shares index is an in-memory word → file index, so incoming searches are answered quickly. It is cached on disk in a compact binary format (`postcard`; the current `bincode` release is a placeholder that does not compile), keyed by folder mtimes. Settings, themes and the download queue stay in readable TOML/JSON. An unplugged volume marks its share offline and doesn't delete it from the index.
 - **Port reachability:** automatic UPnP/NAT-PMP port mapping (`igd-next`), on by default and switchable in Settings. The status bar shows whether the port is reachable.
 - **Git remote:** none for now; work stays local on `main`. The CI workflow is written, but its checks are run locally until a remote exists.
 - **Real-server testing:** the user provides login details when the time comes. Nicotine+ on a second account acts as the remote peer for share tests.
