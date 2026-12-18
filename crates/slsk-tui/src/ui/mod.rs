@@ -7,7 +7,8 @@ mod login;
 mod overlay;
 mod rooms;
 mod search;
-mod sidebar;
+mod settings;
+pub(crate) mod sidebar;
 mod status_bar;
 mod toast;
 mod transfers;
@@ -15,8 +16,7 @@ mod users;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::text::Line;
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::Block;
 
 use crate::app::App;
 use crate::screens::Section;
@@ -53,10 +53,7 @@ fn draw_section(frame: &mut Frame, area: Rect, app: &mut App) {
         Section::Users => users::draw(frame, area, app),
         Section::Transfers => transfers::draw(frame, area, app),
         Section::Rooms => rooms::draw(frame, area, app),
-        Section::Settings => frame.render_widget(
-            Paragraph::new(Line::styled("Settings", app.theme.text())),
-            area,
-        ),
+        Section::Settings => settings::draw(frame, area, app),
     }
 }
 

@@ -1,1 +1,163 @@
-fn main() {}
+//! Starts Seek in the terminal: takes the single-instance lock, starts the
+//! engine, and runs the draw/input loop until the user quits.
+
+use std::io::{self, stdout};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event as TermEvent};
+use crossterm::execute;
+use ratatui::DefaultTerminal;
+use slsk_config::credentials::KeychainStore;
+use slsk_config::instance::{InstanceLock, LockError};
+use slsk_config::paths::Paths;
+use slsk_config::theme::ThemeLibrary;
+use slsk_config::watch::watch_themes;
+use slsk_core::api::{Command, NoticeLevel};
+use slsk_core::{Client, EventReceiver};
+use slsk_tui::app::App;
+use slsk_tui::theme::ColorMode;
+use slsk_tui::{platform, ui};
+
+/// How long to wait for input before checking the engine again. Short
+/// enough that incoming chat and progress feel live.
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// Redraw at least this often so toasts expire and the clock moves on.
+const IDLE_REDRAW: Duration = Duration::from_millis(500);
+
+fn main() -> ExitCode {
+    let Some(paths) = Paths::platform() else {
+        eprintln!("Seek could not find your home folder.");
+        return ExitCode::FAILURE;
+    };
+    let _lock = match InstanceLock::acquire(&paths) {
+        Ok(lock) => lock,
+        Err(LockError::AlreadyRunning) => {
+            eprintln!("Seek is already running. Switch to the open window, or quit it first.");
+            return ExitCode::FAILURE;
+        }
+        Err(err) => {
+            eprintln!("Seek could not start: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(err) = paths.ensure_dirs() {
+        eprintln!("Seek could not create its folders: {err}");
+        return ExitCode::FAILURE;
+    }
+
+    let themes_dir = paths.themes_dir();
+    let (themes, theme_errors) = ThemeLibrary::load(&themes_dir);
+    let (client, events) = Client::start(paths);
+    let color_mode = ColorMode::detect(std::env::var("COLORTERM").ok().as_deref());
+    let utc_offset = *chrono::Local::now().offset();
+    let mut app = App::new(
+        client.clone(),
+        Arc::new(KeychainStore),
+        themes,
+        color_mode,
+        utc_offset,
+    );
+    for error in theme_errors {
+        app.notify(NoticeLevel::Warning, &error.to_string());
+    }
+
+    let (theme_sender, theme_changes) = mpsc::channel();
+    let _watcher = match watch_themes(&themes_dir, move || {
+        let _ = theme_sender.send(());
+    }) {
+        Ok(watcher) => Some(watcher),
+        Err(err) => {
+            app.notify(
+                NoticeLevel::Warning,
+                &format!("Theme files won't reload while Seek runs: {err}"),
+            );
+            None
+        }
+    };
+
+    let mut terminal = ratatui::init();
+    let _ = execute!(stdout(), EnableMouseCapture);
+    let result = run(&mut terminal, &mut app, events, &theme_changes, &themes_dir);
+    let _ = execute!(stdout(), DisableMouseCapture);
+    ratatui::restore();
+    client.send(Command::Disconnect);
+
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("Seek stopped because of a terminal error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(
+    terminal: &mut DefaultTerminal,
+    app: &mut App,
+    mut events: EventReceiver,
+    theme_changes: &Receiver<()>,
+    themes_dir: &std::path::Path,
+) -> io::Result<()> {
+    let mut last_draw: Option<Instant> = None;
+    let mut engine_stopped = false;
+    loop {
+        let mut changed = false;
+        while let Ok(event) = events.try_recv() {
+            app.handle_event(&event);
+            changed = true;
+        }
+        if !engine_stopped && events.is_closed() && events.is_empty() {
+            engine_stopped = true;
+            app.notify(
+                NoticeLevel::Error,
+                "The engine stopped. Restart Seek to reconnect.",
+            );
+            changed = true;
+        }
+        if theme_changes.try_recv().is_ok() {
+            while theme_changes.try_recv().is_ok() {}
+            let (themes, errors) = ThemeLibrary::load(themes_dir);
+            app.set_themes(themes);
+            for error in errors {
+                app.notify(NoticeLevel::Warning, &error.to_string());
+            }
+            changed = true;
+        }
+        for folder in app.take_open_folder_requests() {
+            if let Err(err) = platform::open_folder(&folder) {
+                app.notify(
+                    NoticeLevel::Error,
+                    &format!("Could not open {}: {err}", folder.display()),
+                );
+            }
+            changed = true;
+        }
+
+        let now = Instant::now();
+        app.tick(now);
+        if changed || last_draw.is_none_or(|drawn| now.duration_since(drawn) >= IDLE_REDRAW) {
+            terminal.draw(|frame| ui::draw(frame, app))?;
+            last_draw = Some(now);
+        }
+        if app.should_quit() {
+            return Ok(());
+        }
+
+        if event::poll(POLL_INTERVAL)? {
+            loop {
+                match event::read()? {
+                    TermEvent::Key(key) => app.handle_key(key),
+                    TermEvent::Mouse(mouse) => app.handle_mouse(mouse),
+                    _ => {}
+                }
+                if !event::poll(Duration::ZERO)? {
+                    break;
+                }
+            }
+            last_draw = None;
+        }
+    }
+}

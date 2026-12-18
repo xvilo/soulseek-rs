@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::FixedOffset;
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use slsk_config::credentials::CredentialStore;
 use slsk_config::resolved::ResolvedTheme;
 use slsk_config::settings::Settings;
@@ -22,9 +24,11 @@ use crate::screens::chat::ChatScreen;
 use crate::screens::login::{LoginForm, LoginRequest};
 use crate::screens::rooms::RoomsScreen;
 use crate::screens::search::SearchScreen;
+use crate::screens::settings::SettingsScreen;
 use crate::screens::transfers::TransfersScreen;
 use crate::screens::users::UsersScreen;
 use crate::theme::{ColorMode, Theme};
+use crate::ui::sidebar;
 
 const TOAST_DURATION: Duration = Duration::from_secs(6);
 
@@ -42,6 +46,7 @@ pub enum Action {
 pub struct Context<'a> {
     pub state: &'a mut AppState,
     pub client: &'a Client,
+    pub themes: &'a ThemeLibrary,
     pub actions: &'a mut Vec<Action>,
 }
 
@@ -73,7 +78,7 @@ pub struct App {
     pub(crate) state: AppState,
     client: Client,
     credentials: Arc<dyn CredentialStore>,
-    themes: ThemeLibrary,
+    pub(crate) themes: ThemeLibrary,
     color_mode: ColorMode,
     pub(crate) theme: Theme,
     pub(crate) utc_offset: FixedOffset,
@@ -87,6 +92,7 @@ pub struct App {
     pub(crate) transfers: TransfersScreen,
     pub(crate) browse: BrowseScreen,
     pub(crate) users: UsersScreen,
+    pub(crate) settings: SettingsScreen,
     pending_login: Option<LoginRequest>,
     has_logged_in: bool,
     open_folder_requests: Vec<PathBuf>,
@@ -121,6 +127,7 @@ impl App {
             transfers: TransfersScreen::default(),
             browse: BrowseScreen::default(),
             users: UsersScreen::default(),
+            settings: SettingsScreen::default(),
             pending_login: None,
             has_logged_in: false,
             open_folder_requests: Vec::new(),
@@ -177,7 +184,7 @@ impl App {
                 self.on_logged_in(username);
             }
             Event::SettingsChanged(settings) => self.on_settings_changed(settings),
-            Event::Notice { level, text } => self.show_toast(*level, text),
+            Event::Notice { level, text } => self.notify(*level, text),
             Event::RoomJoined { room, .. } => self.rooms.room_joined(room),
             _ => {}
         }
@@ -255,6 +262,7 @@ impl App {
         let mut context = Context {
             state: &mut self.state,
             client: &self.client,
+            themes: &self.themes,
             actions: &mut actions,
         };
         match self.section {
@@ -264,7 +272,7 @@ impl App {
             Section::Transfers => self.transfers.handle_key(key, &mut context),
             Section::Browse => self.browse.handle_key(key, &mut context),
             Section::Users => self.users.handle_key(key, &mut context),
-            Section::Settings => {}
+            Section::Settings => self.settings.handle_key(key, &mut context),
         }
         for action in actions {
             self.run(action);
@@ -294,6 +302,29 @@ impl App {
         (count > 0).then_some(count)
     }
 
+    pub fn handle_mouse(&mut self, mouse: MouseEvent) {
+        if self.showing_login() || self.overlay.is_some() {
+            return;
+        }
+        let key = match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                if mouse.column < sidebar::WIDTH
+                    && let Some(section) = sidebar::section_at(mouse.row, self.theme.row_gap)
+                {
+                    self.section = section;
+                    self.mark_visible_conversation_read();
+                }
+                return;
+            }
+            MouseEventKind::ScrollUp => KeyCode::Up,
+            MouseEventKind::ScrollDown => KeyCode::Down,
+            _ => return,
+        };
+        if !self.is_typing() {
+            self.handle_key(KeyEvent::new(key, KeyModifiers::NONE));
+        }
+    }
+
     fn is_typing(&self) -> bool {
         match self.section {
             Section::Search => self.search.is_typing(),
@@ -301,7 +332,8 @@ impl App {
             Section::Rooms => self.rooms.is_typing(),
             Section::Browse => self.browse.is_typing(),
             Section::Users => self.users.is_typing(),
-            Section::Transfers | Section::Settings => false,
+            Section::Settings => self.settings.is_typing(),
+            Section::Transfers => false,
         }
     }
 
@@ -372,7 +404,7 @@ impl App {
                 self.credentials.delete_password(username)
             };
             if let Err(err) = saved {
-                self.show_toast(NoticeLevel::Warning, &err.to_string());
+                self.notify(NoticeLevel::Warning, &err.to_string());
             }
         }
         if let Some(settings) = &self.state.settings
@@ -415,7 +447,8 @@ impl App {
         self.theme = Theme::new(&resolved, self.color_mode);
     }
 
-    fn show_toast(&mut self, level: NoticeLevel, text: &str) {
+    /// Shows a message in the corner, the same way engine notices appear.
+    pub fn notify(&mut self, level: NoticeLevel, text: &str) {
         self.toast = Some(Toast {
             notice: Notice {
                 level,

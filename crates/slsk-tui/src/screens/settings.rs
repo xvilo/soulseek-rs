@@ -1,0 +1,415 @@
+//! Settings as one scrolling form. Every change is saved straight away
+//! through `Command::UpdateSettings`; there is no separate save step.
+
+use std::path::PathBuf;
+
+use crossterm::event::{KeyCode, KeyEvent};
+use slsk_config::settings::{Density, Settings};
+use slsk_config::theme::{Color, ThemeLibrary};
+use slsk_core::api::Command;
+
+use crate::app::{Action, Context};
+use crate::screens::list::move_selection;
+use crate::widgets::text_field::TextField;
+
+pub const KEYS: &[(&str, &str)] = &[
+    ("↑ ↓", "Choose a setting"),
+    ("Enter", "Edit, or run an action"),
+    ("Space", "Turn a switch on or off"),
+    ("← →", "Pick the previous / next choice"),
+    ("x", "Remove a shared folder"),
+    ("Esc", "Cancel an edit"),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Item {
+    Username,
+    ListenPort,
+    PortMapping,
+    SharedFolder(usize),
+    AddShare,
+    Rescan,
+    DownloadFolder,
+    IncompleteFolder,
+    PerUserFolders,
+    UploadSlots,
+    UploadLimit,
+    DownloadLimit,
+    QueuedFilesPerUser,
+    Theme,
+    Accent,
+    Density,
+    ReduceMotion,
+    FontScale,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Text,
+    Switch,
+    Choice,
+    Button,
+    /// Shown for completeness but only the desktop app uses it.
+    Disabled,
+}
+
+impl Item {
+    #[must_use]
+    pub fn group(self) -> &'static str {
+        match self {
+            Self::Username => "Account",
+            Self::ListenPort | Self::PortMapping => "Network",
+            Self::SharedFolder(_) | Self::AddShare | Self::Rescan => "Shares",
+            Self::DownloadFolder | Self::IncompleteFolder | Self::PerUserFolders => "Downloads",
+            Self::UploadSlots
+            | Self::UploadLimit
+            | Self::DownloadLimit
+            | Self::QueuedFilesPerUser => "Limits",
+            Self::Theme | Self::Accent | Self::Density | Self::ReduceMotion | Self::FontScale => {
+                "Appearance"
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn label(self, settings: &Settings) -> String {
+        let label = match self {
+            Self::Username => "Username",
+            Self::ListenPort => "Listen port",
+            Self::PortMapping => "Port mapping (UPnP / NAT-PMP)",
+            Self::SharedFolder(index) => {
+                return settings
+                    .shares
+                    .folders
+                    .get(index)
+                    .map_or_else(String::new, |folder| folder.display().to_string());
+            }
+            Self::AddShare => "Add a folder…",
+            Self::Rescan => "Rescan shares",
+            Self::DownloadFolder => "Download folder",
+            Self::IncompleteFolder => "Incomplete downloads",
+            Self::PerUserFolders => "A folder per user",
+            Self::UploadSlots => "Upload slots",
+            Self::UploadLimit => "Upload speed limit",
+            Self::DownloadLimit => "Download speed limit",
+            Self::QueuedFilesPerUser => "Queued files per user",
+            Self::Theme => "Theme",
+            Self::Accent => "Accent colour",
+            Self::Density => "Density",
+            Self::ReduceMotion => "Reduce motion",
+            Self::FontScale => "Font scale",
+        };
+        label.to_owned()
+    }
+
+    #[must_use]
+    pub fn kind(self) -> Kind {
+        match self {
+            Self::PortMapping | Self::PerUserFolders | Self::ReduceMotion => Kind::Switch,
+            Self::Theme | Self::Density => Kind::Choice,
+            Self::SharedFolder(_) | Self::Rescan => Kind::Button,
+            Self::FontScale => Kind::Disabled,
+            Self::Username
+            | Self::ListenPort
+            | Self::AddShare
+            | Self::DownloadFolder
+            | Self::IncompleteFolder
+            | Self::UploadSlots
+            | Self::UploadLimit
+            | Self::DownloadLimit
+            | Self::QueuedFilesPerUser
+            | Self::Accent => Kind::Text,
+        }
+    }
+
+    /// The value as shown next to the label.
+    #[must_use]
+    pub fn value(self, settings: &Settings, themes: &ThemeLibrary) -> String {
+        let switch = |on: bool| if on { "On" } else { "Off" }.to_owned();
+        let limit = |kib: Option<u32>| {
+            kib.map_or_else(|| "Unlimited".to_owned(), |kib| format!("{kib} KiB/s"))
+        };
+        match self {
+            Self::Username => settings.account.username.clone(),
+            Self::ListenPort => settings.network.listen_port.to_string(),
+            Self::PortMapping => switch(settings.network.port_mapping),
+            Self::SharedFolder(_) => "x to remove".into(),
+            Self::AddShare | Self::Rescan => String::new(),
+            Self::DownloadFolder => settings.downloads.folder.display().to_string(),
+            Self::IncompleteFolder => settings.downloads.incomplete_folder.display().to_string(),
+            Self::PerUserFolders => switch(settings.downloads.per_user_folders),
+            Self::UploadSlots => settings.limits.upload_slots.to_string(),
+            Self::UploadLimit => limit(settings.limits.max_upload_kib_s),
+            Self::DownloadLimit => limit(settings.limits.max_download_kib_s),
+            Self::QueuedFilesPerUser => settings.limits.max_queued_files_per_user.to_string(),
+            Self::Theme => themes.get(&settings.appearance.theme).map_or_else(
+                || settings.appearance.theme.clone(),
+                |theme| theme.name.clone(),
+            ),
+            Self::Accent => settings
+                .appearance
+                .accent
+                .map_or_else(|| "Theme default".to_owned(), Color::to_hex),
+            Self::Density => match settings.appearance.density {
+                Density::Compact => "Compact",
+                Density::Cozy => "Cozy",
+                Density::Roomy => "Roomy",
+            }
+            .to_owned(),
+            Self::ReduceMotion => switch(settings.appearance.reduce_motion),
+            Self::FontScale => format!("{:.2}×  desktop app only", settings.appearance.font_scale),
+        }
+    }
+
+    /// What goes in the text field when editing starts.
+    fn edit_text(self, settings: &Settings) -> String {
+        match self {
+            Self::Username => settings.account.username.clone(),
+            Self::ListenPort => settings.network.listen_port.to_string(),
+            Self::DownloadFolder => settings.downloads.folder.display().to_string(),
+            Self::IncompleteFolder => settings.downloads.incomplete_folder.display().to_string(),
+            Self::UploadSlots => settings.limits.upload_slots.to_string(),
+            Self::QueuedFilesPerUser => settings.limits.max_queued_files_per_user.to_string(),
+            Self::UploadLimit => settings
+                .limits
+                .max_upload_kib_s
+                .map_or_else(String::new, |kib| kib.to_string()),
+            Self::DownloadLimit => settings
+                .limits
+                .max_download_kib_s
+                .map_or_else(String::new, |kib| kib.to_string()),
+            Self::Accent => settings
+                .appearance
+                .accent
+                .map_or_else(String::new, Color::to_hex),
+            Self::AddShare
+            | Self::PortMapping
+            | Self::SharedFolder(_)
+            | Self::Rescan
+            | Self::PerUserFolders
+            | Self::Theme
+            | Self::Density
+            | Self::ReduceMotion
+            | Self::FontScale => String::new(),
+        }
+    }
+
+    /// Stores typed text into `settings`, or explains what's wrong with it.
+    fn apply_text(self, settings: &mut Settings, text: &str) -> Result<(), String> {
+        let text = text.trim();
+        let number = |text: &str| {
+            text.parse::<u32>()
+                .map_err(|_| "Enter a whole number.".to_owned())
+        };
+        let optional_limit = |text: &str| {
+            if text.is_empty() {
+                Ok(None)
+            } else {
+                number(text).map(Some)
+            }
+        };
+        match self {
+            Self::Username => {
+                if text.is_empty() {
+                    return Err("The username can't be empty.".into());
+                }
+                text.clone_into(&mut settings.account.username);
+            }
+            Self::ListenPort => {
+                settings.network.listen_port = text
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|port| *port > 0)
+                    .ok_or("Enter a port from 1 to 65535.")?;
+            }
+            Self::AddShare => {
+                if text.is_empty() {
+                    return Err("Type the path of a folder to share.".into());
+                }
+                settings.shares.folders.push(expand_home(text));
+            }
+            Self::DownloadFolder => settings.downloads.folder = expand_home(text),
+            Self::IncompleteFolder => settings.downloads.incomplete_folder = expand_home(text),
+            Self::UploadSlots => {
+                let slots = number(text)?;
+                if !(1..=50).contains(&slots) {
+                    return Err("Use between 1 and 50 upload slots.".into());
+                }
+                settings.limits.upload_slots = slots;
+            }
+            Self::UploadLimit => settings.limits.max_upload_kib_s = optional_limit(text)?,
+            Self::DownloadLimit => settings.limits.max_download_kib_s = optional_limit(text)?,
+            Self::QueuedFilesPerUser => settings.limits.max_queued_files_per_user = number(text)?,
+            Self::Accent => {
+                settings.appearance.accent = if text.is_empty() {
+                    None
+                } else {
+                    Some(
+                        Color::parse(text)
+                            .map_err(|_| "Use the form #rrggbb, or leave it empty.".to_owned())?,
+                    )
+                };
+            }
+            Self::PortMapping
+            | Self::SharedFolder(_)
+            | Self::Rescan
+            | Self::PerUserFolders
+            | Self::Theme
+            | Self::Density
+            | Self::ReduceMotion
+            | Self::FontScale => {}
+        }
+        Ok(())
+    }
+}
+
+/// `~/Music` is what people type; the engine needs the real path.
+fn expand_home(text: &str) -> PathBuf {
+    match (text.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(text),
+    }
+}
+
+/// Every row, in the order shown.
+#[must_use]
+pub fn items(settings: &Settings) -> Vec<Item> {
+    let mut items = vec![Item::Username, Item::ListenPort, Item::PortMapping];
+    items.extend((0..settings.shares.folders.len()).map(Item::SharedFolder));
+    items.extend([
+        Item::AddShare,
+        Item::Rescan,
+        Item::DownloadFolder,
+        Item::IncompleteFolder,
+        Item::PerUserFolders,
+        Item::UploadSlots,
+        Item::UploadLimit,
+        Item::DownloadLimit,
+        Item::QueuedFilesPerUser,
+        Item::Theme,
+        Item::Accent,
+        Item::Density,
+        Item::ReduceMotion,
+        Item::FontScale,
+    ]);
+    items
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettingsScreen {
+    pub selected: usize,
+    pub offset: usize,
+    pub editing: Option<TextField>,
+    pub error: Option<String>,
+}
+
+impl SettingsScreen {
+    #[must_use]
+    pub fn is_typing(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent, cx: &mut Context) {
+        let Some(mut settings) = cx.state.settings.clone() else {
+            return;
+        };
+        let items = items(&settings);
+        if let Some(field) = &mut self.editing {
+            let item = items[self.selected.min(items.len() - 1)];
+            match key.code {
+                KeyCode::Enter => match item.apply_text(&mut settings, field.value()) {
+                    Ok(()) => {
+                        self.editing = None;
+                        self.error = None;
+                        cx.act(Action::SaveSettings(Box::new(settings)));
+                    }
+                    Err(error) => self.error = Some(error),
+                },
+                KeyCode::Esc => {
+                    self.editing = None;
+                    self.error = None;
+                }
+                _ => {
+                    field.handle_key(key);
+                }
+            }
+            return;
+        }
+        if move_selection(&mut self.selected, items.len(), key.code) {
+            self.error = None;
+            return;
+        }
+        let item = items[self.selected.min(items.len() - 1)];
+        let changed = match (item.kind(), key.code) {
+            (Kind::Text, KeyCode::Enter) => {
+                self.editing = Some(TextField::with_value(&item.edit_text(&settings)));
+                false
+            }
+            (Kind::Switch, KeyCode::Enter | KeyCode::Char(' ')) => {
+                toggle(item, &mut settings);
+                true
+            }
+            (Kind::Choice, KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Right) => {
+                cycle(item, &mut settings, cx.themes, true);
+                true
+            }
+            (Kind::Choice, KeyCode::Left) => {
+                cycle(item, &mut settings, cx.themes, false);
+                true
+            }
+            (Kind::Button, KeyCode::Enter) if item == Item::Rescan => {
+                cx.send(Command::RescanShares);
+                false
+            }
+            (Kind::Button, KeyCode::Char('x') | KeyCode::Delete) => {
+                if let Item::SharedFolder(index) = item {
+                    settings.shares.folders.remove(index);
+                }
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            cx.act(Action::SaveSettings(Box::new(settings)));
+        }
+    }
+}
+
+fn toggle(item: Item, settings: &mut Settings) {
+    let switch = match item {
+        Item::PortMapping => &mut settings.network.port_mapping,
+        Item::PerUserFolders => &mut settings.downloads.per_user_folders,
+        Item::ReduceMotion => &mut settings.appearance.reduce_motion,
+        _ => return,
+    };
+    *switch = !*switch;
+}
+
+fn cycle(item: Item, settings: &mut Settings, themes: &ThemeLibrary, forward: bool) {
+    let step = |index: usize, len: usize| {
+        if forward {
+            (index + 1) % len
+        } else {
+            (index + len - 1) % len
+        }
+    };
+    match item {
+        Item::Theme => {
+            let ids = themes.ids();
+            let index = ids
+                .iter()
+                .position(|id| *id == settings.appearance.theme)
+                .unwrap_or(0);
+            ids[step(index, ids.len())].clone_into(&mut settings.appearance.theme);
+        }
+        Item::Density => {
+            let densities = [Density::Compact, Density::Cozy, Density::Roomy];
+            let index = densities
+                .iter()
+                .position(|density| *density == settings.appearance.density)
+                .unwrap_or(1);
+            settings.appearance.density = densities[step(index, densities.len())];
+        }
+        _ => {}
+    }
+}

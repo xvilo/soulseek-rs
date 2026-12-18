@@ -1,0 +1,171 @@
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use slsk_config::settings::Settings;
+
+use crate::app::App;
+use crate::screens::list::scroll_offset;
+use crate::screens::settings::{Item, Kind, items};
+use crate::theme::Theme;
+use crate::widgets::chrome;
+use crate::widgets::input::{self, InputLook};
+use crate::widgets::text::truncate;
+
+const LABEL_WIDTH: usize = 32;
+
+pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
+    let theme = app.theme.clone();
+    let [header, _, body, _, hint] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    chrome::header(
+        frame,
+        header,
+        "Settings",
+        "Changes are saved as you make them",
+        &theme,
+    );
+    let Some(settings) = app.state.settings.clone() else {
+        chrome::empty(frame, body, "Loading settings…", "", &theme);
+        return;
+    };
+    let items = items(&settings);
+
+    let mut lines: Vec<Line> = Vec::new();
+    let mut selected_line = 0;
+    let mut editing_line = None;
+    let mut group = "";
+    for (index, item) in items.iter().enumerate() {
+        if item.group() != group {
+            if !group.is_empty() {
+                lines.push(Line::default());
+            }
+            group = item.group();
+            lines.push(Line::styled(
+                group.to_uppercase(),
+                theme.muted().add_modifier(Modifier::BOLD),
+            ));
+        }
+        let selected = index == app.settings.selected.min(items.len() - 1);
+        if selected {
+            selected_line = lines.len();
+            if app.settings.editing.is_some() {
+                editing_line = Some(lines.len());
+            }
+        }
+        let value = item.value(&settings, &app.themes);
+        lines.push(row(*item, selected, &settings, value, &theme));
+        if selected && let Some(error) = &app.settings.error {
+            lines.push(Line::styled(
+                format!("  {}{error}", " ".repeat(LABEL_WIDTH)),
+                theme.danger(),
+            ));
+        }
+    }
+
+    let screen = &mut app.settings;
+    let height = usize::from(body.height);
+    let last_needed_line = selected_line + usize::from(screen.error.is_some());
+    screen.offset = scroll_offset(screen.offset, last_needed_line, height);
+    let shown: Vec<Line> = lines.into_iter().skip(screen.offset).take(height).collect();
+    frame.render_widget(Paragraph::new(shown), body);
+
+    if let (Some(line), Some(field)) = (editing_line, &screen.editing)
+        && line >= screen.offset
+        && line < screen.offset + height
+    {
+        let x = body.x + u16::try_from(LABEL_WIDTH + 2).unwrap_or(0);
+        let field_area = Rect {
+            x,
+            y: body.y + u16::try_from(line - screen.offset).unwrap_or(0),
+            width: body.right().saturating_sub(x).min(60),
+            height: 1,
+        };
+        let look = InputLook {
+            style: theme.surface(),
+            placeholder: "",
+            placeholder_style: theme.muted(),
+            focused: true,
+            masked: false,
+        };
+        input::draw(frame, field_area, field, &look);
+    }
+
+    let item = items[screen.selected.min(items.len() - 1)];
+    frame.render_widget(
+        Paragraph::new(Line::styled(
+            hint_for(item, screen.editing.is_some()),
+            theme.muted(),
+        )),
+        hint,
+    );
+}
+
+fn row(
+    item: Item,
+    selected: bool,
+    settings: &Settings,
+    value: String,
+    theme: &Theme,
+) -> Line<'static> {
+    let marker = if selected {
+        Span::styled("› ", theme.accent().add_modifier(Modifier::BOLD))
+    } else {
+        Span::raw("  ")
+    };
+    let label = truncate(&item.label(settings), LABEL_WIDTH - 2);
+    let label_style = match item.kind() {
+        Kind::Disabled => theme.muted(),
+        Kind::Button if item == Item::Rescan => theme.accent(),
+        _ if selected => theme.text().add_modifier(Modifier::BOLD),
+        _ => theme.text(),
+    };
+    let value_span = match item.kind() {
+        Kind::Switch if value == "On" => Span::styled("● On", theme.success()),
+        Kind::Switch => Span::styled("○ Off", theme.muted()),
+        Kind::Choice => Span::styled(format!("‹ {value} ›"), theme.text()),
+        Kind::Text => Span::styled(value, theme.text()),
+        Kind::Button | Kind::Disabled => Span::styled(value, theme.muted()),
+    };
+    let line = Line::from(vec![
+        marker,
+        Span::styled(format!("{label:<LABEL_WIDTH$}"), label_style),
+        value_span,
+    ]);
+    if selected {
+        line.style(theme.hover())
+    } else {
+        line
+    }
+}
+
+fn hint_for(item: Item, editing: bool) -> &'static str {
+    if editing {
+        return "Enter to save · Esc to cancel";
+    }
+    match (item, item.kind()) {
+        (Item::Accent, _) => "Enter to edit · leave it empty to use the theme's accent",
+        (Item::Username, _) => "Enter to edit · used the next time you log in",
+        (Item::AddShare, _) => "Enter, then type a folder path such as ~/Music",
+        (Item::Rescan, _) => "Enter to scan the shared folders again",
+        (Item::SharedFolder(_), _) => "x to stop sharing this folder",
+        (Item::UploadLimit | Item::DownloadLimit, _) => {
+            "Enter to edit · leave it empty for no limit"
+        }
+        (_, Kind::Text) => "Enter to edit",
+        (_, Kind::Switch) => "Space to switch on or off",
+        (_, Kind::Choice) => "← → to choose",
+        (_, Kind::Disabled) => {
+            "The terminal sets its own font size; this only affects the desktop app"
+        }
+        (_, Kind::Button) => "",
+    }
+}

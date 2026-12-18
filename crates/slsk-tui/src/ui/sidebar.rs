@@ -10,6 +10,19 @@ use crate::app::App;
 use crate::screens::Section;
 
 pub const WIDTH: u16 = 22;
+/// Below a blank line, the app name and another blank line.
+const FIRST_ITEM_ROW: u16 = 3;
+
+/// The section drawn on screen row `row`, for mouse clicks.
+#[must_use]
+pub fn section_at(row: u16, row_gap: u16) -> Option<Section> {
+    let offset = row.checked_sub(FIRST_ITEM_ROW)?;
+    let line_height = 1 + row_gap;
+    if offset % line_height != 0 {
+        return None;
+    }
+    Section::ALL.get(usize::from(offset / line_height)).copied()
+}
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let theme = &app.theme;
@@ -17,7 +30,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let [_, title, _, items, user] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
-        Constraint::Length(1),
+        Constraint::Length(FIRST_ITEM_ROW - 2),
         Constraint::Fill(1),
         Constraint::Length(2),
     ])

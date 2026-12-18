@@ -6,6 +6,7 @@ pub mod list;
 pub mod login;
 pub mod rooms;
 pub mod search;
+pub mod settings;
 pub mod transfers;
 pub mod users;
 
@@ -85,6 +86,6 @@ pub fn section_keys(section: Section) -> &'static [(&'static str, &'static str)]
         Section::Transfers => transfers::KEYS,
         Section::Browse => browse::KEYS,
         Section::Users => users::KEYS,
-        Section::Settings => &[],
+        Section::Settings => settings::KEYS,
     }
 }

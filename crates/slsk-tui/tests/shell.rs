@@ -141,3 +141,39 @@ fn reconnecting_after_login_keeps_the_main_screen() {
     );
     assert!(screen.contains("Search"), "{screen}");
 }
+
+fn mouse(harness: &mut Harness, kind: crossterm::event::MouseEventKind, column: u16, row: u16) {
+    harness.app.handle_mouse(crossterm::event::MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    });
+}
+
+#[test]
+fn clicking_a_sidebar_item_switches_section() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let mut harness = Harness::logged_in();
+    let screen = harness.screen();
+    let row = screen
+        .lines()
+        .position(|line| line.contains("Transfers"))
+        .unwrap();
+    mouse(
+        &mut harness,
+        MouseEventKind::Down(MouseButton::Left),
+        5,
+        u16::try_from(row).unwrap(),
+    );
+    assert!(harness.screen().contains("▎ Transfers"));
+}
+
+#[test]
+fn scrolling_moves_the_selection() {
+    use crossterm::event::MouseEventKind;
+    let mut harness = Harness::logged_in();
+    harness.key(KeyCode::F(7));
+    mouse(&mut harness, MouseEventKind::ScrollDown, 50, 10);
+    assert!(harness.render(120, 48).contains("› Listen port"));
+}

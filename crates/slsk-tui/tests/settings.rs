@@ -1,0 +1,179 @@
+mod common;
+
+use std::path::PathBuf;
+
+use common::{Harness, settings};
+use crossterm::event::{KeyCode, KeyModifiers};
+use slsk_config::settings::{Density, Settings};
+use slsk_config::theme::Color;
+use slsk_core::api::Command;
+
+fn on_settings() -> Harness {
+    let mut harness = Harness::logged_in();
+    harness.key(KeyCode::F(7));
+    harness
+}
+
+/// Moves the selection down until the row with `label` is selected.
+fn select(harness: &mut Harness, label: &str) {
+    harness.key(KeyCode::Home);
+    for _ in 0..40 {
+        let screen = harness.render(120, 60);
+        if screen
+            .lines()
+            .any(|line| line.contains(&format!("› {label}")))
+        {
+            return;
+        }
+        harness.key(KeyCode::Down);
+    }
+    panic!("no setting labelled {label}");
+}
+
+fn saved(harness: &mut Harness) -> Settings {
+    harness
+        .sent()
+        .into_iter()
+        .rev()
+        .find_map(|command| match command {
+            Command::UpdateSettings(settings) => Some(*settings),
+            _ => None,
+        })
+        .expect("no settings were saved")
+}
+
+fn clear_and_type(harness: &mut Harness, text: &str) {
+    harness.key_with(KeyCode::Char('u'), KeyModifiers::CONTROL);
+    harness.type_text(text);
+}
+
+#[test]
+fn settings_screen_lists_every_group() {
+    let mut harness = on_settings();
+    insta::assert_snapshot!(harness.render(120, 48));
+}
+
+#[test]
+fn space_toggles_port_mapping() {
+    let mut harness = on_settings();
+    select(&mut harness, "Port mapping");
+    harness.char(' ');
+    assert!(!saved(&mut harness).network.port_mapping);
+}
+
+#[test]
+fn listen_port_is_edited_and_validated() {
+    let mut harness = on_settings();
+    select(&mut harness, "Listen port");
+    harness.key(KeyCode::Enter);
+    clear_and_type(&mut harness, "port");
+    harness.key(KeyCode::Enter);
+    assert_eq!(harness.sent(), vec![]);
+    assert!(harness.screen().contains("Enter a port from 1 to 65535"));
+    clear_and_type(&mut harness, "50000");
+    harness.key(KeyCode::Enter);
+    assert_eq!(saved(&mut harness).network.listen_port, 50000);
+}
+
+#[test]
+fn esc_cancels_an_edit() {
+    let mut harness = on_settings();
+    select(&mut harness, "Upload slots");
+    harness.key(KeyCode::Enter);
+    clear_and_type(&mut harness, "9");
+    harness.key(KeyCode::Esc);
+    assert_eq!(harness.sent(), vec![]);
+    assert!(!harness.app.should_quit());
+}
+
+#[test]
+fn empty_speed_limit_means_unlimited() {
+    let mut harness = on_settings();
+    select(&mut harness, "Upload speed limit");
+    harness.key(KeyCode::Enter);
+    clear_and_type(&mut harness, "500");
+    harness.key(KeyCode::Enter);
+    assert_eq!(saved(&mut harness).limits.max_upload_kib_s, Some(500));
+    harness.key(KeyCode::Enter);
+    clear_and_type(&mut harness, "");
+    harness.key(KeyCode::Enter);
+    assert_eq!(saved(&mut harness).limits.max_upload_kib_s, None);
+}
+
+#[test]
+fn a_share_folder_is_added_and_rescan_requested() {
+    let mut harness = on_settings();
+    select(&mut harness, "Add a folder");
+    harness.key(KeyCode::Enter);
+    harness.type_text("/Volumes/Music");
+    harness.key(KeyCode::Enter);
+    assert_eq!(
+        saved(&mut harness).shares.folders,
+        vec![
+            PathBuf::from("/Users/me/Music"),
+            PathBuf::from("/Volumes/Music")
+        ]
+    );
+    select(&mut harness, "Rescan shares");
+    harness.key(KeyCode::Enter);
+    assert_eq!(harness.sent(), vec![Command::RescanShares]);
+}
+
+#[test]
+fn x_removes_a_share_folder() {
+    let mut harness = on_settings();
+    select(&mut harness, "/Users/me/Music");
+    harness.char('x');
+    assert_eq!(saved(&mut harness).shares.folders, Vec::<PathBuf>::new());
+}
+
+#[test]
+fn right_cycles_the_theme_and_density() {
+    let mut harness = on_settings();
+    select(&mut harness, "Theme");
+    harness.key(KeyCode::Right);
+    assert_eq!(saved(&mut harness).appearance.theme, "light");
+    select(&mut harness, "Density");
+    harness.key(KeyCode::Right);
+    assert_eq!(saved(&mut harness).appearance.density, Density::Roomy);
+}
+
+#[test]
+fn accent_takes_a_hex_colour_or_nothing_for_the_theme_default() {
+    let mut harness = on_settings();
+    select(&mut harness, "Accent colour");
+    harness.key(KeyCode::Enter);
+    clear_and_type(&mut harness, "#e8590c");
+    harness.key(KeyCode::Enter);
+    assert_eq!(
+        saved(&mut harness).appearance.accent,
+        Some(Color::parse("#e8590c").unwrap())
+    );
+    harness.key(KeyCode::Enter);
+    clear_and_type(&mut harness, "orange");
+    harness.key(KeyCode::Enter);
+    assert!(harness.screen().contains("#rrggbb"));
+    clear_and_type(&mut harness, "");
+    harness.key(KeyCode::Enter);
+    assert_eq!(saved(&mut harness).appearance.accent, None);
+}
+
+#[test]
+fn font_scale_is_shown_but_cannot_be_changed() {
+    let mut harness = on_settings();
+    select(&mut harness, "Font scale");
+    harness.key(KeyCode::Enter);
+    harness.key(KeyCode::Right);
+    assert_eq!(harness.sent(), vec![]);
+    assert!(harness.render(120, 60).contains("desktop app only"));
+}
+
+#[test]
+fn saved_settings_apply_without_waiting_for_the_engine() {
+    let mut harness = on_settings();
+    select(&mut harness, "Reduce motion");
+    harness.char(' ');
+    let mut expected = settings();
+    expected.appearance.reduce_motion = true;
+    assert_eq!(saved(&mut harness), expected);
+}
