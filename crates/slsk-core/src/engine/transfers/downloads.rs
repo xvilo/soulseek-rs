@@ -305,7 +305,7 @@ impl Engine {
         if queued.is_none() {
             return;
         }
-        self.transfers.ask_when_online.insert(username.to_owned());
+        self.wait_for_uploader(username);
         self.watch_quietly(username);
     }
 
@@ -319,13 +319,29 @@ impl Engine {
     ) {
         if status == UserStatus::Offline {
             if !self.queued_downloads_from(Some(username)).is_empty() {
-                self.transfers.ask_when_online.insert(username.to_owned());
+                self.wait_for_uploader(username);
             }
             return;
         }
         if self.transfers.ask_when_online.remove(username) {
             for id in self.queued_downloads_from(Some(username)) {
                 self.request_download(id);
+            }
+        }
+    }
+
+    /// Their queue places are stale until they answer again.
+    fn wait_for_uploader(&mut self, username: &str) {
+        self.transfers.ask_when_online.insert(username.to_owned());
+        for id in self.queued_downloads_from(Some(username)) {
+            let placed = self.transfers.entries.get(&id).is_some_and(|entry| {
+                matches!(
+                    entry.transfer.state,
+                    TransferState::Queued { place: Some(_) }
+                )
+            });
+            if placed {
+                self.set_state(id, TransferState::Queued { place: None });
             }
         }
     }

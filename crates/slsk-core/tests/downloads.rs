@@ -652,3 +652,25 @@ async fn progress_alone_does_not_rewrite_the_download_list() {
     tokio::time::sleep(settle).await;
     assert_eq!(std::fs::read_to_string(&list).unwrap(), saved);
 }
+
+#[tokio::test]
+async fn the_queue_place_is_forgotten_when_the_uploader_goes_offline() {
+    let (mut server, mut client) = support::logged_in(|_| {}).await;
+    let (mut bob, id) = Uploader::queue(&mut server, &mut client, SONG, 10).await;
+    bob.connection
+        .send(PeerMessage::PlaceInQueueResponse {
+            filename: SONG.into(),
+            place: 4,
+        })
+        .await;
+    wait_for_state(&mut client, id, TransferState::Queued { place: Some(4) }).await;
+
+    server
+        .send(FromServer::UserStatusUpdate {
+            username: "bob".into(),
+            status: UserStatus::Offline,
+            privileged: false,
+        })
+        .await;
+    wait_for_state(&mut client, id, TransferState::Queued { place: None }).await;
+}
