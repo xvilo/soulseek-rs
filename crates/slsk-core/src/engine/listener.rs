@@ -20,6 +20,11 @@ use crate::api::{Event, NoticeLevel, PortStatus};
 /// is not a Soulseek peer.
 const MAX_INIT_LEN: usize = 4096;
 
+/// Every peer connection, transfer and shared file being read holds a file
+/// descriptor. Started from Finder, the app gets launchd's soft limit of
+/// 256, which a few hundred peers use up.
+const OPEN_FILE_LIMIT: u64 = 10_240;
+
 #[derive(Debug)]
 pub(super) struct IncomingConnection {
     pub init: PeerInit,
@@ -101,6 +106,22 @@ async fn read_init(mut stream: TcpStream) -> io::Result<IncomingConnection> {
 }
 
 impl Engine {
+    /// Raises the soft limit as far as the hard limit allows. Failing is
+    /// not fatal: the engine works with the lower limit, just with fewer
+    /// connections at once.
+    pub(super) fn raise_open_file_limit(&self) {
+        match rlimit::increase_nofile_limit(OPEN_FILE_LIMIT) {
+            Ok(limit) => tracing::debug!(limit, "open file limit"),
+            Err(err) => {
+                tracing::warn!(%err, "could not raise the open file limit");
+                self.notice(
+                    NoticeLevel::Warning,
+                    format!("Could not raise the limit on open files: {err}"),
+                );
+            }
+        }
+    }
+
     /// Binds the listen port from the settings, replacing any earlier
     /// listener, and maps it on the router. A port that is taken is
     /// reported, not fatal: we can still reach peers that accept us.

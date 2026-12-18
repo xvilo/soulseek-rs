@@ -64,6 +64,7 @@ pub(crate) async fn run(
     let (link_events, mut link_inbox) = mpsc::unbounded_channel();
     let (inbox, mut background) = mpsc::unbounded_channel();
     let mut engine = Engine::new(paths, config, events, link_events, inbox);
+    engine.raise_open_file_limit();
     engine.start_listening();
     engine.load_shares();
     engine.load_download_queue();
