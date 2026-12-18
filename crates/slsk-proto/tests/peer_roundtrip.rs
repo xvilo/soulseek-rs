@@ -311,3 +311,156 @@ fn large_but_plausible_search_response_is_accepted() {
     };
     assert_eq!(results.len(), 5_000);
 }
+
+const MAX_LIST_FOLDERS: usize = 100_000;
+const MAX_LIST_FILES: usize = 1_000_000;
+const MAX_SEARCH_FILES: usize = 10_000;
+
+/// Folders with no name and no files: 8 bytes each on the wire and far more
+/// once decoded.
+fn put_empty_folders(w: &mut Writer, count: usize) {
+    w.put_u32(u32::try_from(count).unwrap());
+    for _ in 0..count {
+        w.put_str("");
+        w.put_u32(0);
+    }
+}
+
+fn put_tiny_files(w: &mut Writer, count: usize) {
+    w.put_u32(u32::try_from(count).unwrap());
+    for _ in 0..count {
+        FileEntry {
+            name: String::new(),
+            size: 0,
+            attributes: FileAttributes::default(),
+        }
+        .encode(w);
+    }
+}
+
+fn shared_list_body(public: usize, private: usize) -> Vec<u8> {
+    let mut w = Writer::new();
+    put_empty_folders(&mut w, public);
+    w.put_u32(0);
+    put_empty_folders(&mut w, private);
+    w.into_bytes()
+}
+
+fn assert_too_many(result: Result<PeerMessage, DecodeError>) {
+    assert!(
+        matches!(result, Err(DecodeError::ListTooLong(_))),
+        "expected the entry cap to reject the message, got {:?}",
+        result.map(|_| "a decoded message")
+    );
+}
+
+#[test]
+fn a_tiny_shared_list_claiming_too_many_folders_is_rejected() {
+    let compressed = deflate(&shared_list_body(MAX_LIST_FOLDERS + 1, 0));
+    assert!(compressed.len() < 64 * 1024);
+    assert_too_many(PeerMessage::decode(5, &compressed));
+}
+
+#[test]
+fn private_folders_count_toward_the_same_cap() {
+    let half = MAX_LIST_FOLDERS / 2 + 1;
+    assert_too_many(PeerMessage::decode(
+        5,
+        &deflate(&shared_list_body(half, half)),
+    ));
+}
+
+#[test]
+fn a_shared_list_at_the_folder_cap_decodes() {
+    let message = PeerMessage::decode(5, &deflate(&shared_list_body(MAX_LIST_FOLDERS, 0))).unwrap();
+    let PeerMessage::SharedFileList { folders, .. } = message else {
+        panic!("expected a shared file list");
+    };
+    assert_eq!(folders.len(), MAX_LIST_FOLDERS);
+}
+
+#[test]
+fn files_are_capped_across_all_folders_of_a_shared_list() {
+    let mut w = Writer::new();
+    w.put_u32(2);
+    for count in [MAX_LIST_FILES / 2, MAX_LIST_FILES / 2 + 1] {
+        w.put_str("folder");
+        put_tiny_files(&mut w, count);
+    }
+    let body = w.into_bytes();
+    assert!(body.len() < 32 * 1024 * 1024);
+    assert_too_many(PeerMessage::decode(5, &deflate(&body)));
+}
+
+#[test]
+fn a_moderate_shared_list_still_decodes() {
+    let folders: Vec<SharedFolder> = (0..2_000)
+        .map(|i| SharedFolder {
+            path: format!("Music\\Album {i}"),
+            files: (0..10)
+                .map(|n| file(&format!("{n:02} track.mp3")))
+                .collect(),
+        })
+        .collect();
+    let message = PeerMessage::SharedFileList {
+        folders,
+        private_folders: Vec::new(),
+    };
+    assert_eq!(decode_frame(&message.to_frame()).unwrap(), message);
+}
+
+#[test]
+fn a_shared_list_inflating_past_32_mib_is_rejected() {
+    let mut w = Writer::new();
+    w.put_u32(1);
+    w.put_str(&"a".repeat(40 * 1024 * 1024));
+    w.put_u32(0);
+    assert!(matches!(
+        PeerMessage::decode(5, &deflate(&w.into_bytes())),
+        Err(DecodeError::Decompress(_))
+    ));
+}
+
+#[test]
+fn folder_contents_with_too_many_folders_is_rejected() {
+    let mut w = Writer::new();
+    w.put_u32(1);
+    w.put_str("Music");
+    put_empty_folders(&mut w, MAX_LIST_FOLDERS + 1);
+    assert_too_many(PeerMessage::decode(37, &deflate(&w.into_bytes())));
+}
+
+fn search_body(public: usize, private: usize) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.put_str("mallory");
+    w.put_u32(1);
+    put_tiny_files(&mut w, public);
+    w.put_bool(true);
+    w.put_u32(0);
+    w.put_u32(0);
+    w.put_u32(0);
+    put_tiny_files(&mut w, private);
+    w.into_bytes()
+}
+
+#[test]
+fn a_search_response_with_too_many_results_is_rejected() {
+    let compressed = deflate(&search_body(MAX_SEARCH_FILES + 1, 0));
+    assert!(compressed.len() < 64 * 1024);
+    assert_too_many(PeerMessage::decode(9, &compressed));
+}
+
+#[test]
+fn private_search_results_count_toward_the_same_cap() {
+    let half = MAX_SEARCH_FILES / 2 + 1;
+    assert_too_many(PeerMessage::decode(9, &deflate(&search_body(half, half))));
+}
+
+#[test]
+fn a_search_response_at_the_cap_decodes() {
+    let message = PeerMessage::decode(9, &deflate(&search_body(MAX_SEARCH_FILES, 0))).unwrap();
+    let PeerMessage::SearchResponse { results, .. } = message else {
+        panic!("expected a search response");
+    };
+    assert_eq!(results.len(), MAX_SEARCH_FILES);
+}

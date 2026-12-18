@@ -122,6 +122,10 @@ impl<'a> Reader<'a> {
         Ok(u32::from_le_bytes(self.take_array()?))
     }
 
+    pub(crate) fn peek_u32(&self) -> Result<u32, DecodeError> {
+        self.clone().get_u32()
+    }
+
     pub fn get_i32(&mut self) -> Result<i32, DecodeError> {
         Ok(i32::from_le_bytes(self.take_array()?))
     }

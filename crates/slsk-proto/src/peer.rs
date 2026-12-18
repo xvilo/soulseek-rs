@@ -118,8 +118,7 @@ impl PeerMessage {
         const MIB: usize = 1024 * 1024;
         match code {
             code::SEARCH_RESPONSE => Some(8 * MIB),
-            code::FOLDER_CONTENTS_RESPONSE => Some(32 * MIB),
-            code::SHARED_FILE_LIST => Some(128 * MIB),
+            code::FOLDER_CONTENTS_RESPONSE | code::SHARED_FILE_LIST => Some(32 * MIB),
             _ => None,
         }
     }
@@ -234,12 +233,13 @@ impl PeerMessage {
         Ok(match code {
             code::GET_SHARED_FILE_LIST => Self::GetSharedFileList,
             code::SHARED_FILE_LIST => {
-                let folders = get_folders(r)?;
+                let mut budget = EntryBudget::FILE_LIST;
+                let folders = get_folders(r, &mut budget)?;
                 skip_unknown_u32(r)?;
                 let private_folders = if r.is_empty() {
                     Vec::new()
                 } else {
-                    get_folders(r)?
+                    get_folders(r, &mut budget)?
                 };
                 Self::SharedFileList {
                     folders,
@@ -247,9 +247,10 @@ impl PeerMessage {
                 }
             }
             code::SEARCH_RESPONSE => {
+                let mut budget = EntryBudget::SEARCH_RESPONSE;
                 let username = r.get_string()?;
                 let token = r.get_u32()?;
-                let results = get_files(r)?;
+                let results = get_files(r, &mut budget)?;
                 let slot_free = r.get_bool()?;
                 let avg_speed = r.get_u32()?;
                 let queue_length = r.get_u32()?;
@@ -257,7 +258,7 @@ impl PeerMessage {
                 let private_results = if r.is_empty() {
                     Vec::new()
                 } else {
-                    get_files(r)?
+                    get_files(r, &mut budget)?
                 };
                 Self::SearchResponse {
                     username,
@@ -294,11 +295,14 @@ impl PeerMessage {
                 token: r.get_u32()?,
                 folder: r.get_string()?,
             },
-            code::FOLDER_CONTENTS_RESPONSE => Self::FolderContentsResponse {
-                token: r.get_u32()?,
-                folder: r.get_string()?,
-                folders: get_folders(r)?,
-            },
+            code::FOLDER_CONTENTS_RESPONSE => {
+                let mut budget = EntryBudget::FILE_LIST;
+                Self::FolderContentsResponse {
+                    token: r.get_u32()?,
+                    folder: r.get_string()?,
+                    folders: get_folders(r, &mut budget)?,
+                }
+            }
             code::TRANSFER_REQUEST => {
                 let direction = TransferDirection::decode(r)?;
                 let token = r.get_u32()?;
@@ -403,7 +407,8 @@ fn put_files(w: &mut Writer, files: &[FileEntry]) {
     w.put_list(files, |w, file| file.encode(w));
 }
 
-fn get_files(r: &mut Reader) -> Result<Vec<FileEntry>, DecodeError> {
+fn get_files(r: &mut Reader, budget: &mut EntryBudget) -> Result<Vec<FileEntry>, DecodeError> {
+    budget.take_files(r.peek_u32()?)?;
     r.get_list(FileEntry::decode)
 }
 
@@ -411,8 +416,50 @@ fn put_folders(w: &mut Writer, folders: &[SharedFolder]) {
     w.put_list(folders, |w, folder| folder.encode(w));
 }
 
-fn get_folders(r: &mut Reader) -> Result<Vec<SharedFolder>, DecodeError> {
-    r.get_list(SharedFolder::decode)
+fn get_folders(r: &mut Reader, budget: &mut EntryBudget) -> Result<Vec<SharedFolder>, DecodeError> {
+    budget.take_folders(r.peek_u32()?)?;
+    r.get_list(|r| {
+        Ok(SharedFolder {
+            path: r.get_string()?,
+            files: get_files(r, budget)?,
+        })
+    })
+}
+
+/// An empty folder is 8 bytes on the wire but several times that once
+/// decoded, so the inflate cap alone still lets a small compressed message
+/// expand into gigabytes. This caps the entries of one whole message, its
+/// private section included, well above what real clients send.
+struct EntryBudget {
+    folders: u32,
+    files: u32,
+}
+
+impl EntryBudget {
+    const FILE_LIST: Self = Self {
+        folders: 100_000,
+        files: 1_000_000,
+    };
+    const SEARCH_RESPONSE: Self = Self {
+        folders: 0,
+        files: 10_000,
+    };
+
+    fn take_folders(&mut self, count: u32) -> Result<(), DecodeError> {
+        self.folders = self
+            .folders
+            .checked_sub(count)
+            .ok_or(DecodeError::ListTooLong(count))?;
+        Ok(())
+    }
+
+    fn take_files(&mut self, count: u32) -> Result<(), DecodeError> {
+        self.files = self
+            .files
+            .checked_sub(count)
+            .ok_or(DecodeError::ListTooLong(count))?;
+        Ok(())
+    }
 }
 
 /// Some clients send an unused `u32` before the private section; older ones
