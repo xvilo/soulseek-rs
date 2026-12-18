@@ -4,6 +4,7 @@
 pub mod fake_peer;
 pub mod fake_server;
 
+use std::collections::VecDeque;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
@@ -31,6 +32,10 @@ pub struct TestClient {
     /// The first port status the engine reported.
     pub initial_port: PortStatus,
     root: TempDir,
+    /// Events that arrived while startup waited for the port and share
+    /// events. The share scan runs in the background, so a reloaded
+    /// download can be reported before it finishes.
+    backlog: VecDeque<Event>,
 }
 
 /// Short timings, a loopback-only listener and no router traffic.
@@ -107,16 +112,22 @@ impl TestClient {
             initial_shares: (0, 0),
             initial_port: PortStatus::Unknown,
             root,
+            backlog: VecDeque::new(),
         };
         let first = test_client.next_event().await;
         assert!(matches!(first, Event::SettingsChanged(_)), "{first:?}");
         test_client.initial_port = test_client
-            .expect_event(|event| match event {
+            .expect_event_keeping_others(|event| match event {
                 Event::Port(status) => Some(status.clone()),
                 _ => None,
             })
             .await;
-        test_client.initial_shares = test_client.expect_shares_scanned().await;
+        test_client.initial_shares = test_client
+            .expect_event_keeping_others(|event| match event {
+                Event::SharesScanned { folders, files } => Some((*folders, *files)),
+                _ => None,
+            })
+            .await;
         test_client
     }
 
@@ -164,6 +175,9 @@ impl TestClient {
     }
 
     pub async fn next_event(&mut self) -> Event {
+        if let Some(event) = self.backlog.pop_front() {
+            return event;
+        }
         timeout(TIMEOUT, self.events.recv())
             .await
             .expect("no event arrived")
@@ -173,6 +187,12 @@ impl TestClient {
     /// Skips events until `matcher` accepts one.
     pub async fn expect_event<T>(&mut self, mut matcher: impl FnMut(&Event) -> Option<T>) -> T {
         let mut skipped = Vec::new();
+        while let Some(event) = self.backlog.pop_front() {
+            if let Some(found) = matcher(&event) {
+                return found;
+            }
+            skipped.push(event);
+        }
         loop {
             let event = timeout(TIMEOUT, self.events.recv())
                 .await
@@ -182,6 +202,22 @@ impl TestClient {
                 return found;
             }
             skipped.push(event);
+        }
+    }
+
+    async fn expect_event_keeping_others<T>(
+        &mut self,
+        mut matcher: impl FnMut(&Event) -> Option<T>,
+    ) -> T {
+        loop {
+            let event = timeout(TIMEOUT, self.events.recv())
+                .await
+                .expect("expected startup event never came")
+                .expect("the engine stopped");
+            if let Some(found) = matcher(&event) {
+                return found;
+            }
+            self.backlog.push_back(event);
         }
     }
 

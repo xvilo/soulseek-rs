@@ -92,6 +92,9 @@ pub enum Command {
     /// Replaces the settings, saves them, and applies what changed (ports,
     /// shares, limits). Appearance changes are only stored.
     UpdateSettings(Box<Settings>),
+    /// Saves the download queue, releases the router port mapping and stops
+    /// the engine. Send it through [`crate::Client::shutdown`], which waits.
+    Shutdown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -400,7 +400,8 @@ impl DemoEngine {
             Command::SetAway(_)
             | Command::CancelSearch(_)
             | Command::GetUserInfo(_)
-            | Command::WatchUser(_) => {}
+            | Command::WatchUser(_)
+            | Command::Shutdown => {}
         }
     }
 

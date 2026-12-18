@@ -15,7 +15,7 @@ use slsk_config::instance::{InstanceLock, LockError};
 use slsk_config::paths::Paths;
 use slsk_config::theme::ThemeLibrary;
 use slsk_config::watch::watch_themes;
-use slsk_core::api::{Command, NoticeLevel};
+use slsk_core::api::NoticeLevel;
 use slsk_core::{Client, EventReceiver};
 use slsk_tui::app::App;
 use slsk_tui::theme::ColorMode;
@@ -26,6 +26,10 @@ use slsk_tui::{platform, ui};
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Redraw at least this often so toasts expire and the clock moves on.
 const IDLE_REDRAW: Duration = Duration::from_millis(500);
+
+/// Long enough for the engine to save the download queue and release the
+/// router port mapping, short enough that quitting never feels stuck.
+const ENGINE_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn main() -> ExitCode {
     let Some(paths) = Paths::platform() else {
@@ -84,7 +88,9 @@ fn main() -> ExitCode {
     let result = run(&mut terminal, &mut app, events, &theme_changes, &themes_dir);
     let _ = execute!(stdout(), DisableMouseCapture);
     ratatui::restore();
-    client.send(Command::Disconnect);
+    if !client.shutdown(ENGINE_STOP_TIMEOUT) {
+        eprintln!("Seek quit before it finished saving the download queue.");
+    }
 
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -79,8 +79,8 @@ pub(crate) async fn run(
         let reconnect_at = engine.reconnect_at;
         tokio::select! {
             command = commands.recv() => match command {
+                Some(Command::Shutdown) | None => break,
                 Some(command) => engine.handle_command(command),
-                None => break,
             },
             Some(event) = link_inbox.recv() => engine.handle_link_event(event),
             Some(news) = background.recv() => engine.handle_background(news),
@@ -234,6 +234,7 @@ impl Engine {
                 self.open_connection();
             }
             Command::Disconnect => self.disconnect(),
+            Command::Shutdown => {} // The run loop stops before this is reached.
             Command::SetAway(away) => {
                 self.session.away = away;
                 self.send_for_user(ToServer::SetStatus {

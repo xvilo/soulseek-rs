@@ -19,6 +19,8 @@ use slsk_gui::components::button::{Variant, button};
 use slsk_gui::demo;
 use slsk_gui::theme::SeekTheme;
 
+const ENGINE_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 fn main() {
     let demo_mode = std::env::args().any(|arg| arg == "--demo");
     let Some(paths) = Paths::platform() else {
@@ -51,6 +53,7 @@ fn main() {
         let (client, events) = Client::start(paths.clone());
         (client, events, Arc::new(KeychainStore))
     };
+    let engine = client.clone();
     let startup = Startup {
         client,
         events,
@@ -64,6 +67,15 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
+            // GPUI gives quit handlers only 200 ms, too little for releasing
+            // the router port mapping, so this blocks the closing app instead.
+            cx.on_app_quit(move |_| {
+                if !engine.shutdown(ENGINE_STOP_TIMEOUT) {
+                    eprintln!("Seek quit before it finished saving the download queue.");
+                }
+                async {}
+            })
+            .detach();
             let bounds = Bounds::centered(None, size(px(1280.0), px(820.0)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

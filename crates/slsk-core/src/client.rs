@@ -1,8 +1,10 @@
 //! The handle a front-end holds. The engine runs on its own thread with its
 //! own async runtime, so front-ends don't need one.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use slsk_config::paths::Paths;
 use tokio::sync::mpsc;
@@ -16,6 +18,7 @@ pub type EventReceiver = mpsc::UnboundedReceiver<Event>;
 pub struct Client {
     commands: mpsc::UnboundedSender<Command>,
     next_search_id: Arc<AtomicU32>,
+    engine_thread: Arc<Mutex<Option<JoinHandle<()>>>>,
 }
 
 /// A client with no engine behind it, for UI tests and previews. Commands
@@ -45,7 +48,7 @@ impl Client {
     pub fn start_with(paths: Paths, config: EngineConfig) -> (Self, EventReceiver) {
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let (event_tx, event_rx) = mpsc::unbounded_channel();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("slsk-engine".into())
             .spawn(move || {
                 tokio::runtime::Builder::new_multi_thread()
@@ -55,7 +58,9 @@ impl Client {
                     .block_on(crate::engine::run(paths, config, command_rx, event_tx));
             })
             .expect("failed to start the engine thread");
-        (Self::new(command_tx), event_rx)
+        let client = Self::new(command_tx);
+        *client.engine_thread.lock().expect("engine thread lock") = Some(thread);
+        (client, event_rx)
     }
 
     #[must_use]
@@ -74,6 +79,7 @@ impl Client {
         Self {
             commands,
             next_search_id: Arc::new(AtomicU32::new(1)),
+            engine_thread: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -81,6 +87,34 @@ impl Client {
     /// the app is quitting, so the error is ignored.
     pub fn send(&self, command: Command) {
         let _ = self.commands.send(command);
+    }
+
+    /// Stops the engine and waits up to `timeout` for it to save its state.
+    /// Returns false if it was still running when the time ran out. Call it
+    /// when the app quits; without it, the last second of download-queue
+    /// changes may not reach the disk.
+    ///
+    /// # Panics
+    /// If another thread panicked while shutting the engine down.
+    #[must_use]
+    pub fn shutdown(&self, timeout: Duration) -> bool {
+        self.send(Command::Shutdown);
+        let Some(thread) = self
+            .engine_thread
+            .lock()
+            .expect("engine thread lock")
+            .take()
+        else {
+            return true;
+        };
+        let deadline = Instant::now() + timeout;
+        while !thread.is_finished() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        thread.join().is_ok()
     }
 
     #[must_use]
