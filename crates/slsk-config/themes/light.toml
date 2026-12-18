@@ -1,0 +1,16 @@
+name = "Light"
+
+[colors]
+background = "#ffffff"
+sidebar = "#f2f3f5"
+surface = "#ebedef"
+surface_hover = "#e3e5e8"
+border = "#d4d7dc"
+text = "#313338"
+text_muted = "#5c5e66"
+accent = "#5865f2"
+accent_text = "#ffffff"
+success = "#23a55a"
+warning = "#f0b232"
+danger = "#f23f43"
+selection = "#d7d9dc"

@@ -1,7 +1,8 @@
 //! Themes: named sets of colours that both front-ends draw with.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
@@ -65,6 +66,238 @@ impl<'de> Deserialize<'de> for Color {
     }
 }
 
+/// The colour tokens every theme defines. These are the whole contract
+/// between theme files and the two front-ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Palette {
+    pub background: Color,
+    pub sidebar: Color,
+    pub surface: Color,
+    pub surface_hover: Color,
+    pub border: Color,
+    pub text: Color,
+    pub text_muted: Color,
+    pub accent: Color,
+    pub accent_text: Color,
+    pub success: Color,
+    pub warning: Color,
+    pub danger: Color,
+    pub selection: Color,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Theme {
+    /// The file stem, lowercased. Settings refer to themes by this.
+    pub id: String,
+    pub name: String,
+    pub palette: Palette,
+    pub builtin: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ThemeFile {
+    name: String,
+    extends: Option<String>,
+    #[serde(default)]
+    colors: PartialPalette,
+}
+
+/// Unknown keys are rejected so a misspelt token is reported instead of
+/// silently falling back to the parent's colour.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartialPalette {
+    background: Option<Color>,
+    sidebar: Option<Color>,
+    surface: Option<Color>,
+    surface_hover: Option<Color>,
+    border: Option<Color>,
+    text: Option<Color>,
+    text_muted: Option<Color>,
+    accent: Option<Color>,
+    accent_text: Option<Color>,
+    success: Option<Color>,
+    warning: Option<Color>,
+    danger: Option<Color>,
+    selection: Option<Color>,
+}
+
+impl PartialPalette {
+    fn fill_from(self, base: &Palette) -> Palette {
+        Palette {
+            background: self.background.unwrap_or(base.background),
+            sidebar: self.sidebar.unwrap_or(base.sidebar),
+            surface: self.surface.unwrap_or(base.surface),
+            surface_hover: self.surface_hover.unwrap_or(base.surface_hover),
+            border: self.border.unwrap_or(base.border),
+            text: self.text.unwrap_or(base.text),
+            text_muted: self.text_muted.unwrap_or(base.text_muted),
+            accent: self.accent.unwrap_or(base.accent),
+            accent_text: self.accent_text.unwrap_or(base.accent_text),
+            success: self.success.unwrap_or(base.success),
+            warning: self.warning.unwrap_or(base.warning),
+            danger: self.danger.unwrap_or(base.danger),
+            selection: self.selection.unwrap_or(base.selection),
+        }
+    }
+
+    fn complete(self) -> Option<Palette> {
+        Some(Palette {
+            background: self.background?,
+            sidebar: self.sidebar?,
+            surface: self.surface?,
+            surface_hover: self.surface_hover?,
+            border: self.border?,
+            text: self.text?,
+            text_muted: self.text_muted?,
+            accent: self.accent?,
+            accent_text: self.accent_text?,
+            success: self.success?,
+            warning: self.warning?,
+            danger: self.danger?,
+            selection: self.selection?,
+        })
+    }
+}
+
+const DEFAULT_PARENT: &str = "dark";
+
+const BUILTIN_FILES: [(&str, &str); 4] = [
+    ("dark.toml", include_str!("../themes/dark.toml")),
+    ("light.toml", include_str!("../themes/light.toml")),
+    ("midnight.toml", include_str!("../themes/midnight.toml")),
+    ("ocean.toml", include_str!("../themes/ocean.toml")),
+];
+
+/// Parses a theme file. Missing tokens come from the theme named in
+/// `extends`, or from Dark; `parents` holds the themes that may be named.
+pub(crate) fn parse_theme(
+    file: &Path,
+    text: &str,
+    parents: &[Theme],
+    builtin: bool,
+) -> Result<Theme, ThemeError> {
+    let parse_error = |message: String| ThemeError::Parse {
+        file: file.to_path_buf(),
+        message,
+    };
+    let theme_file: ThemeFile = toml::from_str(text).map_err(|err| parse_error(err.to_string()))?;
+    let id = theme_id(file);
+    let parent_id = theme_file.extends.as_deref().unwrap_or(DEFAULT_PARENT);
+    let parent = parents.iter().find(|theme| theme.id == parent_id);
+    let palette = match (parent, &theme_file.extends) {
+        (Some(parent), _) => theme_file.colors.fill_from(&parent.palette),
+        (None, Some(missing)) => {
+            return Err(ThemeError::UnknownParent {
+                file: file.to_path_buf(),
+                parent: missing.clone(),
+            });
+        }
+        (None, None) => theme_file
+            .colors
+            .complete()
+            .ok_or_else(|| parse_error("some colours are missing".into()))?,
+    };
+    Ok(Theme {
+        id,
+        name: theme_file.name,
+        palette,
+        builtin,
+    })
+}
+
+fn theme_id(file: &Path) -> String {
+    file.file_stem()
+        .map_or_else(String::new, |stem| stem.to_string_lossy().to_lowercase())
+}
+
+/// The four themes shipped inside the binary: Dark, Light, Midnight, Ocean.
+///
+/// # Panics
+///
+/// Only if a shipped theme file is broken, which `all_builtins_load` catches.
+#[must_use]
+pub fn builtin_themes() -> Vec<Theme> {
+    let mut themes: Vec<Theme> = Vec::with_capacity(BUILTIN_FILES.len());
+    for (file_name, text) in BUILTIN_FILES {
+        let theme = parse_theme(Path::new(file_name), text, &themes, true)
+            .unwrap_or_else(|err| panic!("built-in theme is broken: {err}"));
+        themes.push(theme);
+    }
+    themes
+}
+
+#[derive(Debug, Clone)]
+pub struct ThemeLibrary {
+    themes: Vec<Theme>,
+}
+
+impl ThemeLibrary {
+    /// Loads the built-in themes plus every `*.toml` file in `themes_dir`.
+    /// A user theme with a built-in's id replaces it. Files that fail to load
+    /// are skipped and returned as errors so the others still work.
+    #[must_use]
+    pub fn load(themes_dir: &Path) -> (Self, Vec<ThemeError>) {
+        let builtins = builtin_themes();
+        let mut themes = builtins.clone();
+        let mut errors = Vec::new();
+
+        for file in theme_files(themes_dir, &mut errors) {
+            let loaded = std::fs::read_to_string(&file)
+                .map_err(|err| ThemeError::Io {
+                    file: file.clone(),
+                    message: err.to_string(),
+                })
+                .and_then(|text| parse_theme(&file, &text, &builtins, false));
+            match loaded {
+                Ok(theme) => match themes.iter_mut().find(|known| known.id == theme.id) {
+                    Some(known) => *known = theme,
+                    None => themes.push(theme),
+                },
+                Err(err) => errors.push(err),
+            }
+        }
+        (Self { themes }, errors)
+    }
+
+    #[must_use]
+    pub fn get(&self, id: &str) -> Option<&Theme> {
+        self.themes.iter().find(|theme| theme.id == id)
+    }
+
+    #[must_use]
+    pub fn ids(&self) -> Vec<&str> {
+        self.themes.iter().map(|theme| theme.id.as_str()).collect()
+    }
+
+    #[must_use]
+    pub fn themes(&self) -> &[Theme] {
+        &self.themes
+    }
+}
+
+fn theme_files(themes_dir: &Path, errors: &mut Vec<ThemeError>) -> Vec<PathBuf> {
+    let entries = match std::fs::read_dir(themes_dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        Err(err) => {
+            errors.push(ThemeError::Io {
+                file: themes_dir.to_path_buf(),
+                message: err.to_string(),
+            });
+            return Vec::new();
+        }
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "toml"))
+        .collect();
+    files.sort();
+    files
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,5 +320,132 @@ mod tests {
         assert!(Color::parse("#12345").is_err());
         assert!(Color::parse("blue").is_err());
         assert!(Color::parse("#gggggg").is_err());
+    }
+
+    fn write_theme(dir: &Path, file_name: &str, text: &str) {
+        std::fs::write(dir.join(file_name), text).unwrap();
+    }
+
+    fn builtin(id: &str) -> Theme {
+        builtin_themes()
+            .into_iter()
+            .find(|theme| theme.id == id)
+            .unwrap()
+    }
+
+    #[test]
+    fn all_builtins_load() {
+        let ids: Vec<String> = builtin_themes().into_iter().map(|theme| theme.id).collect();
+        assert_eq!(ids, ["dark", "light", "midnight", "ocean"]);
+        assert!(builtin_themes().iter().all(|theme| theme.builtin));
+    }
+
+    #[test]
+    fn builtin_extends_fills_missing_tokens() {
+        let midnight = builtin("midnight");
+        assert_eq!(midnight.name, "Midnight");
+        assert_eq!(
+            midnight.palette.background,
+            Color::parse("#000000").unwrap()
+        );
+        assert_eq!(midnight.palette.accent, builtin("dark").palette.accent);
+    }
+
+    #[test]
+    fn partial_theme_extends_builtin() {
+        let dir = tempfile::tempdir().unwrap();
+        write_theme(
+            dir.path(),
+            "Sunny.toml",
+            "name = \"Sunny\"\nextends = \"light\"\n[colors]\naccent = \"#ff8800\"\n",
+        );
+        let (library, errors) = ThemeLibrary::load(dir.path());
+        assert_eq!(errors, []);
+        let sunny = library.get("sunny").unwrap();
+        assert!(!sunny.builtin);
+        assert_eq!(sunny.palette.accent, Color::parse("#ff8800").unwrap());
+        assert_eq!(
+            sunny.palette.background,
+            builtin("light").palette.background
+        );
+    }
+
+    #[test]
+    fn theme_without_extends_fills_from_dark() {
+        let dir = tempfile::tempdir().unwrap();
+        write_theme(
+            dir.path(),
+            "plain.toml",
+            "name = \"Plain\"\n[colors]\ntext = \"#eeeeee\"\n",
+        );
+        let (library, _) = ThemeLibrary::load(dir.path());
+        let plain = library.get("plain").unwrap();
+        assert_eq!(plain.palette.text, Color::parse("#eeeeee").unwrap());
+        assert_eq!(plain.palette.sidebar, builtin("dark").palette.sidebar);
+    }
+
+    #[test]
+    fn bad_user_theme_is_reported_and_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        write_theme(
+            dir.path(),
+            "good.toml",
+            "name = \"Good\"\n[colors]\naccent = \"#123456\"\n",
+        );
+        write_theme(
+            dir.path(),
+            "bad.toml",
+            "name = \"Bad\"\n[colors]\naccent = \"blue\"\n",
+        );
+        let (library, errors) = ThemeLibrary::load(dir.path());
+        assert_eq!(library.ids().len(), 5);
+        assert!(library.get("good").is_some());
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].to_string().contains("bad.toml"), "{}", errors[0]);
+    }
+
+    #[test]
+    fn unknown_parent_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        write_theme(
+            dir.path(),
+            "orphan.toml",
+            "name = \"Orphan\"\nextends = \"nope\"\n",
+        );
+        let (library, errors) = ThemeLibrary::load(dir.path());
+        assert!(library.get("orphan").is_none());
+        assert_eq!(
+            errors,
+            [ThemeError::UnknownParent {
+                file: dir.path().join("orphan.toml"),
+                parent: "nope".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn user_theme_overrides_builtin_with_same_id() {
+        let dir = tempfile::tempdir().unwrap();
+        write_theme(
+            dir.path(),
+            "Dark.toml",
+            "name = \"My Dark\"\n[colors]\nbackground = \"#111111\"\n",
+        );
+        let (library, errors) = ThemeLibrary::load(dir.path());
+        assert_eq!(errors, []);
+        assert_eq!(library.ids(), ["dark", "light", "midnight", "ocean"]);
+        let dark = library.get("dark").unwrap();
+        assert_eq!(dark.name, "My Dark");
+        assert!(!dark.builtin);
+        assert_eq!(dark.palette.background, Color::parse("#111111").unwrap());
+        assert_eq!(dark.palette.accent, builtin("dark").palette.accent);
+    }
+
+    #[test]
+    fn missing_themes_dir_gives_builtins() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, errors) = ThemeLibrary::load(&dir.path().join("absent"));
+        assert_eq!(errors, []);
+        assert_eq!(library.ids(), ["dark", "light", "midnight", "ocean"]);
     }
 }

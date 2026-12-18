@@ -1,0 +1,10 @@
+name = "Midnight"
+extends = "dark"
+
+[colors]
+background = "#000000"
+sidebar = "#000000"
+surface = "#0f0f10"
+surface_hover = "#1a1a1e"
+border = "#1a1a1e"
+selection = "#1a1a1e"

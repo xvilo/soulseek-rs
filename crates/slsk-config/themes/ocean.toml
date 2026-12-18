@@ -1,0 +1,11 @@
+name = "Ocean"
+extends = "dark"
+
+[colors]
+background = "#0e1f2b"
+sidebar = "#0a1822"
+surface = "#13293a"
+surface_hover = "#1a3448"
+border = "#07121a"
+accent = "#2fa4d9"
+selection = "#1a3448"

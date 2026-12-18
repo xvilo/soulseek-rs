@@ -1,0 +1,16 @@
+name = "Dark"
+
+[colors]
+background = "#313338"
+sidebar = "#2b2d31"
+surface = "#383a40"
+surface_hover = "#404249"
+border = "#1f2023"
+text = "#dbdee1"
+text_muted = "#949ba4"
+accent = "#5865f2"
+accent_text = "#ffffff"
+success = "#23a55a"
+warning = "#f0b232"
+danger = "#f23f43"
+selection = "#404249"
