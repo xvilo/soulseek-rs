@@ -2,9 +2,9 @@
 //! own async runtime, so front-ends don't need one.
 
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use slsk_config::paths::Paths;
 use tokio::sync::mpsc;
@@ -18,7 +18,8 @@ pub type EventReceiver = mpsc::UnboundedReceiver<Event>;
 pub struct Client {
     commands: mpsc::UnboundedSender<Command>,
     next_search_id: Arc<AtomicU32>,
-    engine_thread: Arc<Mutex<Option<JoinHandle<()>>>>,
+    /// Hears once the engine has saved its state and stopped.
+    engine_stopped: Arc<Mutex<Option<Receiver<()>>>>,
 }
 
 /// A client with no engine behind it, for UI tests and previews. Commands
@@ -48,18 +49,23 @@ impl Client {
     pub fn start_with(paths: Paths, config: EngineConfig) -> (Self, EventReceiver) {
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let (event_tx, event_rx) = mpsc::unbounded_channel();
-        let thread = std::thread::Builder::new()
+        let (stopped_tx, stopped_rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
             .name("slsk-engine".into())
             .spawn(move || {
-                tokio::runtime::Builder::new_multi_thread()
+                let runtime = tokio::runtime::Builder::new_multi_thread()
                     .enable_all()
                     .build()
-                    .expect("failed to start the async runtime")
-                    .block_on(crate::engine::run(paths, config, command_rx, event_tx));
+                    .expect("failed to start the async runtime");
+                runtime.block_on(crate::engine::run(paths, config, command_rx, event_tx));
+                // Dropping the runtime waits for blocking work such as a
+                // share scan, which can take minutes and has nothing left
+                // to save, so the engine counts as stopped before that.
+                let _ = stopped_tx.send(());
             })
             .expect("failed to start the engine thread");
         let client = Self::new(command_tx);
-        *client.engine_thread.lock().expect("engine thread lock") = Some(thread);
+        *client.engine_stopped.lock().expect("engine thread lock") = Some(stopped_rx);
         (client, event_rx)
     }
 
@@ -79,7 +85,7 @@ impl Client {
         Self {
             commands,
             next_search_id: Arc::new(AtomicU32::new(1)),
-            engine_thread: Arc::new(Mutex::new(None)),
+            engine_stopped: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -99,22 +105,15 @@ impl Client {
     #[must_use]
     pub fn shutdown(&self, timeout: Duration) -> bool {
         self.send(Command::Shutdown);
-        let Some(thread) = self
-            .engine_thread
+        let Some(stopped) = self
+            .engine_stopped
             .lock()
             .expect("engine thread lock")
             .take()
         else {
             return true;
         };
-        let deadline = Instant::now() + timeout;
-        while !thread.is_finished() {
-            if Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        thread.join().is_ok()
+        stopped.recv_timeout(timeout).is_ok()
     }
 
     #[must_use]
