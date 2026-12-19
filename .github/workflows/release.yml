@@ -139,7 +139,9 @@ jobs:
 
           cp -R "$app" dmg/
           ln -s /Applications dmg/Applications
-          hdiutil create -volname Seek -srcfolder dmg -format UDZO "dist/seek-gui-$VERSION-macos-universal.dmg"
+          # hdiutil's own size guess for -srcfolder is sometimes too small.
+          size_mb=$(( $(du -sm dmg | cut -f1) + 20 ))
+          hdiutil create -volname Seek -srcfolder dmg -size "${size_mb}m" -format UDZO "dist/seek-gui-$VERSION-macos-universal.dmg"
           tar -czf "dist/seek-tui-$VERSION-macos-universal.tar.gz" -C tui .
       - uses: actions/upload-artifact@v7
         with:
