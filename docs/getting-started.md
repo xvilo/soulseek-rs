@@ -1,6 +1,26 @@
 # Getting started
 
-This page covers building Seek on a Mac, logging in, letting other peers reach you, sharing a folder, and the terminal app's keys. macOS is the platform Seek is used on day to day. Seek logs in to the real Soulseek network; transfers are still being tried against real peers.
+This page covers downloading or building Seek on a Mac, logging in, letting other peers reach you, sharing a folder, and the terminal app's keys. macOS is the platform Seek is used on day to day. Seek logs in to the real Soulseek network; transfers are still being tried against real peers.
+
+## Download a build
+
+The [Latest build](https://github.com/xvilo/soulseek-rs/releases/tag/latest) holds both apps, built from the newest commit on `main`. On a Mac, download `seek-gui-latest-macos-universal.dmg` for the desktop app or `seek-tui-latest-macos-universal.tar.gz` for the terminal app. Both run on Apple silicon and Intel.
+
+Seek is not signed or notarised, so macOS blocks it the first time you open it. Open the disk image, drag `Seek.app` to `/Applications`, then right-click it there and choose Open. Or clear the quarantine flag from the folder you copied it to:
+
+```sh
+xattr -dr com.apple.quarantine Seek.app
+```
+
+For the terminal app, unpack it and clear the flag in the folder you downloaded it to:
+
+```sh
+tar -xzf seek-tui-latest-macos-universal.tar.gz
+xattr -dr com.apple.quarantine slsk-tui
+./slsk-tui
+```
+
+The same release has Windows and Linux builds. They come from CI and haven't been tried by hand. To build Seek yourself instead, read on.
 
 ## Install the tools
 
