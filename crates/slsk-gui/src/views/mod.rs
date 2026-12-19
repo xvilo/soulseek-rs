@@ -98,7 +98,7 @@ fn main_layout(
                     .child(content),
             ),
         )
-        .child(deck(app, cx))
+        .child(deck(app, window.viewport_size().width, cx))
 }
 
 /// The top strip of a column: a title and optional controls on the right.

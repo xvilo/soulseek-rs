@@ -2,9 +2,10 @@
 //! live speeds with their trace over the last minute, and the transfer
 //! that is moving fastest. Clicking the transfer side opens Transfers.
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
-    Context, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, div, px, relative,
+    Context, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, div, px, relative,
 };
 use slsk_core::api::{Direction, NoticeLevel};
 use slsk_core::throughput::Speeds;
@@ -17,9 +18,12 @@ use crate::model::transfers::{Tone, leading_transfer, progress, trace_heights};
 use crate::theme::SeekTheme;
 
 pub const HEIGHT: f32 = 32.0;
-/// One bar a second, the last 40 seconds.
-const TRACE_BARS: usize = 40;
+/// One bar a second, the last minute.
+const TRACE_BARS: usize = 60;
 const TRACE_HEIGHT: f32 = 14.0;
+/// Below this window width the deck leaves out the share count and draws
+/// thinner traces, so the speeds and the transfer keep their room.
+const WIDE: f32 = 1100.0;
 
 pub fn tone_color(tone: Tone, theme: &SeekTheme) -> Hsla {
     let c = theme.colors;
@@ -32,7 +36,8 @@ pub fn tone_color(tone: Tone, theme: &SeekTheme) -> Hsla {
     }
 }
 
-pub fn deck(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
+pub fn deck(app: &SeekApp, width: Pixels, cx: &mut Context<SeekApp>) -> impl IntoElement {
+    let wide = width >= px(WIDE);
     let theme = &app.theme;
     let c = theme.colors;
     let state = &app.state;
@@ -54,20 +59,15 @@ pub fn deck(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
         })
         .map(|(_, notice)| notice.text.clone());
 
-    div()
-        .debug_selector(|| "deck".into())
+    // The left side gives way when space runs out; the speeds and the
+    // transfer on the right keep their size.
+    let status = div()
         .flex()
-        .flex_none()
+        .flex_1()
+        .min_w(px(0.0))
+        .overflow_hidden()
         .items_center()
         .gap(theme.unit * 4.0)
-        .h(px(HEIGHT))
-        .px(theme.unit * 3.0)
-        .bg(c.chrome)
-        .border_t_1()
-        .border_color(c.border)
-        .text_size(theme.text.small)
-        .text_color(c.text_muted)
-        .font_features(SeekTheme::tabular_figures())
         .child(
             div()
                 .flex()
@@ -83,8 +83,8 @@ pub fn deck(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
                         .child(connection_label(&state.connection)),
                 ),
         )
-        .child(port_label(&state.port))
-        .child(shares)
+        .child(div().flex_none().child(port_label(&state.port)))
+        .when(wide, |status| status.child(div().flex_none().child(shares)))
         .children(latest_problem.map(|text| {
             div()
                 .id("latest-notice")
@@ -97,8 +97,23 @@ pub fn deck(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
                     cx.notify();
                 }))
                 .child(format!("{text}  ✕"))
-        }))
-        .child(div().flex_1())
+        }));
+
+    div()
+        .debug_selector(|| "deck".into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(theme.unit * 4.0)
+        .h(px(HEIGHT))
+        .px(theme.unit * 3.0)
+        .bg(c.chrome)
+        .border_t_1()
+        .border_color(c.border)
+        .text_size(theme.text.small)
+        .text_color(c.text_muted)
+        .font_features(SeekTheme::tabular_figures())
+        .child(status)
         .child(speed(
             "↓",
             speeds.download,
@@ -106,6 +121,7 @@ pub fn deck(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
             peak,
             c.accent,
             "trace-down",
+            wide,
             theme,
         ))
         .child(speed(
@@ -115,11 +131,13 @@ pub fn deck(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
             peak,
             c.upload,
             "trace-up",
+            wide,
             theme,
         ))
-        .child(now_moving(app, cx))
+        .child(now_moving(app, wide, cx))
 }
 
+#[allow(clippy::too_many_arguments, reason = "plain values, named at the call")]
 fn speed(
     arrow: &str,
     bytes_per_sec: u64,
@@ -127,19 +145,21 @@ fn speed(
     peak: u64,
     color: Hsla,
     selector: &'static str,
+    wide: bool,
     theme: &SeekTheme,
 ) -> impl IntoElement {
     div()
         .flex()
+        .flex_none()
         .items_center()
         .gap(theme.unit * 1.5)
         .child(
             div()
-                .w(px(84.0))
+                .w(px(76.0))
                 .text_color(theme.colors.text)
                 .child(format!("{arrow} {}", format::speed(bytes_per_sec))),
         )
-        .child(trace(samples, peak, color, selector, theme))
+        .child(trace(samples, peak, color, selector, wide, theme))
 }
 
 /// One thin bar per second. Idle seconds still draw a hairline, so the
@@ -149,8 +169,10 @@ fn trace(
     peak: u64,
     color: Hsla,
     selector: &'static str,
+    wide: bool,
     theme: &SeekTheme,
 ) -> impl IntoElement {
+    let bar_width = if wide { px(2.0) } else { px(1.0) };
     let bars = trace_heights(samples, peak, TRACE_BARS)
         .into_iter()
         .map(|height| {
@@ -159,7 +181,7 @@ fn trace(
             } else {
                 (relative(0.08), theme.colors.border)
             };
-            div().w(px(2.0)).h(bar_height).bg(bar_color)
+            div().w(bar_width).h(bar_height).bg(bar_color)
         });
     div()
         .debug_selector(move || selector.into())
@@ -170,7 +192,7 @@ fn trace(
         .children(bars)
 }
 
-fn now_moving(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
+fn now_moving(app: &SeekApp, wide: bool, cx: &mut Context<SeekApp>) -> impl IntoElement {
     let theme = &app.theme;
     let c = theme.colors;
     let content = match leading_transfer(&app.state.transfers) {
@@ -186,7 +208,7 @@ fn now_moving(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
                 .gap(theme.unit * 1.5)
                 .child(
                     div()
-                        .max_w(px(200.0))
+                        .max_w(if wide { px(200.0) } else { px(120.0) })
                         .truncate()
                         .text_color(c.text)
                         .child(transfer.file.file_name().to_owned()),
@@ -205,6 +227,7 @@ fn now_moving(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
         .id("deck-now-moving")
         .debug_selector(|| "deck-now-moving".into())
         .flex()
+        .flex_none()
         .items_center()
         .pl(theme.unit * 3.0)
         .border_l_1()

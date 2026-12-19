@@ -121,11 +121,30 @@ impl SeekTheme {
         }
     }
 
-    /// A stable colour per username, light enough to read on dark themes
-    /// and dark enough on light ones.
+    /// A stable colour per username, readable on every surface a name is
+    /// drawn on.
     pub fn name_color(&self, name: &str) -> Hsla {
-        let lightness = if self.is_dark { 0.72 } else { 0.36 };
-        gpui_hsla(name_hue(name), 0.55, lightness, 1.0)
+        self.readable_hue(name_hue(name))
+    }
+
+    /// Starts from a soft tint and moves it toward white on dark themes or
+    /// black on light ones until it reaches AA contrast on all grounds.
+    fn readable_hue(&self, hue: f32) -> Hsla {
+        let c = self.colors;
+        let grounds = [c.background, c.chrome, c.surface, c.selection];
+        let (mut lightness, step) = if self.is_dark {
+            (0.70, 0.02)
+        } else {
+            (0.40, -0.02)
+        };
+        loop {
+            let color = gpui_hsla(hue, 0.55, lightness, 1.0);
+            let readable = grounds.iter().all(|ground| contrast(color, *ground) >= 4.5);
+            if readable || !(0.04..=0.96).contains(&lightness) {
+                return color;
+            }
+            lightness += step;
+        }
     }
 
     /// Digits of equal width, so sizes and speeds line up in columns.
@@ -136,6 +155,24 @@ impl SeekTheme {
 
 /// gpui-component draws inputs, sliders and switches from its own global
 /// theme, so our colours are copied into it whenever ours change.
+fn luminance(color: Hsla) -> f32 {
+    let rgb = color.to_rgb();
+    let channel = |value: f32| {
+        if value <= 0.039_28 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(rgb.r) + 0.7152 * channel(rgb.g) + 0.0722 * channel(rgb.b)
+}
+
+/// The WCAG contrast ratio, from 1 to 21.
+fn contrast(a: Hsla, b: Hsla) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
 pub fn apply_to_components(theme: &SeekTheme, cx: &mut App) {
     // Every GPUI and gpui-component animation checks this one flag. When the
     // setting is off, the macOS accessibility preference still applies.
@@ -267,15 +304,37 @@ mod tests {
     }
 
     #[test]
-    fn name_colours_are_stable_and_readable() {
-        let dark = resolve(&Appearance::default());
-        assert_eq!(dark.name_color("amy"), dark.name_color("amy"));
-        assert!(dark.name_color("amy").l > 0.6);
-        let light = resolve(&Appearance {
-            theme: "light".into(),
-            ..Appearance::default()
-        });
-        assert!(light.name_color("amy").l < 0.45);
+    fn name_colours_are_stable() {
+        let theme = resolve(&Appearance::default());
+        assert_eq!(theme.name_color("amy"), theme.name_color("amy"));
+        assert_ne!(theme.name_color("amy"), theme.name_color("bob"));
+    }
+
+    #[test]
+    fn every_name_colour_meets_aa_in_every_builtin_theme() {
+        use slsk_config::settings::Contrast;
+        let mut failures = Vec::new();
+        for id in ["dark", "light", "midnight", "ocean", "classic"] {
+            for level in [Contrast::Soft, Contrast::Standard, Contrast::High] {
+                let theme = resolve(&Appearance {
+                    theme: id.into(),
+                    contrast: level,
+                    ..Appearance::default()
+                });
+                let c = theme.colors;
+                for degrees in (0..360).step_by(5) {
+                    #[allow(clippy::cast_precision_loss, reason = "whole degrees")]
+                    let color = theme.readable_hue(degrees as f32 / 360.0);
+                    for ground in [c.background, c.chrome, c.surface, c.selection] {
+                        let ratio = contrast(color, ground);
+                        if ratio < 4.5 {
+                            failures.push(format!("{id} {level:?} hue {degrees}: {ratio:.2}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]

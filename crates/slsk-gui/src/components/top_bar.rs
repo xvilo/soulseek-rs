@@ -51,7 +51,12 @@ pub fn count(app: &SeekApp, section: Section) -> u32 {
 pub fn top_bar(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
     let theme = &app.theme;
     let c = theme.colors;
-    let mut tabs = div().flex().items_center().h_full().gap(theme.unit * 4.0);
+    let mut tabs = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h_full()
+        .gap(theme.unit * 4.0);
     for section in Section::ALL {
         if section == Section::Settings {
             continue;
@@ -66,6 +71,7 @@ pub fn top_bar(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
 
     let settings_active = app.ui.section == Section::Settings;
     let settings = icon_button("settings-button", IconName::Settings, theme)
+        .flex_none()
         .debug_selector(|| "section-tab-Settings".into())
         .when(settings_active, |button| button.text_color(c.accent))
         .on_click(cx.listener(|app, _, _, cx| app.select_section(Section::Settings, cx)));
@@ -85,18 +91,21 @@ pub fn top_bar(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
         .border_color(c.border)
         .child(
             div()
+                .flex_none()
                 .text_size(theme.text.large)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c.accent)
                 .child("seek"),
         )
         .child(tabs)
-        .child(div().flex_1())
+        .child(div().flex_1().min_w(px(0.0)))
         .child(
             div()
                 .debug_selector(|| "top-search".into())
+                // Gives way first when the window narrows; the tabs don't.
                 .w(px(300.0))
-                .flex_none()
+                .min_w(px(140.0))
+                .flex_shrink(1.0)
                 .text_size(theme.text.body)
                 .child(
                     Input::new(&app.inputs.search_query)

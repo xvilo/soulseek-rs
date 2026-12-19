@@ -12,12 +12,13 @@ pub const CONDENSED: &str = "IBM Plex Sans Condensed";
 /// GPUI's name for the platform's interface font.
 pub const SYSTEM: &str = ".SystemUIFont";
 
-const FILES: [&[u8]; 5] = [
+const FILES: [&[u8]; 6] = [
     include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSansCondensed-Regular.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSansCondensed-Medium.ttf"),
+    include_bytes!("../assets/fonts/IBMPlexSansCondensed-SemiBold.ttf"),
 ];
 
 /// A missing font only means the system font is drawn instead, so a

@@ -371,6 +371,19 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_translucent_option_is_ignored() {
+        let (_root, paths) = temp_paths();
+        std::fs::write(
+            paths.settings_file(),
+            "[appearance]\ntheme = \"ocean\"\ntranslucent = false\n",
+        )
+        .unwrap();
+        let outcome = Settings::load(&paths);
+        assert_eq!(outcome.warning, None);
+        assert_eq!(outcome.settings.appearance.theme, "ocean");
+    }
+
+    #[test]
     fn appearance_written_before_the_redesign_still_loads() {
         let (_root, paths) = temp_paths();
         std::fs::write(

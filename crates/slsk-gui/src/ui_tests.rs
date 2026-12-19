@@ -571,3 +571,73 @@ fn corners_contrast_and_font_apply_at_once(cx: &mut TestAppContext) {
     assert_eq!(component_font.as_ref(), "Inter");
     assert!(h.shows("main-layout"));
 }
+
+#[gpui::test]
+fn the_top_bar_and_deck_fit_the_narrowest_window(cx: &mut TestAppContext) {
+    use slsk_core::api::{Direction, Transfer, TransferId, TransferState};
+    let mut h = open(cx);
+    h.send(logged_in());
+    h.send(Event::Connection(ConnectionState::Reconnecting {
+        retry_in_secs: 30,
+        reason: "Server closed the connection".into(),
+    }));
+    h.send(Event::TransferUpdated(Transfer {
+        id: TransferId(1),
+        direction: Direction::Download,
+        username: "bob".into(),
+        file: RemoteFile {
+            path: "Music\\A very long album title\\01 A very long track title indeed.flac".into(),
+            size: 100,
+            attributes: FileAttributes::default(),
+        },
+        local_path: "/tmp/a.flac".into(),
+        bytes_done: 40,
+        state: TransferState::InProgress {
+            bytes_per_sec: 2_000_000,
+        },
+    }));
+    h.cx.simulate_resize(gpui::size(px(900.0), px(560.0)));
+    for selector in [
+        "section-tab-Users",
+        "section-tab-Settings",
+        "top-search",
+        "deck-now-moving",
+        "trace-up",
+    ] {
+        h.shows(selector);
+        let bounds = h.cx.debug_bounds(selector).unwrap();
+        assert!(
+            bounds.right() <= px(900.0),
+            "{selector} ends at {:?}",
+            bounds.right()
+        );
+    }
+}
+
+#[gpui::test]
+fn command_k_still_works_after_the_focused_field_goes_away(cx: &mut TestAppContext) {
+    use crate::app::Section;
+    let mut h = open(cx);
+    h.send(logged_in());
+    h.send(Event::PrivateMessage {
+        username: "bob".into(),
+        line: slsk_core::api::ChatLine {
+            username: "bob".into(),
+            text: "hello".into(),
+            time: std::time::SystemTime::now(),
+            incoming: true,
+        },
+    });
+    h.app.update_in(h.cx, |app, window, cx| {
+        app.select_section(Section::Chat, cx);
+        app.ui.active_chat = Some("bob".into());
+        let composer = app.inputs.chat_composer.read(cx).focus_handle(cx);
+        window.focus(&composer, cx);
+    });
+    h.shows("main-layout");
+    h.app
+        .update(h.cx, |app, cx| app.select_section(Section::Transfers, cx));
+    h.shows("main-layout");
+    h.cx.simulate_keystrokes("cmd-k");
+    assert!(h.search_is_focused());
+}

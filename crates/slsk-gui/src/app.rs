@@ -244,7 +244,12 @@ impl SeekApp {
         ));
         apply_to_components(&theme, cx);
 
-        let (inputs, subscriptions) = Inputs::new(window, cx);
+        let (inputs, mut subscriptions) = Inputs::new(window, cx);
+        // When a section switch removes the focused field, the main layout
+        // takes focus back, or its shortcuts would stop working.
+        subscriptions.push(cx.on_focus_lost(window, |app, window, cx| {
+            window.focus(&app.focus_handle, cx);
+        }));
         let event_pump = Self::pump_events(startup.events, window, cx);
         let speed_sampler = Self::sample_speeds_every_second(window, cx);
         let theme_watch = startup

@@ -613,7 +613,7 @@ mod tests {
 
     #[test]
     fn complete_theme_without_upload_derives_one_from_its_accent() {
-        let text = include_str!("../themes/classic.toml").replace("upload = \"#3ba3d4\"\n", "");
+        let text = include_str!("../themes/classic.toml").replace("upload = \"#62b9e2\"\n", "");
         assert!(!text.contains("upload"));
         let theme = parse_theme(Path::new("x.toml"), &text, &[], false).unwrap();
         assert_ne!(theme.palette.upload, theme.palette.accent);
