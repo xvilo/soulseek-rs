@@ -1,13 +1,16 @@
 //! The resolved theme from `slsk-config`, converted into the colours and
 //! sizes GPUI draws with.
 
-use gpui::{App, Hsla, Pixels, Rgba, px};
+use gpui::{App, FontFeatures, Hsla, Pixels, Rgba, SharedString, hsla as gpui_hsla, px};
 use gpui_base::{ReduceMotionPreference, set_reduce_motion_preference};
 use gpui_component::theme::{Theme as ComponentTheme, ThemeMode};
 use slsk_config::resolved::ResolvedTheme;
 use slsk_config::settings::Appearance;
 use slsk_config::theme::Color;
 use slsk_config::theme::ThemeLibrary;
+
+use crate::fonts;
+use crate::model::chat::name_hue;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Colors {
@@ -20,6 +23,7 @@ pub struct Colors {
     pub text_muted: Hsla,
     pub accent: Hsla,
     pub accent_text: Hsla,
+    pub upload: Hsla,
     pub success: Hsla,
     pub warning: Hsla,
     pub danger: Hsla,
@@ -45,6 +49,9 @@ pub struct SeekTheme {
     pub radius: Pixels,
     pub is_dark: bool,
     pub reduce_motion: bool,
+    pub font: SharedString,
+    /// For table cells; the condensed cut of the interface font.
+    pub table_font: SharedString,
 }
 
 const BASE_TEXT: TextSizes = TextSizes {
@@ -84,6 +91,7 @@ impl SeekTheme {
             text_muted: hsla(palette.text_muted),
             accent: hsla(palette.accent),
             accent_text: hsla(palette.accent_text),
+            upload: hsla(palette.upload),
             success: hsla(palette.success),
             warning: hsla(palette.warning),
             danger: hsla(palette.danger),
@@ -91,6 +99,7 @@ impl SeekTheme {
         };
         let scale = resolved.font_scale;
         let spacing = resolved.spacing;
+        let (font, table_font) = fonts::families(&resolved.font);
         Self {
             id: resolved.id.clone(),
             colors,
@@ -104,15 +113,66 @@ impl SeekTheme {
             // Rows grow with the text so a larger font scale never clips them.
             row_height: px(spacing.row_height) * scale,
             gap: px(spacing.gap),
-            radius: px(spacing.unit + 2.0),
+            radius: px(resolved.radius),
             is_dark: colors.background.l < 0.5,
             reduce_motion: resolved.reduce_motion,
+            font: font.into(),
+            table_font: table_font.into(),
         }
+    }
+
+    /// A stable colour per username, readable on every surface a name is
+    /// drawn on.
+    pub fn name_color(&self, name: &str) -> Hsla {
+        self.readable_hue(name_hue(name))
+    }
+
+    /// Starts from a soft tint and moves it toward white on dark themes or
+    /// black on light ones until it reaches AA contrast on all grounds.
+    fn readable_hue(&self, hue: f32) -> Hsla {
+        let c = self.colors;
+        let grounds = [c.background, c.chrome, c.surface, c.selection];
+        let (mut lightness, step) = if self.is_dark {
+            (0.70, 0.02)
+        } else {
+            (0.40, -0.02)
+        };
+        loop {
+            let color = gpui_hsla(hue, 0.55, lightness, 1.0);
+            let readable = grounds.iter().all(|ground| contrast(color, *ground) >= 4.5);
+            if readable || !(0.04..=0.96).contains(&lightness) {
+                return color;
+            }
+            lightness += step;
+        }
+    }
+
+    /// Digits of equal width, so sizes and speeds line up in columns.
+    pub fn tabular_figures() -> FontFeatures {
+        FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
     }
 }
 
 /// gpui-component draws inputs, sliders and switches from its own global
 /// theme, so our colours are copied into it whenever ours change.
+fn luminance(color: Hsla) -> f32 {
+    let rgb = color.to_rgb();
+    let channel = |value: f32| {
+        if value <= 0.039_28 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(rgb.r) + 0.7152 * channel(rgb.g) + 0.0722 * channel(rgb.b)
+}
+
+/// The WCAG contrast ratio, from 1 to 21.
+fn contrast(a: Hsla, b: Hsla) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
 pub fn apply_to_components(theme: &SeekTheme, cx: &mut App) {
     // Every GPUI and gpui-component animation checks this one flag. When the
     // setting is off, the macOS accessibility preference still applies.
@@ -135,6 +195,7 @@ pub fn apply_to_components(theme: &SeekTheme, cx: &mut App) {
     }
     let c = theme.colors;
     ComponentTheme::update(cx, |target| {
+        target.font_family = theme.font.clone();
         target.font_size = theme.text.body;
         target.radius = theme.radius;
         target.radius_lg = theme.radius * 1.5;
@@ -225,6 +286,55 @@ mod tests {
         assert_eq!(large.text.body, px(21.0));
         assert_eq!(large.text.small, normal.text.small * 1.5);
         assert_eq!(large.row_height, normal.row_height * 1.5);
+    }
+
+    #[test]
+    fn corners_and_font_come_from_the_appearance() {
+        use slsk_config::settings::{Corners, Font};
+        let theme = resolve(&Appearance {
+            corners: Corners::Round,
+            font: Font::System,
+            ..Appearance::default()
+        });
+        assert_eq!(theme.radius, px(10.0));
+        assert_eq!(theme.font.as_ref(), fonts::SYSTEM);
+        let bundled = resolve(&Appearance::default());
+        assert_eq!(bundled.font.as_ref(), fonts::SANS);
+        assert_eq!(bundled.table_font.as_ref(), fonts::CONDENSED);
+    }
+
+    #[test]
+    fn name_colours_are_stable() {
+        let theme = resolve(&Appearance::default());
+        assert_eq!(theme.name_color("amy"), theme.name_color("amy"));
+        assert_ne!(theme.name_color("amy"), theme.name_color("bob"));
+    }
+
+    #[test]
+    fn every_name_colour_meets_aa_in_every_builtin_theme() {
+        use slsk_config::settings::Contrast;
+        let mut failures = Vec::new();
+        for id in ["dark", "light", "midnight", "ocean", "classic"] {
+            for level in [Contrast::Soft, Contrast::Standard, Contrast::High] {
+                let theme = resolve(&Appearance {
+                    theme: id.into(),
+                    contrast: level,
+                    ..Appearance::default()
+                });
+                let c = theme.colors;
+                for degrees in (0..360).step_by(5) {
+                    #[allow(clippy::cast_precision_loss, reason = "whole degrees")]
+                    let color = theme.readable_hue(degrees as f32 / 360.0);
+                    for ground in [c.background, c.chrome, c.surface, c.selection] {
+                        let ratio = contrast(color, ground);
+                        if ratio < 4.5 {
+                            failures.push(format!("{id} {level:?} hue {degrees}: {ratio:.2}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]

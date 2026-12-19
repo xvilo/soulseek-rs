@@ -9,7 +9,7 @@ use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 use slsk_core::api::Command;
 
-use super::chat::avatar_with_status;
+use super::chat::presence;
 use super::{empty_state, header, sidebar_body};
 use crate::app::{MenuAction, SeekApp};
 use crate::components::badge::{count_badge, dot};
@@ -43,7 +43,6 @@ pub fn sidebar(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
             let room = name.clone();
             sidebar_item(("room", index), selected, &theme)
                 .on_click(cx.listener(move |app, _, _, cx| app.open_room(&room, cx)))
-                .child(Icon::new(IconName::Hash).size(theme.text.large))
                 .child(
                     div()
                         .flex_1()
@@ -171,7 +170,7 @@ fn room_view(app: &mut SeekApp, room: &str, cx: &mut Context<SeekApp>) -> AnyEle
         return empty_state("Not in this room", "", app);
     };
     let leave_room = room.to_owned();
-    let top = header(format!("# {room}"), app)
+    let top = header(room.to_owned(), app)
         .child(
             div()
                 .text_size(theme.text.small)
@@ -223,7 +222,7 @@ fn room_view(app: &mut SeekApp, room: &str, cx: &mut Context<SeekApp>) -> AnyEle
                         app.open_context_menu(event.position, actions.clone(), cx);
                     }),
                 )
-                .child(avatar_with_status(app, &member.username, &theme))
+                .child(presence(app, &member.username, &theme))
                 .child(div().flex_1().truncate().child(member.username.clone()))
                 .child(dot(color, px(6.0)))
         });
@@ -238,7 +237,7 @@ fn room_view(app: &mut SeekApp, room: &str, cx: &mut Context<SeekApp>) -> AnyEle
             .bg(c.chrome)
             .px(theme.unit * 1.5)
             .child(section_label(
-                &format!("Members — {}", state.members.len()),
+                &format!("Members  {}", state.members.len()),
                 &theme,
             ))
             .children(rows)

@@ -2,8 +2,9 @@ use gpui::{Div, ElementId, InteractiveElement, ParentElement, Stateful, Styled, 
 
 use crate::theme::SeekTheme;
 
-/// A row in the secondary sidebar: muted until hovered, highlighted when
-/// selected.
+/// A row in a list pane: muted until hovered, highlighted when selected.
+/// The selected row also gets an accent bar on its left edge, so it stands
+/// out without relying on the fill colour.
 pub fn sidebar_item(id: impl Into<ElementId>, selected: bool, theme: &SeekTheme) -> Stateful<Div> {
     let c = theme.colors;
     let row = div()
@@ -17,21 +18,24 @@ pub fn sidebar_item(id: impl Into<ElementId>, selected: bool, theme: &SeekTheme)
         .text_size(theme.text.body)
         .cursor_pointer();
     if selected {
-        row.bg(c.selection).text_color(c.text)
+        row.bg(c.selection)
+            .text_color(c.text)
+            .border_l_2()
+            .border_color(c.accent)
     } else {
         row.text_color(c.text_muted)
             .hover(move |style| style.bg(c.surface_hover).text_color(c.text))
     }
 }
 
-/// The small uppercase heading above a group of sidebar rows.
+/// The small heading above a group of rows in a list pane.
 pub fn section_label(text: &str, theme: &SeekTheme) -> Div {
     div()
         .px(theme.unit * 1.5)
         .pt(theme.unit * 2.0)
         .pb(theme.unit)
-        .text_size(theme.text.small * 0.92)
-        .font_weight(gpui::FontWeight::BOLD)
+        .text_size(theme.text.small)
+        .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(theme.colors.text_muted)
-        .child(text.to_uppercase())
+        .child(text.to_owned())
 }

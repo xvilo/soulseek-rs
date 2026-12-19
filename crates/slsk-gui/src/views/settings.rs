@@ -1,5 +1,5 @@
-//! Settings, laid out like Discord's: pages in the sidebar, the page's
-//! controls in the content pane. Every change is saved and applied at once.
+//! Settings: pages in the list pane, the page's controls beside it. Every
+//! change is saved and applied at once.
 
 use std::path::{Path, PathBuf};
 
@@ -11,36 +11,34 @@ use gpui_component::Icon;
 use gpui_component::slider::Slider;
 use gpui_component::switch::Switch;
 use gpui_kit_assets::IconName;
-use slsk_config::settings::{Density, Settings};
+use slsk_config::settings::{Contrast, Corners, Density, Font, Settings};
 use slsk_config::theme::{Color, Theme};
 use slsk_core::api::Command;
 
 use super::{header, sidebar_body};
 use crate::app::{SeekApp, SettingsPage};
-use crate::components::avatar::avatar;
 use crate::components::button::{Variant, button};
-use crate::components::list_item::{section_label, sidebar_item};
+use crate::components::list_item::sidebar_item;
 use crate::components::text_field::labelled_field;
 use crate::model::settings_form::Field;
 use crate::model::status::{connection_label, port_label};
 use crate::platform::{pick_folders, reveal_in_finder};
 use crate::theme::{SeekTheme, hsla};
 
-const ACCENT_PRESETS: [(&str, &str); 9] = [
-    ("Blurple", "#5865f2"),
-    ("Green", "#23a55a"),
-    ("Yellow", "#f0b232"),
-    ("Orange", "#e8590c"),
-    ("Red", "#f23f43"),
-    ("Fuchsia", "#eb459e"),
-    ("Purple", "#9b59b6"),
-    ("Teal", "#1abc9c"),
-    ("Sky", "#3ba5e8"),
+const ACCENT_PRESETS: [(&str, &str); 8] = [
+    ("Amber", "#f2b33d"),
+    ("Tangerine", "#f08a4b"),
+    ("Coral", "#f07a72"),
+    ("Rose", "#ef7fae"),
+    ("Lilac", "#b59cf5"),
+    ("Sky", "#6cb8f0"),
+    ("Teal", "#4fc6b5"),
+    ("Lime", "#a5cf5a"),
 ];
 
 pub fn sidebar(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
     let theme = app.theme.clone();
-    let item = |page: SettingsPage, cx: &mut Context<SeekApp>| {
+    let pages = SettingsPage::ALL.map(|page| {
         sidebar_item(
             ("settings-page", page as usize),
             app.ui.settings_page == page,
@@ -51,42 +49,13 @@ pub fn sidebar(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
             cx.notify();
         }))
         .child(page.title())
-    };
-    let user_pages = [
-        SettingsPage::Account,
-        SettingsPage::Network,
-        SettingsPage::Shares,
-        SettingsPage::Downloads,
-        SettingsPage::Limits,
-    ]
-    .map(|page| item(page, cx));
-    let appearance = item(SettingsPage::Appearance, cx);
-    let log_out = sidebar_item("log-out", false, &theme)
-        .text_color(theme.colors.danger)
-        .on_click(cx.listener(|app, _, _, cx| app.disconnect(cx)))
-        .child(div().flex_1().child("Log Out"))
-        .child(Icon::new(IconName::LogOut).size(theme.text.body));
+    });
     div()
         .flex()
         .flex_col()
         .size_full()
         .child(header("Settings", app))
-        .child(
-            sidebar_body("settings-pages", app)
-                .child(section_label("User settings", &theme))
-                .children(user_pages)
-                .child(section_label("App settings", &theme))
-                .child(appearance)
-                .child(div().h(theme.unit * 2.0))
-                .child(
-                    div()
-                        .h(px(1.0))
-                        .mx(theme.unit * 1.5)
-                        .bg(theme.colors.border),
-                )
-                .child(div().h(theme.unit * 2.0))
-                .child(log_out),
-        )
+        .child(sidebar_body("settings-pages", app).children(pages))
         .into_any_element()
 }
 
@@ -114,12 +83,12 @@ pub fn content(app: &mut SeekApp, window: &mut Window, cx: &mut Context<SeekApp>
                 .gap(theme.gap * 2.0)
                 .max_w(px(740.0))
                 .px(theme.unit * 8.0)
-                .pt(px(60.0))
+                .pt(theme.unit * 8.0)
                 .pb(theme.unit * 10.0)
                 .child(
                     div()
                         .text_size(theme.text.title)
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .child(page.title()),
                 )
                 .child(body),
@@ -138,10 +107,9 @@ fn group(title: &str, theme: &SeekTheme) -> Div {
         .border_color(theme.colors.border)
         .child(
             div()
-                .text_size(theme.text.small)
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme.colors.text_muted)
-                .child(title.to_uppercase()),
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.colors.text)
+                .child(title.to_owned()),
         )
 }
 
@@ -174,7 +142,6 @@ fn account(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .p(theme.unit * 4.0)
         .rounded(theme.radius * 1.5)
         .bg(c.chrome)
-        .child(avatar(&username, px(64.0)))
         .child(
             div()
                 .flex()
@@ -184,13 +151,14 @@ fn account(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
                 .child(
                     div()
                         .text_size(theme.text.large)
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.name_color(&username))
                         .child(username.clone()),
                 )
                 .child(note(connection_label(&app.state.connection), &theme)),
         )
         .child(
-            button("account-log-out", "Log Out", Variant::Danger, &theme)
+            button("account-log-out", "Log out", Variant::Danger, &theme)
                 .on_click(cx.listener(|app, _, _, cx| app.disconnect(cx))),
         );
     let forget = group("Password", &theme)
@@ -515,31 +483,38 @@ fn theme_card(
         |width: f32, color: Color| div().h(px(6.0)).w(px(width)).rounded_full().bg(hsla(color));
     let preview = div()
         .flex()
+        .flex_col()
         .h(px(96.0))
         .rounded(theme.radius)
         .overflow_hidden()
         .border_1()
         .border_color(hsla(p.border))
-        .child(div().w(px(14.0)).h_full().bg(hsla(p.border)))
         .child(
             div()
                 .flex()
-                .flex_col()
+                .items_center()
                 .gap(px(6.0))
-                .w(px(42.0))
-                .h_full()
-                .p(px(6.0))
+                .h(px(16.0))
+                .px(px(6.0))
                 .bg(hsla(p.chrome))
-                .child(line(26.0, p.text_muted))
-                .child(div().h(px(8.0)).rounded(px(3.0)).bg(hsla(p.selection)))
-                .child(line(22.0, p.text_muted)),
+                .child(line(14.0, p.accent))
+                .child(line(18.0, p.text))
+                .child(line(14.0, p.text_muted))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .w(px(34.0))
+                        .h(px(8.0))
+                        .rounded(px(2.0))
+                        .bg(hsla(p.surface)),
+                ),
         )
         .child(
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
-                .gap(px(7.0))
+                .gap(px(6.0))
                 .p(px(8.0))
                 .bg(hsla(p.background))
                 .child(
@@ -547,12 +522,36 @@ fn theme_card(
                         .flex()
                         .gap(px(5.0))
                         .items_center()
-                        .child(div().size(px(14.0)).rounded_full().bg(hsla(p.accent)))
-                        .child(line(40.0, p.text)),
+                        .child(line(60.0, p.text))
+                        .child(
+                            div()
+                                .w(px(18.0))
+                                .h(px(7.0))
+                                .rounded(px(2.0))
+                                .border_1()
+                                .border_color(hsla(p.accent)),
+                        ),
                 )
-                .child(line(70.0, p.text_muted))
-                .child(div().flex_1())
-                .child(div().h(px(14.0)).rounded(px(4.0)).bg(hsla(p.surface))),
+                .child(div().h(px(8.0)).rounded(px(2.0)).bg(hsla(p.selection)))
+                .child(line(50.0, p.text_muted)),
+        )
+        .child(
+            div()
+                .flex()
+                .items_end()
+                .gap(px(1.0))
+                .h(px(14.0))
+                .px(px(6.0))
+                .pb(px(3.0))
+                .bg(hsla(p.chrome))
+                .children(
+                    [3.0, 5.0, 4.0, 7.0, 6.0, 8.0, 5.0]
+                        .map(|h| div().w(px(2.0)).h(px(h)).bg(hsla(p.accent))),
+                )
+                .child(div().w(px(6.0)))
+                .children(
+                    [2.0, 3.0, 2.0, 4.0, 3.0].map(|h| div().w(px(2.0)).h(px(h)).bg(hsla(p.upload))),
+                ),
         );
     let c = theme.colors;
     div()
@@ -650,53 +649,75 @@ fn appearance(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         ))
         .child(div().w(px(180.0)).child(crate::components::text_field::text_field(&app.inputs.accent_hex, &theme)));
 
-    let density = settings.appearance.density;
-    let density_options = [
-        (Density::Compact, "Compact"),
-        (Density::Cozy, "Cozy"),
-        (Density::Roomy, "Roomy"),
-    ]
-    .map(|(option, label)| {
-        let selected = density == option;
-        div()
-            .id(("density", option as usize))
-            .flex_1()
-            .flex()
-            .justify_center()
-            .py(theme.unit * 1.5)
-            .rounded(theme.radius)
-            .cursor_pointer()
-            .bg(if selected {
-                c.accent
-            } else {
-                gpui::transparent_black()
-            })
-            .text_color(if selected {
-                c.accent_text
-            } else {
-                c.text_muted
-            })
-            .hover(move |style| {
-                if selected {
-                    style
-                } else {
-                    style.bg(c.surface_hover)
-                }
-            })
-            .on_click(cx.listener(move |app, _, window, cx| {
-                app.update_settings(|settings| settings.appearance.density = option, window, cx);
-            }))
-            .child(label)
-    });
-    let density_group = group("Density", &theme).child(
-        div()
-            .flex()
-            .gap(px(4.0))
-            .p(px(4.0))
-            .rounded(theme.radius * 1.3)
-            .bg(c.chrome)
-            .children(density_options),
-    );
+    let appearance = &settings.appearance;
+    let contrast_group = group("Contrast", &theme).child(segmented(
+        "contrast",
+        &[
+            (Contrast::Soft, "Soft"),
+            (Contrast::Standard, "Standard"),
+            (Contrast::High, "High"),
+        ],
+        &appearance.contrast,
+        &theme,
+        cx,
+        |settings, value| settings.appearance.contrast = value,
+    ));
+    let corners_group = group("Corners", &theme).child(segmented(
+        "corners",
+        &[
+            (Corners::Square, "Square"),
+            (Corners::Soft, "Soft"),
+            (Corners::Round, "Round"),
+        ],
+        &appearance.corners,
+        &theme,
+        cx,
+        |settings, value| settings.appearance.corners = value,
+    ));
+    let density_group = group("Density", &theme).child(segmented(
+        "density",
+        &[
+            (Density::Compact, "Compact"),
+            (Density::Cozy, "Cozy"),
+            (Density::Roomy, "Roomy"),
+        ],
+        &appearance.density,
+        &theme,
+        cx,
+        |settings, value| settings.appearance.density = value,
+    ));
+    let custom_font = match &appearance.font {
+        Font::Custom(name) => Font::Custom(name.clone()),
+        _ => Font::Custom(String::new()),
+    };
+    let font_group = group("Font", &theme)
+        .child(segmented(
+            "font",
+            &[
+                (Font::Bundled, "IBM Plex Sans"),
+                (Font::System, "System"),
+                (custom_font, "Other"),
+            ],
+            &appearance.font,
+            &theme,
+            cx,
+            |settings, value| settings.appearance.font = value,
+        ))
+        .when(matches!(appearance.font, Font::Custom(_)), |group| {
+            group
+                .child(note(
+                    "Type the name of a font installed on this computer and press Enter.",
+                    &theme,
+                ))
+                .child(
+                    div()
+                        .w(px(240.0))
+                        .child(crate::components::text_field::text_field(
+                            &app.inputs.custom_font,
+                            &theme,
+                        )),
+                )
+        });
 
     let scale = settings.appearance.font_scale;
     let text_group = group("Text size", &theme)
@@ -722,14 +743,14 @@ fn appearance(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
                 .bg(c.chrome)
                 .flex()
                 .gap(theme.unit * 2.0)
-                .child(avatar("seek", theme.text.body * 2.8))
+                .child(div().text_color(c.text_muted).child("21:04"))
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child("seek"))
-                        .child("This is how messages and lists look at this size."),
-                ),
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c.accent)
+                        .child("seek"),
+                )
+                .child("This is how messages and lists look at this size."),
         );
 
     let motion_group = group("Motion", &theme).child(switch_row(
@@ -748,8 +769,62 @@ fn appearance(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .gap(theme.gap * 2.0)
         .child(theme_group)
         .child(accent_group)
+        .child(contrast_group)
+        .child(corners_group)
+        .child(font_group)
         .child(density_group)
         .child(text_group)
         .child(motion_group)
         .into_any_element()
+}
+
+/// A row of mutually exclusive choices. The chosen one is filled with the
+/// accent and drawn bold, so it reads without colour too.
+fn segmented<T: Clone + PartialEq + 'static>(
+    id: &'static str,
+    options: &[(T, &'static str)],
+    current: &T,
+    theme: &SeekTheme,
+    cx: &mut Context<SeekApp>,
+    edit: impl Fn(&mut Settings, T) + Clone + 'static,
+) -> impl IntoElement {
+    let c = theme.colors;
+    let same_kind = |a: &T, b: &T| a == b || std::mem::discriminant(a) == std::mem::discriminant(b);
+    let segments = options.iter().enumerate().map(|(index, (value, label))| {
+        let selected = same_kind(value, current);
+        let value = value.clone();
+        let edit = edit.clone();
+        div()
+            .id((id, index))
+            .flex_1()
+            .flex()
+            .justify_center()
+            .py(theme.unit * 1.5)
+            .rounded(theme.radius)
+            .cursor_pointer()
+            .when(selected, |segment| {
+                segment
+                    .bg(c.accent)
+                    .text_color(c.accent_text)
+                    .font_weight(FontWeight::SEMIBOLD)
+            })
+            .when(!selected, |segment| {
+                segment
+                    .text_color(c.text_muted)
+                    .hover(move |style| style.bg(c.surface_hover).text_color(c.text))
+            })
+            .on_click(cx.listener(move |app, _, window, cx| {
+                let value = value.clone();
+                let edit = edit.clone();
+                app.update_settings(|settings| edit(settings, value), window, cx);
+            }))
+            .child(*label)
+    });
+    div()
+        .flex()
+        .gap(px(4.0))
+        .p(px(4.0))
+        .rounded(theme.radius * 1.3)
+        .bg(c.chrome)
+        .children(segments)
 }

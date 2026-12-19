@@ -66,6 +66,33 @@ pub fn total_speeds(transfers: &BTreeMap<TransferId, Transfer>) -> TotalSpeeds {
     totals
 }
 
+/// The running transfer the deck names: the fastest one, plus how many
+/// others are running.
+pub fn leading_transfer(transfers: &BTreeMap<TransferId, Transfer>) -> Option<(&Transfer, usize)> {
+    let running: Vec<&Transfer> = transfers
+        .values()
+        .filter(|t| matches!(t.state, TransferState::InProgress { .. }))
+        .collect();
+    let leader = running.iter().max_by_key(|t| speed_of(&t.state)).copied()?;
+    Some((leader, running.len() - 1))
+}
+
+/// Bar heights from 0.0 to 1.0 for the newest `count` samples, scaled to
+/// `peak`, with empty bars on the left until a minute has passed.
+#[allow(clippy::cast_precision_loss, reason = "bar heights need no precision")]
+pub fn trace_heights(samples: &[u64], peak: u64, count: usize) -> Vec<f32> {
+    let recent = &samples[samples.len().saturating_sub(count)..];
+    let mut heights = vec![0.0; count - recent.len()];
+    heights.extend(recent.iter().map(|&sample| {
+        if peak == 0 {
+            0.0
+        } else {
+            (sample as f32 / peak as f32).min(1.0)
+        }
+    }));
+    heights
+}
+
 /// From 0.0 to 1.0. A zero-byte file counts as done once completed.
 #[allow(
     clippy::cast_precision_loss,
@@ -193,6 +220,37 @@ mod tests {
                 upload: 3
             }
         );
+    }
+
+    #[test]
+    fn the_fastest_running_transfer_leads_the_deck() {
+        let running = |speed| TransferState::InProgress {
+            bytes_per_sec: speed,
+        };
+        let transfers = map(vec![
+            transfer(1, "a", Direction::Download, running(5)),
+            transfer(2, "b", Direction::Upload, running(9)),
+            transfer(3, "c", Direction::Download, TransferState::Paused),
+            transfer(4, "d", Direction::Download, running(1)),
+        ]);
+        let (leader, others) = leading_transfer(&transfers).unwrap();
+        assert_eq!(leader.id, TransferId(2));
+        assert_eq!(others, 2);
+        let idle = map(vec![transfer(
+            1,
+            "a",
+            Direction::Download,
+            TransferState::Paused,
+        )]);
+        assert!(leading_transfer(&idle).is_none());
+    }
+
+    #[test]
+    fn trace_bars_are_scaled_to_the_peak_and_padded_on_the_left() {
+        assert_eq!(trace_heights(&[], 10, 3), [0.0, 0.0, 0.0]);
+        assert_eq!(trace_heights(&[5, 10], 10, 3), [0.0, 0.5, 1.0]);
+        assert_eq!(trace_heights(&[1, 2, 3, 4], 0, 2), [0.0, 0.0]);
+        assert_eq!(trace_heights(&[20], 10, 1), [1.0]);
     }
 
     #[test]

@@ -47,7 +47,6 @@ pub struct ResolvedTheme {
     /// Corner radius in logical pixels.
     pub radius: f32,
     pub font: Font,
-    pub translucent: bool,
     pub terminal: Terminal,
 }
 
@@ -118,7 +117,6 @@ impl ResolvedTheme {
             reduce_motion: appearance.reduce_motion,
             radius: appearance.corners.radius(),
             font: appearance.font.clone(),
-            translucent: appearance.translucent,
             terminal: appearance.terminal,
         }
     }
@@ -241,6 +239,7 @@ mod tests {
     #[test]
     fn every_builtin_theme_meets_aa_contrast() {
         let library = library();
+        let mut failures = Vec::new();
         for theme in library.themes() {
             for contrast in CONTRASTS {
                 let p = resolve(&theme.id, contrast).palette;
@@ -253,17 +252,30 @@ mod tests {
                 ];
                 for (ground, color) in grounds {
                     let ratio = p.text.contrast(color);
-                    assert!(ratio >= 4.5, "{case}: text on {ground} is {ratio:.2}");
+                    if ratio < 4.5 {
+                        failures.push(format!("{case}: text on {ground} is {ratio:.2}"));
+                    }
                 }
                 for (ground, color) in &grounds[..3] {
                     let ratio = p.text_muted.contrast(*color);
-                    assert!(ratio >= 4.5, "{case}: muted on {ground} is {ratio:.2}");
+                    if ratio < 4.5 {
+                        failures.push(format!("{case}: muted on {ground} is {ratio:.2}"));
+                    }
                 }
                 let ratio = p.accent_text.contrast(p.accent);
-                assert!(ratio >= 4.5, "{case}: accent text is {ratio:.2}");
+                if ratio < 4.5 {
+                    failures.push(format!("{case}: accent text is {ratio:.2}"));
+                }
+                // Both also colour text: the brand, lossless chips, speeds.
+                for (name, color) in [("accent", p.accent), ("upload", p.upload)] {
+                    for (ground, back) in &grounds[..3] {
+                        let ratio = color.contrast(*back);
+                        if ratio < 4.5 {
+                            failures.push(format!("{case}: {name} text on {ground} is {ratio:.2}"));
+                        }
+                    }
+                }
                 let marks = [
-                    ("accent", p.accent),
-                    ("upload", p.upload),
                     ("success", p.success),
                     ("warning", p.warning),
                     ("danger", p.danger),
@@ -271,11 +283,14 @@ mod tests {
                 for (name, color) in marks {
                     for (ground, back) in &grounds[..3] {
                         let ratio = color.contrast(*back);
-                        assert!(ratio >= 3.0, "{case}: {name} on {ground} is {ratio:.2}");
+                        if ratio < 3.0 {
+                            failures.push(format!("{case}: {name} on {ground} is {ratio:.2}"));
+                        }
                     }
                 }
             }
         }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     /// The terminal app tells panes and the selected row apart by these
@@ -345,12 +360,10 @@ mod tests {
     fn font_and_terminal_options_are_carried_over() {
         let appearance = Appearance {
             font: Font::Custom("Inter".into()),
-            translucent: true,
             ..Appearance::default()
         };
         let resolved = ResolvedTheme::resolve(&library(), &appearance);
         assert_eq!(resolved.font, Font::Custom("Inter".into()));
-        assert!(resolved.translucent);
         assert_eq!(resolved.terminal, Terminal::default());
     }
 

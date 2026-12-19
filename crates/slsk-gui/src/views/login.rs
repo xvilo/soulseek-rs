@@ -14,7 +14,7 @@ use slsk_core::api::ConnectionState;
 use crate::app::SeekApp;
 use crate::components::badge::dot;
 use crate::components::button::{Variant, button};
-use crate::components::status_bar::tone_color;
+use crate::components::deck::tone_color;
 use crate::components::text_field::text_field;
 use crate::model::status::{connection_label, connection_tone};
 
@@ -143,9 +143,9 @@ fn field(
         .child(
             div()
                 .text_size(theme.text.small)
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.colors.text_muted)
-                .child(label.to_uppercase()),
+                .child(label.to_owned()),
         )
         .child(input)
 }

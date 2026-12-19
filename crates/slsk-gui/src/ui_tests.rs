@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{Entity, TestAppContext, VisualTestContext, px};
+use gpui::{Entity, Focusable, TestAppContext, VisualTestContext, px};
 use gpui_component::theme::{Theme as ComponentTheme, ThemeMode};
 use slsk_config::credentials::{CredentialStore, MemoryStore};
 use slsk_config::settings::Settings;
@@ -434,4 +434,210 @@ fn the_keychain_is_read_once_per_username(cx: &mut TestAppContext) {
         credentials.reads.load(std::sync::atomic::Ordering::SeqCst),
         2
     );
+}
+
+impl Harness<'_> {
+    fn click(&mut self, selector: &'static str) {
+        self.cx.update(|window, _| window.refresh());
+        self.cx.run_until_parked();
+        let bounds = self
+            .cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is not on screen"));
+        self.cx
+            .simulate_click(bounds.center(), gpui::Modifiers::none());
+        self.cx.run_until_parked();
+    }
+
+    fn section(&mut self) -> crate::app::Section {
+        self.app.read_with(self.cx, |app, _| app.ui.section)
+    }
+
+    fn search_is_focused(&mut self) -> bool {
+        let app = self.app.clone();
+        self.cx.update(|window, cx| {
+            app.read(cx)
+                .inputs
+                .search_query
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        })
+    }
+}
+
+#[gpui::test]
+fn the_top_bar_switches_sections(cx: &mut TestAppContext) {
+    use crate::app::Section;
+    let mut h = open(cx);
+    h.send(logged_in());
+    assert!(h.shows("top-bar"));
+    assert!(!h.shows("rail"));
+    h.click("section-tab-Transfers");
+    assert_eq!(h.section(), Section::Transfers);
+    h.click("section-tab-Rooms");
+    assert_eq!(h.section(), Section::Rooms);
+    h.click("section-tab-Settings");
+    assert_eq!(h.section(), Section::Settings);
+}
+
+#[gpui::test]
+fn command_k_and_slash_put_the_cursor_in_search(cx: &mut TestAppContext) {
+    use crate::app::Section;
+    let mut h = open(cx);
+    h.send(logged_in());
+    h.click("section-tab-Transfers");
+    assert!(!h.search_is_focused());
+    h.cx.simulate_keystrokes("cmd-k");
+    assert!(h.search_is_focused());
+
+    h.app.update_in(h.cx, |app, window, cx| {
+        window.focus(&app.focus_handle, cx);
+    });
+    assert!(!h.search_is_focused());
+    h.cx.simulate_keystrokes("/");
+    assert!(h.search_is_focused());
+    assert_eq!(h.section(), Section::Transfers, "focusing search stays put");
+
+    // Inside the field, `/` is text, not a shortcut.
+    h.cx.simulate_input("ac/dc");
+    let text = h.app.read_with(h.cx, |app, cx| {
+        app.inputs.search_query.read(cx).value().to_string()
+    });
+    assert_eq!(text, "ac/dc");
+}
+
+#[gpui::test]
+fn the_deck_shows_speeds_and_the_leading_transfer(cx: &mut TestAppContext) {
+    use crate::app::Section;
+    use slsk_core::api::{Direction, Transfer, TransferId, TransferState};
+    let mut h = open(cx);
+    h.send(logged_in());
+    assert!(h.shows("deck"));
+    assert!(h.shows("trace-down"));
+    assert!(h.shows("trace-up"));
+    assert!(!h.shows("status-bar"));
+    h.send(Event::TransferUpdated(Transfer {
+        id: TransferId(7),
+        direction: Direction::Download,
+        username: "bob".into(),
+        file: RemoteFile {
+            path: "Music\\Album\\01 Intro.flac".into(),
+            size: 100,
+            attributes: FileAttributes::default(),
+        },
+        local_path: "/tmp/01 Intro.flac".into(),
+        bytes_done: 40,
+        state: TransferState::InProgress {
+            bytes_per_sec: 4096,
+        },
+    }));
+    h.app.update(h.cx, SeekApp::sample_speeds);
+    let downloads = h.app.read_with(h.cx, |app, _| app.throughput.downloads());
+    assert_eq!(downloads, [4096]);
+    h.click("deck-now-moving");
+    assert_eq!(h.section(), Section::Transfers);
+}
+
+#[gpui::test]
+fn corners_contrast_and_font_apply_at_once(cx: &mut TestAppContext) {
+    use slsk_config::settings::{Contrast, Corners, Font};
+    let mut h = open(cx);
+    h.send(logged_in());
+    let before = h.app.read_with(h.cx, |app, _| app.theme.colors.surface);
+    h.app.update_in(h.cx, |app, window, cx| {
+        app.update_settings(
+            |settings| {
+                settings.appearance.corners = Corners::Square;
+                settings.appearance.contrast = Contrast::High;
+                settings.appearance.font = Font::Custom("Inter".into());
+            },
+            window,
+            cx,
+        );
+    });
+    let (radius, surface, font) = h.app.read_with(h.cx, |app, _| {
+        (
+            app.theme.radius,
+            app.theme.colors.surface,
+            app.theme.font.clone(),
+        )
+    });
+    assert_eq!(radius, px(2.0));
+    assert_ne!(surface, before);
+    assert_eq!(font.as_ref(), "Inter");
+    let component_font =
+        h.cx.update(|_, cx| ComponentTheme::global(cx).font_family.clone());
+    assert_eq!(component_font.as_ref(), "Inter");
+    assert!(h.shows("main-layout"));
+}
+
+#[gpui::test]
+fn the_top_bar_and_deck_fit_the_narrowest_window(cx: &mut TestAppContext) {
+    use slsk_core::api::{Direction, Transfer, TransferId, TransferState};
+    let mut h = open(cx);
+    h.send(logged_in());
+    h.send(Event::Connection(ConnectionState::Reconnecting {
+        retry_in_secs: 30,
+        reason: "Server closed the connection".into(),
+    }));
+    h.send(Event::TransferUpdated(Transfer {
+        id: TransferId(1),
+        direction: Direction::Download,
+        username: "bob".into(),
+        file: RemoteFile {
+            path: "Music\\A very long album title\\01 A very long track title indeed.flac".into(),
+            size: 100,
+            attributes: FileAttributes::default(),
+        },
+        local_path: "/tmp/a.flac".into(),
+        bytes_done: 40,
+        state: TransferState::InProgress {
+            bytes_per_sec: 2_000_000,
+        },
+    }));
+    h.cx.simulate_resize(gpui::size(px(900.0), px(560.0)));
+    for selector in [
+        "section-tab-Users",
+        "section-tab-Settings",
+        "top-search",
+        "deck-now-moving",
+        "trace-up",
+    ] {
+        h.shows(selector);
+        let bounds = h.cx.debug_bounds(selector).unwrap();
+        assert!(
+            bounds.right() <= px(900.0),
+            "{selector} ends at {:?}",
+            bounds.right()
+        );
+    }
+}
+
+#[gpui::test]
+fn command_k_still_works_after_the_focused_field_goes_away(cx: &mut TestAppContext) {
+    use crate::app::Section;
+    let mut h = open(cx);
+    h.send(logged_in());
+    h.send(Event::PrivateMessage {
+        username: "bob".into(),
+        line: slsk_core::api::ChatLine {
+            username: "bob".into(),
+            text: "hello".into(),
+            time: std::time::SystemTime::now(),
+            incoming: true,
+        },
+    });
+    h.app.update_in(h.cx, |app, window, cx| {
+        app.select_section(Section::Chat, cx);
+        app.ui.active_chat = Some("bob".into());
+        let composer = app.inputs.chat_composer.read(cx).focus_handle(cx);
+        window.focus(&composer, cx);
+    });
+    h.shows("main-layout");
+    h.app
+        .update(h.cx, |app, cx| app.select_section(Section::Transfers, cx));
+    h.shows("main-layout");
+    h.cx.simulate_keystrokes("cmd-k");
+    assert!(h.search_is_focused());
 }

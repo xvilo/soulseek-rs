@@ -6,9 +6,11 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use std::time::Duration;
+
 use gpui::{
-    AppContext, Context, Entity, IntoElement, Pixels, Point, Render, ScrollHandle, Subscription,
-    Task, Window,
+    AppContext, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels, Point, Render,
+    ScrollHandle, Subscription, Task, Window,
 };
 use slsk_config::credentials::CredentialStore;
 use slsk_config::resolved::ResolvedTheme;
@@ -19,6 +21,7 @@ use slsk_core::api::{
     Command, ConnectionState, Direction, Event, NoticeLevel, RemoteFile, SearchId,
 };
 use slsk_core::state::AppState;
+use slsk_core::throughput::{Speeds, ThroughputHistory};
 use slsk_core::{Client, EventReceiver};
 
 use crate::inputs::Inputs;
@@ -79,17 +82,17 @@ pub enum SettingsPage {
 
 impl SettingsPage {
     pub const ALL: [Self; 6] = [
-        Self::Account,
-        Self::Network,
         Self::Shares,
         Self::Downloads,
+        Self::Network,
         Self::Limits,
         Self::Appearance,
+        Self::Account,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Account => "My Account",
+            Self::Account => "Account",
             Self::Network => "Network",
             Self::Shares => "Shares",
             Self::Downloads => "Downloads",
@@ -219,14 +222,21 @@ pub struct SeekApp {
     pub ui: UiState,
     pub inputs: Inputs,
     pub chat_scroll: ScrollHandle,
+    pub throughput: ThroughputHistory,
+    /// Held by the main layout so its shortcuts work before anything
+    /// inside it has been clicked.
+    pub focus_handle: FocusHandle,
     themes_dir: PathBuf,
     _event_pump: Task<()>,
+    _speed_sampler: Task<()>,
     _theme_watch: Option<(notify::RecommendedWatcher, Task<()>)>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SeekApp {
     pub fn new(startup: Startup, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::fonts::register(cx);
+        crate::actions::bind_keys(cx);
         let (library, theme_errors) = ThemeLibrary::load(&startup.themes_dir);
         let theme = SeekTheme::from_resolved(&ResolvedTheme::resolve(
             &library,
@@ -234,8 +244,14 @@ impl SeekApp {
         ));
         apply_to_components(&theme, cx);
 
-        let (inputs, subscriptions) = Inputs::new(window, cx);
+        let (inputs, mut subscriptions) = Inputs::new(window, cx);
+        // When a section switch removes the focused field, the main layout
+        // takes focus back, or its shortcuts would stop working.
+        subscriptions.push(cx.on_focus_lost(window, |app, window, cx| {
+            window.focus(&app.focus_handle, cx);
+        }));
         let event_pump = Self::pump_events(startup.events, window, cx);
+        let speed_sampler = Self::sample_speeds_every_second(window, cx);
         let theme_watch = startup
             .watch_themes
             .then(|| Self::watch_theme_files(&startup.themes_dir, window, cx))
@@ -252,8 +268,11 @@ impl SeekApp {
             ui: UiState::default(),
             inputs,
             chat_scroll: ScrollHandle::new(),
+            throughput: ThroughputHistory::default(),
+            focus_handle: cx.focus_handle(),
             themes_dir: startup.themes_dir,
             _event_pump: event_pump,
+            _speed_sampler: speed_sampler,
             _theme_watch: theme_watch,
             _subscriptions: subscriptions,
         };
@@ -288,6 +307,29 @@ impl SeekApp {
                 }
             }
         })
+    }
+
+    fn sample_speeds_every_second(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if this.update(cx, SeekApp::sample_speeds).is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
+    pub fn sample_speeds(&mut self, cx: &mut Context<Self>) {
+        self.throughput.record(Speeds::of(&self.state.transfers));
+        cx.notify();
+    }
+
+    /// Puts the cursor in the search field in the top bar.
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.inputs.search_query.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
     }
 
     fn watch_theme_files(
@@ -350,6 +392,7 @@ impl SeekApp {
             Event::Connection(ConnectionState::LoggedIn { username, .. }) if !was_logged_in => {
                 self.ui.has_logged_in = true;
                 self.remember_login(username);
+                window.focus(&self.focus_handle, cx);
             }
             Event::PrivateMessage { username, .. } => {
                 if self.ui.section == Section::Chat

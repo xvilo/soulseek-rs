@@ -83,16 +83,16 @@ Other peers connect to you on the listening port, TCP 2234 unless you change it 
 
 The macOS firewall, if you've turned it on in System Settings, asks whether the app may accept incoming connections the first time it listens. Allow it.
 
-Your router has to forward the port to your Mac. Seek asks the router to do that through UPnP or NAT-PMP when it starts. To turn this off, use "Port mapping (UPnP / NAT-PMP)" in the terminal app's Settings or "Open the port on my router" in the desktop app's. The status bar shows the result:
+Your router has to forward the port to your Mac. Seek asks the router to do that through UPnP or NAT-PMP when it starts. To turn this off, use "Port mapping (UPnP / NAT-PMP)" in the terminal app's Settings or "Open the port on my router" in the desktop app's. The deck, the strip along the bottom of both apps, shows the result:
 
 | Terminal app | Desktop app | Meaning |
 |---|---|---|
-| Port 2234 | Port: checking | Asking the router |
-| Port 2234 open | Port 2234 open | Port forwarded |
-| Port 2234 not mapped | Port not confirmed | Port mapping off |
-| Port 2234 closed | Port closed: REASON | Couldn't listen, or the router didn't map the port |
+| :2234 | Port: checking | Asking the router |
+| :2234 open | Port 2234 open | Port forwarded |
+| :2234 not mapped | Port not confirmed | Port mapping off |
+| :2234 closed | Port closed: REASON | Couldn't listen, or the router didn't map the port |
 
-If your router doesn't support either protocol, forward TCP port 2234 to your Mac in the router's settings. Then turn port mapping off, or the status bar keeps reporting the port as closed.
+If your router doesn't support either protocol, forward TCP port 2234 to your Mac in the router's settings. Then turn port mapping off, or the deck keeps reporting the port as closed.
 
 Without a reachable port you can still search, and download from peers whose port is reachable. Two peers that both can't be reached never connect. A peer [connects directly and at the same time asks the server to have the other side connect back](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#modern-peer-connection-message-order), and between two closed ports both attempts fail.
 
@@ -102,7 +102,7 @@ Peers can browse your shares and download from them, and Seek answers other peer
 
 In the terminal app, press F7 for Settings, select "Add a folder…" under Shares, press Enter, type the folder's path and press Enter again. `~` works for your home folder. In the desktop app, open Settings and click "Add folders…" under Shared folders to pick one or more folders.
 
-Seek scans the folders straight away. When the scan finishes, the status bar shows how many folders and files you share. Seek scans again at every start, and keeps the last scan in `~/Library/Caches/org.soulseek-rs.Seek/shares.cache` so it can answer searches while the new scan runs. If a shared folder is on a disk that isn't plugged in, Seek warns you and leaves the folder out until it's back.
+Seek scans the folders straight away. When the scan finishes, the deck shows how many files you share. The terminal app shows it when the window is at least 120 columns wide. Seek scans again at every start, and keeps the last scan in `~/Library/Caches/org.soulseek-rs.Seek/shares.cache` so it can answer searches while the new scan runs. If a shared folder is on a disk that isn't plugged in, Seek warns you and leaves the folder out until it's back.
 
 ## Where downloads go
 
@@ -137,6 +137,10 @@ Seek is already running. Switch to the open window, or quit it first.
 ```
 
 A second desktop app says so in a small window with an OK button. The demo doesn't take part in this check.
+
+## Keys in the desktop app
+
+Click a tab in the top bar to switch section, or the gear at its right end for Settings. Press ⌘K, or `/` when you aren't typing in a field, to put the cursor in the search field at the top; it works from every section. Click the transfer named at the right end of the deck to open Transfers.
 
 ## Keys in the terminal app
 

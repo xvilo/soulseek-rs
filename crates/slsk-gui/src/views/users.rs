@@ -9,7 +9,7 @@ use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 use slsk_core::api::Command;
 
-use super::chat::avatar_with_status;
+use super::chat::presence;
 use super::{empty_state, header, sidebar_body};
 use crate::app::{SeekApp, UsersTab};
 use crate::components::button::{Variant, button, icon_button};
@@ -157,13 +157,17 @@ pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
                 .px(theme.unit * 2.0)
                 .rounded(theme.radius)
                 .hover(move |style| style.bg(c.surface_hover.opacity(0.6)))
-                .child(avatar_with_status(app, &username, &theme))
+                .child(presence(app, &username, &theme))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .flex_1()
-                        .child(username.clone())
+                        .child(
+                            div()
+                                .text_color(theme.name_color(&username))
+                                .child(username.clone()),
+                        )
                         .child(
                             div()
                                 .text_size(theme.text.small)

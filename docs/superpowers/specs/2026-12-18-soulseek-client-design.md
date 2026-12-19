@@ -157,6 +157,7 @@ The README is a short what/why/how with links into `docs/`.
 - **Transfer tests use a fake server and scripted fake peers** (`crates/slsk-core/tests/support/fake_peer.rs`) instead of two full in-process clients. A fake peer can send exactly the bytes a test needs, including broken ones. The real-network check under Verification covers two real clients.
 - **The repo has a GitHub remote** (`github.com/xvilo/soulseek-rs`), and `main` is pushed to it.
 - **Real-server testing has started.** Seek logs in to the real server. Transfers with resume, folder downloads, upload slots and queue caps, speed limits, rejoining rooms after a login, and the limits that guard against hostile peers pass tests against the fakes, and are still being tried against real peers.
+- **The look moved away from Discord.** Both apps now have a top bar with the section tabs and a search field, full-width content, and a deck along the bottom with live speed traces in place of the status bar. The rail, avatars and `#` room names are gone. The themes were retuned (Deck and Sleeve), the old colours stay as the Classic theme, and appearance gained contrast, corner and font settings, plus colour, border and character settings for the terminal. See [Theming](../../theming.md).
 
 ## Left to the builder
 

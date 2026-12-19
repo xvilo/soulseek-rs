@@ -157,8 +157,6 @@ pub struct Appearance {
     pub contrast: Contrast,
     pub corners: Corners,
     pub font: Font,
-    /// Lets the desktop behind show through the top bar and deck (macOS).
-    pub translucent: bool,
     pub terminal: Terminal,
 }
 
@@ -173,7 +171,6 @@ impl Default for Appearance {
             contrast: Contrast::Standard,
             corners: Corners::Soft,
             font: Font::Bundled,
-            translucent: false,
             terminal: Terminal::default(),
         }
     }
@@ -374,6 +371,19 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_translucent_option_is_ignored() {
+        let (_root, paths) = temp_paths();
+        std::fs::write(
+            paths.settings_file(),
+            "[appearance]\ntheme = \"ocean\"\ntranslucent = false\n",
+        )
+        .unwrap();
+        let outcome = Settings::load(&paths);
+        assert_eq!(outcome.warning, None);
+        assert_eq!(outcome.settings.appearance.theme, "ocean");
+    }
+
+    #[test]
     fn appearance_written_before_the_redesign_still_loads() {
         let (_root, paths) = temp_paths();
         std::fs::write(
@@ -394,12 +404,11 @@ mod tests {
 
     #[test]
     fn new_appearance_options_parse() {
-        let text = "theme = \"dark\"\ncontrast = \"high\"\ncorners = \"round\"\nfont = { custom = \"Inter\" }\ntranslucent = true\n[terminal]\ncolors = \"256\"\nborders = \"boxes\"\nglyphs = \"ascii\"\n";
+        let text = "theme = \"dark\"\ncontrast = \"high\"\ncorners = \"round\"\nfont = { custom = \"Inter\" }\n[terminal]\ncolors = \"256\"\nborders = \"boxes\"\nglyphs = \"ascii\"\n";
         let appearance: Appearance = toml::from_str(text).unwrap();
         assert_eq!(appearance.contrast, Contrast::High);
         assert_eq!(appearance.corners, Corners::Round);
         assert_eq!(appearance.font, Font::Custom("Inter".into()));
-        assert!(appearance.translucent);
         assert_eq!(
             appearance.terminal,
             Terminal {

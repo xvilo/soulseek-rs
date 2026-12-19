@@ -4,6 +4,7 @@ use std::time::SystemTime;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use slsk_core::api::{QualityTier, RemoteFile};
 use slsk_proto::types::FileAttributes;
 
 const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
@@ -60,6 +61,33 @@ pub fn quality(attributes: &FileAttributes) -> String {
     parts.join(" · ")
 }
 
+/// The short label in a result's quality chip: the format and its depth
+/// for lossless files, the bitrate for lossy ones.
+pub fn quality_chip(file: &RemoteFile) -> String {
+    let extension = file
+        .path
+        .rsplit_once('.')
+        .map_or_else(String::new, |(_, extension)| extension.to_uppercase());
+    let attributes = &file.attributes;
+    match file.quality_tier() {
+        QualityTier::Lossless => match (attributes.bit_depth, attributes.sample_rate) {
+            (Some(depth), Some(rate)) => {
+                format!("{extension} {depth}/{}", f64::from(rate) / 1000.0)
+            }
+            _ => extension,
+        },
+        QualityTier::High | QualityTier::Low => {
+            let bitrate = attributes.bitrate.unwrap_or_default();
+            if attributes.vbr == Some(true) {
+                format!("{bitrate} VBR")
+            } else {
+                bitrate.to_string()
+            }
+        }
+        QualityTier::Unknown => extension,
+    }
+}
+
 pub fn clock(time: SystemTime, zone: &TimeZone) -> String {
     Timestamp::try_from(time).map_or_else(
         |_| String::new(),
@@ -75,6 +103,40 @@ pub fn clock(time: SystemTime, zone: &TimeZone) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quality_chips_name_the_format_or_the_bitrate() {
+        let file = |path: &str, attributes| RemoteFile {
+            path: path.into(),
+            size: 1,
+            attributes,
+        };
+        let hires = FileAttributes {
+            bit_depth: Some(24),
+            sample_rate: Some(96_000),
+            ..FileAttributes::default()
+        };
+        let vbr = FileAttributes {
+            bitrate: Some(245),
+            vbr: Some(true),
+            ..FileAttributes::default()
+        };
+        let cbr = FileAttributes {
+            bitrate: Some(128),
+            ..FileAttributes::default()
+        };
+        assert_eq!(quality_chip(&file("a.flac", hires)), "FLAC 24/96");
+        assert_eq!(
+            quality_chip(&file("a.flac", FileAttributes::default())),
+            "FLAC"
+        );
+        assert_eq!(quality_chip(&file("a.mp3", vbr)), "245 VBR");
+        assert_eq!(quality_chip(&file("a.mp3", cbr)), "128");
+        assert_eq!(
+            quality_chip(&file("a.ogg", FileAttributes::default())),
+            "OGG"
+        );
+    }
 
     #[test]
     fn sizes_use_binary_units_with_one_decimal() {

@@ -13,7 +13,6 @@ use slsk_proto::types::SharedFolder;
 
 use super::{empty_state, header, sidebar_body};
 use crate::app::{MenuAction, SeekApp};
-use crate::components::avatar::avatar;
 use crate::components::button::{Variant, button, icon_button};
 use crate::components::list_item::{section_label, sidebar_item};
 use crate::components::text_field::text_field;
@@ -37,8 +36,13 @@ pub fn sidebar(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
             let name = username.clone();
             sidebar_item(("browse-user", index), selected, &theme)
                 .on_click(cx.listener(move |app, _, _, cx| app.browse_user(&name, cx)))
-                .child(avatar(username, theme.row_height * 0.7))
-                .child(div().flex_1().truncate().child(username.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .text_color(theme.name_color(username))
+                        .child(username.clone()),
+                )
                 .child(div().text_size(theme.text.small).child(note))
         });
     div()
