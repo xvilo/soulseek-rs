@@ -139,9 +139,17 @@
           },
           "appearance": {
             "accent": null,
+            "contrast": "standard",
+            "corners": "soft",
             "density": "cozy",
+            "font": "bundled",
             "font_scale": 1.0,
             "reduce_motion": false,
+            "terminal": {
+              "borders": "rules",
+              "colors": "auto",
+              "glyphs": "unicode"
+            },
             "theme": "dark"
           },
           "chat": {

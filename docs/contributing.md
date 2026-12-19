@@ -10,6 +10,14 @@ cargo test --workspace
 
 The Rust version is pinned in `rust-toolchain.toml`. `rustup` installs it on the first `cargo` command in the repo.
 
+Changing a type the engine sends to the apps (in `api.rs`, `state.rs`, `remote/`, the settings, or the shared protocol types) also changes the web UI's TypeScript types. Give a new type the same `#[cfg_attr(feature = "ts", ...)]` line as its neighbours, then write the types and the reducer fixture again, and run the web UI's checks:
+
+```sh
+cargo test -p slsk-core --features ts --lib export_bindings
+UPDATE_WEB_FIXTURE=1 cargo test -p slsk-core --test web_fixture
+cd web && npm ci && npm run typecheck && npm run lint && npm test
+```
+
 ## Commits
 
 - Commit to `main`. Keep each commit to one change that builds and passes the checks on its own.

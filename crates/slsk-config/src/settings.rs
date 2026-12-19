@@ -127,6 +127,7 @@ pub enum Density {
 
 /// How far apart the theme's background, surfaces and muted text sit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Contrast {
     Soft,
@@ -136,6 +137,7 @@ pub enum Contrast {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Corners {
     Square,
@@ -146,6 +148,7 @@ pub enum Corners {
 
 /// The desktop app's typeface. `Custom` names any installed family.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Font {
     #[default]
@@ -188,6 +191,7 @@ impl Default for Appearance {
 
 /// Options only the terminal app reads.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Terminal {
     pub colors: TerminalColors,
@@ -196,6 +200,7 @@ pub struct Terminal {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum TerminalColors {
     /// Truecolour when the terminal says it has it, otherwise 256 colours.
@@ -209,6 +214,7 @@ pub enum TerminalColors {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Borders {
     #[default]
@@ -218,6 +224,7 @@ pub enum Borders {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Glyphs {
     #[default]
