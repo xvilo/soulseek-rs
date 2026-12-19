@@ -1,11 +1,11 @@
-//! Transfers: downloads or uploads grouped by user, with progress, speed,
-//! state and the actions that make sense for each state.
+//! Transfers: downloads or uploads grouped by user, as a table with fixed
+//! columns for progress, size, state and the actions that fit the state.
 
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
     StatefulInteractiveElement, Styled, div, px, uniform_list,
 };
 use gpui_kit_assets::IconName;
@@ -19,10 +19,23 @@ use crate::components::deck::tone_color;
 use crate::components::progress_bar::progress_bar;
 use crate::model::format;
 use crate::model::transfers::{
-    Tone, can_pause, can_resume, can_retry, groups, progress, state_label, state_tone, total_speeds,
+    Tone, TransferFilter, can_pause, can_resume, can_retry, groups, progress, state_label,
+    state_tone, total_speeds,
 };
 use crate::platform::reveal_in_finder;
 use crate::theme::SeekTheme;
+
+/// Fixed widths, so every row puts its columns at the same x.
+const PROGRESS_WIDTH: f32 = 160.0;
+const SIZE_WIDTH: f32 = 150.0;
+const STATUS_WIDTH: f32 = 180.0;
+/// Room for the most buttons a row can have: pause, resume or retry,
+/// then reveal and remove.
+const ACTION_SLOTS: f32 = 3.0;
+
+fn actions_width(theme: &SeekTheme) -> Pixels {
+    theme.row_height * 0.75 * ACTION_SLOTS + px(4.0)
+}
 
 #[derive(Debug, Clone)]
 enum Row {
@@ -36,7 +49,7 @@ enum Row {
 
 fn rows(app: &SeekApp, direction: Direction) -> Vec<Row> {
     let mut rows = Vec::new();
-    for group in groups(&app.state.transfers, direction) {
+    for group in groups(&app.state.transfers, direction, app.ui.transfer_filter) {
         rows.push(Row::User {
             username: group.username,
             count: group.transfers.len(),
@@ -47,11 +60,63 @@ fn rows(app: &SeekApp, direction: Direction) -> Vec<Row> {
     rows
 }
 
-/// Downloads and Uploads as one segmented switch, each with its count,
-/// so the other direction's activity is visible without switching.
+/// A row of segments in one rounded box, like the macOS segmented control.
+fn segmented(theme: &SeekTheme, segments: impl IntoIterator<Item = AnyElement>) -> gpui::Div {
+    let c = theme.colors;
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(theme.row_height)
+        .p(px(2.0))
+        .rounded(theme.radius)
+        .bg(c.surface)
+        .border_1()
+        .border_color(c.border)
+        .children(segments)
+}
+
+fn segment(
+    id: impl Into<gpui::ElementId>,
+    title: &'static str,
+    count: Option<usize>,
+    selected: bool,
+    theme: &SeekTheme,
+) -> gpui::Stateful<gpui::Div> {
+    let c = theme.colors;
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(theme.unit * 1.5)
+        .h_full()
+        .px(theme.unit * 3.0)
+        .rounded(theme.radius)
+        .cursor_pointer()
+        .when(selected, |segment| {
+            segment
+                .bg(c.surface_hover)
+                .text_color(c.text)
+                .font_weight(FontWeight::MEDIUM)
+        })
+        .when(!selected, |segment| {
+            segment
+                .text_color(c.text_muted)
+                .hover(move |style| style.text_color(c.text))
+        })
+        .child(title)
+        .children(count.map(|count| {
+            div()
+                .text_size(theme.text.small)
+                .text_color(c.text_muted)
+                .child(count.to_string())
+        }))
+}
+
+/// Downloads and Uploads, each with its count, so the other direction's
+/// activity is visible without switching.
 fn direction_switch(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
     let theme = &app.theme;
-    let c = theme.colors;
     let segments = [
         (Direction::Download, "Downloads"),
         (Direction::Upload, "Uploads"),
@@ -63,49 +128,59 @@ fn direction_switch(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElemen
             .values()
             .filter(|t| t.direction == direction)
             .count();
-        let selected = app.ui.transfer_direction == direction;
-        div()
-            .id(("transfer-direction", direction as usize))
-            .flex()
-            .items_center()
-            .gap(theme.unit * 1.5)
-            .h_full()
-            .px(theme.unit * 3.0)
-            .rounded(theme.radius)
-            .cursor_pointer()
-            .when(selected, |segment| {
-                segment
-                    .bg(c.surface_hover)
-                    .text_color(c.text)
-                    .font_weight(FontWeight::MEDIUM)
-            })
-            .when(!selected, |segment| {
-                segment
-                    .text_color(c.text_muted)
-                    .hover(move |style| style.text_color(c.text))
-            })
+        segment(
+            ("transfer-direction", direction as usize),
+            title,
+            Some(count),
+            app.ui.transfer_direction == direction,
+            theme,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.ui.transfer_direction = direction;
+            cx.notify();
+        }))
+        .into_any_element()
+    });
+    segmented(theme, segments)
+}
+
+fn state_filter(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
+    let theme = &app.theme;
+    let segments = TransferFilter::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(index, filter)| {
+            segment(
+                ("transfer-filter", index),
+                filter.title(),
+                None,
+                app.ui.transfer_filter == filter,
+                theme,
+            )
             .on_click(cx.listener(move |app, _, _, cx| {
-                app.ui.transfer_direction = direction;
+                app.ui.transfer_filter = filter;
                 cx.notify();
             }))
-            .child(title)
-            .child(
-                div()
-                    .text_size(theme.text.small)
-                    .text_color(c.text_muted)
-                    .child(count.to_string()),
-            )
-    });
-    div()
-        .flex()
-        .items_center()
-        .h(theme.row_height)
-        .p(px(2.0))
-        .rounded(theme.radius)
-        .bg(c.surface)
-        .border_1()
-        .border_color(c.border)
-        .children(segments)
+            .into_any_element()
+        });
+    segmented(theme, segments)
+}
+
+fn empty_message(direction: Direction, filter: TransferFilter) -> (&'static str, &'static str) {
+    match (filter, direction) {
+        (TransferFilter::All, Direction::Download) => (
+            "Nothing downloading",
+            "Download a file or folder from search results or a user's shares and it shows up here.",
+        ),
+        (TransferFilter::All, Direction::Upload) => (
+            "Nobody is downloading from you",
+            "When other users download from your shares, their transfers show up here.",
+        ),
+        _ => (
+            "No transfers in this list",
+            "Choose All to see every transfer.",
+        ),
+    }
 }
 
 pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
@@ -127,6 +202,7 @@ pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .border_b_1()
         .border_color(theme.colors.border)
         .child(direction_switch(app, cx))
+        .child(state_filter(app, cx))
         .child(
             div()
                 .text_size(theme.text.small)
@@ -152,35 +228,30 @@ pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
             })),
         );
     let body = if rows.is_empty() {
-        empty_state(
-            match direction {
-                Direction::Download => "Nothing downloading",
-                Direction::Upload => "Nobody is downloading from you",
-            },
-            match direction {
-                Direction::Download => {
-                    "Download a file or folder from search results or a user's shares and it shows up here."
-                }
-                Direction::Upload => {
-                    "When other users download from your shares, their transfers show up here."
-                }
-            },
-            app,
-        )
+        let (title, detail) = empty_message(direction, app.ui.transfer_filter);
+        empty_state(title, detail, app)
     } else {
         let count = rows.len();
-        uniform_list(
-            "transfers",
-            count,
-            cx.processor(move |app, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .map(|index| row(app, &rows[index], index, cx))
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .flex_1()
-        .py(theme.unit)
-        .into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(column_headers(&theme))
+            .child(
+                uniform_list(
+                    "transfers",
+                    count,
+                    cx.processor(move |app, range: std::ops::Range<usize>, _, cx| {
+                        range
+                            .map(|index| row(app, &rows[index], index, cx))
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .flex_1()
+                .py(theme.unit),
+            )
+            .into_any_element()
     };
     div()
         .flex()
@@ -191,13 +262,38 @@ pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .into_any_element()
 }
 
+fn column_headers(theme: &SeekTheme) -> impl IntoElement {
+    let c = theme.colors;
+    let cell = |width: Pixels, label: &'static str| div().w(width).flex_none().child(label);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(theme.unit * 3.0)
+        .h(theme.row_height * 0.85)
+        .pl(theme.unit * 6.0)
+        .pr(theme.unit * 3.0)
+        .border_b_1()
+        .border_color(c.border)
+        .text_size(theme.text.small)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c.text_muted)
+        .child(div().flex_1().min_w_0().child("File"))
+        .child(cell(px(PROGRESS_WIDTH), "Progress"))
+        .child(cell(px(SIZE_WIDTH), "Size"))
+        .child(cell(px(STATUS_WIDTH), "Status"))
+        .child(div().w(actions_width(theme)).flex_none())
+}
+
 fn row(app: &SeekApp, row: &Row, index: usize, cx: &mut Context<SeekApp>) -> AnyElement {
     let theme = &app.theme;
+    // A uniform list sizes its items to their content unless told to fill.
     let base = div()
         .id(("transfer-row", index))
+        .w_full()
         .flex()
         .items_center()
-        .gap(theme.unit * 2.0)
+        .gap(theme.unit * 3.0)
         .h(theme.row_height * 1.5)
         .px(theme.unit * 3.0)
         .font_features(SeekTheme::tabular_figures());
@@ -242,29 +338,15 @@ fn row(app: &SeekApp, row: &Row, index: usize, cx: &mut Context<SeekApp>) -> Any
     }
 }
 
-fn transfer_row(
-    base: gpui::Stateful<gpui::Div>,
-    transfer: &Transfer,
-    theme: &SeekTheme,
-    cx: &mut Context<SeekApp>,
-) -> AnyElement {
-    let c = theme.colors;
+fn actions(transfer: &Transfer, theme: &SeekTheme, cx: &mut Context<SeekApp>) -> gpui::Div {
     let id = transfer.id;
-    let tone = state_tone(&transfer.state);
-    let direction_color = match transfer.direction {
-        Direction::Download => c.accent,
-        Direction::Upload => c.upload,
-    };
-    let bar_color = match tone {
-        Tone::Normal | Tone::Active => direction_color,
-        other => tone_color(other, theme),
-    };
-    let done = format!(
-        "{} of {}",
-        format::size(transfer.bytes_done),
-        format::size(transfer.file.size)
-    );
-    let mut actions = div().flex().flex_none().items_center().gap(px(2.0));
+    let mut actions = div()
+        .flex()
+        .flex_none()
+        .justify_end()
+        .items_center()
+        .gap(px(2.0))
+        .w(actions_width(theme));
     if can_pause(&transfer.state) {
         actions = actions.child(
             icon_button(("pause", id.0), IconName::Pause, theme).on_click(
@@ -287,51 +369,96 @@ fn transfer_row(
         );
     }
     let local_path = transfer.local_path.clone();
-    actions = actions
+    actions
         .child(
             icon_button(("reveal", id.0), IconName::FolderSearch, theme)
                 .on_click(move |_, _, cx| reveal_in_finder(&local_path, cx)),
         )
         .child(icon_button(("remove", id.0), IconName::X, theme).on_click(
             cx.listener(move |app, _, _, _| app.client.send(Command::RemoveTransfer(id))),
-        ));
+        ))
+}
+
+fn transfer_row(
+    base: gpui::Stateful<gpui::Div>,
+    transfer: &Transfer,
+    theme: &SeekTheme,
+    cx: &mut Context<SeekApp>,
+) -> AnyElement {
+    let c = theme.colors;
+    let id = transfer.id;
+    let tone = state_tone(&transfer.state);
+    let direction_color = match transfer.direction {
+        Direction::Download => c.accent,
+        Direction::Upload => c.upload,
+    };
+    let bar_color = match tone {
+        Tone::Normal | Tone::Active => direction_color,
+        other => tone_color(other, theme),
+    };
+    let fraction = progress(transfer);
+    let small_muted = |width: f32| {
+        div()
+            .w(px(width))
+            .flex_none()
+            .text_size(theme.text.small)
+            .text_color(c.text_muted)
+    };
 
     base.pl(theme.unit * 6.0)
+        .debug_selector(move || format!("transfer-row-{}", id.0))
         .hover(move |style| style.bg(c.surface_hover.opacity(0.5)))
         .child(
             div()
                 .flex()
-                .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(px(5.0))
+                .items_center()
+                .gap(theme.unit * 1.5)
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.unit * 1.5)
-                        .child(div().truncate().child(transfer.file.file_name().to_owned()))
-                        .child(quality_chip(&transfer.file, theme)),
+                        .min_w_0()
+                        .truncate()
+                        .child(transfer.file.file_name().to_owned()),
                 )
-                .child(progress_bar(progress(transfer), bar_color, theme)),
+                .child(quality_chip(&transfer.file, theme)),
         )
         .child(
             div()
-                .w(px(150.0))
+                .w(px(PROGRESS_WIDTH))
                 .flex_none()
-                .text_size(theme.text.small)
-                .text_color(c.text_muted)
-                .child(done),
+                .flex()
+                .items_center()
+                .gap(theme.unit * 2.0)
+                .child(
+                    div()
+                        .flex_1()
+                        .child(progress_bar(fraction, bar_color, theme)),
+                )
+                .child(
+                    div()
+                        .w(px(36.0))
+                        .flex_none()
+                        .text_right()
+                        .text_size(theme.text.small)
+                        .text_color(c.text_muted)
+                        .child(format!("{:.0}%", fraction * 100.0)),
+                ),
         )
         .child(
-            div()
-                .w(px(150.0))
-                .flex_none()
+            small_muted(SIZE_WIDTH)
+                .debug_selector(move || format!("transfer-size-{}", id.0))
+                .child(format::size_of(transfer.bytes_done, transfer.file.size)),
+        )
+        .child(
+            small_muted(STATUS_WIDTH)
                 .truncate()
-                .text_size(theme.text.small)
                 .text_color(tone_color(tone, theme))
                 .child(state_label(&transfer.state)),
         )
-        .child(actions)
+        .child(
+            actions(transfer, theme, cx)
+                .debug_selector(move || format!("transfer-actions-{}", id.0)),
+        )
         .into_any_element()
 }

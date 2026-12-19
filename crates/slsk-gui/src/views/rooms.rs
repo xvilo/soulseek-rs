@@ -9,10 +9,10 @@ use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 use slsk_core::api::Command;
 
-use super::chat::presence;
+use super::chat::presence_mark;
 use super::{empty_state, header, sidebar_body};
 use crate::app::{MenuAction, SeekApp};
-use crate::components::badge::{count_badge, dot};
+use crate::components::badge::count_badge;
 use crate::components::button::{Variant, button, icon_button};
 use crate::components::list_item::{section_label, sidebar_item};
 use crate::components::messages::{composer, message_list};
@@ -209,11 +209,6 @@ fn room_view(app: &mut SeekApp, room: &str, cx: &mut Context<SeekApp>) -> AnyEle
                 MenuAction::IgnoreUser(member.username.clone()),
             ];
             let name = member.username.clone();
-            let color = match member.status {
-                UserStatus::Online => c.success,
-                UserStatus::Away => c.warning,
-                UserStatus::Offline => c.text_muted,
-            };
             sidebar_item(("member", index), false, &theme)
                 .on_click(cx.listener(move |app, _, _, cx| app.open_chat(&name, cx)))
                 .on_mouse_down(
@@ -222,9 +217,10 @@ fn room_view(app: &mut SeekApp, room: &str, cx: &mut Context<SeekApp>) -> AnyEle
                         app.open_context_menu(event.position, actions.clone(), cx);
                     }),
                 )
-                .child(presence(app, &member.username, &theme))
+                // The room's member list carries each status, which the
+                // presence table may not have for everyone in the room.
+                .child(presence_mark(Some(member.status), &theme))
                 .child(div().flex_1().truncate().child(member.username.clone()))
-                .child(dot(color, px(6.0)))
         });
         div()
             .id("room-members")

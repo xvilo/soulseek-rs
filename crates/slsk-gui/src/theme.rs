@@ -28,6 +28,9 @@ pub struct Colors {
     pub warning: Hsla,
     pub danger: Hsla,
     pub selection: Hsla,
+    /// The fill behind a selected row in a list: a faint wash of the accent
+    /// over the chrome, so the accent marker beside it carries the emphasis.
+    pub selected_row: Hsla,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,6 +63,22 @@ const BASE_TEXT: TextSizes = TextSizes {
     large: px(16.0),
     title: px(20.0),
 };
+
+const SELECTED_ROW_TINT: f32 = 0.12;
+
+/// `top` laid over `bottom` at `amount` opacity, as one opaque colour, so
+/// its contrast with text can be measured.
+fn mix(bottom: Hsla, top: Hsla, amount: f32) -> Hsla {
+    let (b, t) = (bottom.to_rgb(), top.to_rgb());
+    let channel = |b: f32, t: f32| b + (t - b) * amount;
+    Rgba {
+        r: channel(b.r, t.r),
+        g: channel(b.g, t.g),
+        b: channel(b.b, t.b),
+        a: 1.0,
+    }
+    .into()
+}
 
 pub fn hsla(color: Color) -> Hsla {
     Rgba {
@@ -96,6 +115,11 @@ impl SeekTheme {
             warning: hsla(palette.warning),
             danger: hsla(palette.danger),
             selection: hsla(palette.selection),
+            selected_row: mix(
+                hsla(palette.chrome),
+                hsla(palette.accent),
+                SELECTED_ROW_TINT,
+            ),
         };
         let scale = resolved.font_scale;
         let spacing = resolved.spacing;
@@ -131,7 +155,13 @@ impl SeekTheme {
     /// black on light ones until it reaches AA contrast on all grounds.
     fn readable_hue(&self, hue: f32) -> Hsla {
         let c = self.colors;
-        let grounds = [c.background, c.chrome, c.surface, c.selection];
+        let grounds = [
+            c.background,
+            c.chrome,
+            c.surface,
+            c.selection,
+            c.selected_row,
+        ];
         let (mut lightness, step) = if self.is_dark {
             (0.70, 0.02)
         } else {
@@ -325,12 +355,45 @@ mod tests {
                 for degrees in (0..360).step_by(5) {
                     #[allow(clippy::cast_precision_loss, reason = "whole degrees")]
                     let color = theme.readable_hue(degrees as f32 / 360.0);
-                    for ground in [c.background, c.chrome, c.surface, c.selection] {
+                    for ground in [
+                        c.background,
+                        c.chrome,
+                        c.surface,
+                        c.selection,
+                        c.selected_row,
+                    ] {
                         let ratio = contrast(color, ground);
                         if ratio < 4.5 {
                             failures.push(format!("{id} {level:?} hue {degrees}: {ratio:.2}"));
                         }
                     }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn selected_rows_are_a_faint_tint_that_text_stays_readable_on() {
+        use slsk_config::settings::Contrast;
+        let mut failures = Vec::new();
+        for id in ["dark", "light", "midnight", "ocean", "classic"] {
+            for level in [Contrast::Soft, Contrast::Standard, Contrast::High] {
+                let c = resolve(&Appearance {
+                    theme: id.into(),
+                    contrast: level,
+                    ..Appearance::default()
+                })
+                .colors;
+                let ratio = contrast(c.text, c.selected_row);
+                if ratio < 4.5 {
+                    failures.push(format!("{id} {level:?}: text {ratio:.2}"));
+                }
+                let lift = contrast(c.selected_row, c.chrome);
+                // Visible on its own, yet well short of the old solid fill
+                // (about 1.7 in the Deck theme).
+                if !(1.1..=1.4).contains(&lift) {
+                    failures.push(format!("{id} {level:?}: lift {lift:.2}"));
                 }
             }
         }

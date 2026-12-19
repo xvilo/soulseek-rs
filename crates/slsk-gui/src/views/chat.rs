@@ -17,14 +17,16 @@ use crate::components::messages::{composer, message_list};
 use crate::components::text_field::text_field;
 use crate::theme::SeekTheme;
 
-pub fn status_color(app: &SeekApp, username: &str) -> gpui::Hsla {
-    let c = app.theme.colors;
-    match app
-        .state
+fn known_status(app: &SeekApp, username: &str) -> Option<UserStatus> {
+    app.state
         .users
         .get(username)
         .map(|presence| presence.status)
-    {
+}
+
+fn status_color(status: Option<UserStatus>, theme: &SeekTheme) -> gpui::Hsla {
+    let c = theme.colors;
+    match status {
         Some(UserStatus::Online) => c.success,
         Some(UserStatus::Away) => c.warning,
         Some(UserStatus::Offline) | None => c.text_muted,
@@ -32,9 +34,10 @@ pub fn status_color(app: &SeekApp, username: &str) -> gpui::Hsla {
 }
 
 /// A presence mark before a name. Online is filled, away is half filled
-/// and offline is an empty ring, so the state reads without colour too.
-pub fn presence(app: &SeekApp, username: &str, theme: &SeekTheme) -> impl IntoElement {
-    let color = status_color(app, username);
+/// and offline (or unknown) is an empty ring, so the state reads without
+/// colour too.
+pub fn presence_mark(status: Option<UserStatus>, theme: &SeekTheme) -> impl IntoElement {
+    let color = status_color(status, theme);
     let size = px(8.0);
     let ring = div()
         .flex_none()
@@ -45,12 +48,16 @@ pub fn presence(app: &SeekApp, username: &str, theme: &SeekTheme) -> impl IntoEl
         .border_1()
         .border_color(color)
         .overflow_hidden();
-    match app.state.users.get(username).map(|p| p.status) {
+    match status {
         Some(UserStatus::Online) => ring.bg(color),
         Some(UserStatus::Away) => ring.child(div().w_full().h(px(4.0)).bg(color)),
         Some(UserStatus::Offline) | None => ring,
     }
     .ml(theme.unit * 0.5)
+}
+
+pub fn presence(app: &SeekApp, username: &str, theme: &SeekTheme) -> impl IntoElement {
+    presence_mark(known_status(app, username), theme)
 }
 
 pub fn sidebar(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {

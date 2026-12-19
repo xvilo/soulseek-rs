@@ -11,6 +11,7 @@ use gpui_component::Icon;
 use gpui_component::slider::Slider;
 use gpui_component::switch::Switch;
 use gpui_kit_assets::IconName;
+use slsk_config::paths::Paths;
 use slsk_config::settings::{Contrast, Corners, Density, Font, Settings};
 use slsk_config::theme::{Color, Theme};
 use slsk_core::api::Command;
@@ -19,8 +20,8 @@ use super::{header, sidebar_body};
 use crate::app::{SeekApp, SettingsPage};
 use crate::components::button::{Variant, button};
 use crate::components::list_item::sidebar_item;
-use crate::components::text_field::labelled_field;
-use crate::model::settings_form::Field;
+use crate::components::text_field::{labelled_field, text_field};
+use crate::model::settings_form::{Field, FieldSize, effective_download_folders};
 use crate::model::status::{connection_label, port_label};
 use crate::platform::{pick_folders, reveal_in_finder};
 use crate::theme::{SeekTheme, hsla};
@@ -122,13 +123,14 @@ fn note(text: impl Into<String>, theme: &SeekTheme) -> impl IntoElement {
 
 fn field(app: &SeekApp, label: &str, field: Field, hint: Option<&str>) -> impl IntoElement {
     let error = app.ui.form_errors.get(&field).map(String::as_str);
-    labelled_field(
-        label,
-        app.inputs.settings_field(field),
-        hint,
-        error,
-        &app.theme,
-    )
+    let width = match field.size() {
+        FieldSize::Number => px(120.0),
+        FieldSize::Text => px(360.0),
+    };
+    let input = div()
+        .debug_selector(move || format!("settings-field-{field:?}"))
+        .child(text_field(app.inputs.settings_field(field), &app.theme));
+    labelled_field(label, input, width, hint, error, &app.theme)
 }
 
 fn account(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
@@ -397,11 +399,12 @@ fn choose_folder(
 fn downloads(app: &mut SeekApp, _window: &mut Window, cx: &mut Context<SeekApp>) -> AnyElement {
     let theme = app.theme.clone();
     let settings = app.settings();
+    let shown = effective_download_folders(&settings, Paths::platform().as_ref());
     let folders = group("Folders", &theme)
         .child(note("Finished downloads", &theme))
         .child(choose_folder(
             "download-folder",
-            &settings.downloads.folder,
+            &shown.folder,
             &theme,
             cx,
             |settings, path| settings.downloads.folder = path,
@@ -409,7 +412,7 @@ fn downloads(app: &mut SeekApp, _window: &mut Window, cx: &mut Context<SeekApp>)
         .child(note("Downloads in progress", &theme))
         .child(choose_folder(
             "incomplete-folder",
-            &settings.downloads.incomplete_folder,
+            &shown.incomplete_folder,
             &theme,
             cx,
             |settings, path| settings.downloads.incomplete_folder = path,
@@ -647,7 +650,7 @@ fn appearance(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
             "The first circle keeps the theme's own accent. Or type a colour like #ff7a59 and press Enter:",
             &theme,
         ))
-        .child(div().w(px(180.0)).child(crate::components::text_field::text_field(&app.inputs.accent_hex, &theme)));
+        .child(div().w(px(180.0)).child(text_field(&app.inputs.accent_hex, &theme)));
 
     let appearance = &settings.appearance;
     let contrast_group = group("Contrast", &theme).child(segmented(
@@ -712,10 +715,7 @@ fn appearance(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
                 .child(
                     div()
                         .w(px(240.0))
-                        .child(crate::components::text_field::text_field(
-                            &app.inputs.custom_font,
-                            &theme,
-                        )),
+                        .child(text_field(&app.inputs.custom_font, &theme)),
                 )
         });
 

@@ -26,6 +26,54 @@ pub enum Tone {
     Danger,
 }
 
+/// The state filter next to the direction switch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TransferFilter {
+    #[default]
+    All,
+    Active,
+    Queued,
+    Done,
+    Failed,
+}
+
+impl TransferFilter {
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Active,
+        Self::Queued,
+        Self::Done,
+        Self::Failed,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Active => "Active",
+            Self::Queued => "Queued",
+            Self::Done => "Done",
+            Self::Failed => "Failed",
+        }
+    }
+
+    /// Paused and connecting transfers count as active: they are started
+    /// and not finished, and resuming one is done from that list.
+    pub fn matches(self, state: &TransferState) -> bool {
+        match self {
+            Self::All => true,
+            Self::Active => matches!(
+                state,
+                TransferState::Connecting
+                    | TransferState::InProgress { .. }
+                    | TransferState::Paused
+            ),
+            Self::Queued => matches!(state, TransferState::Queued { .. }),
+            Self::Done => *state == TransferState::Completed,
+            Self::Failed => matches!(state, TransferState::Failed { .. }),
+        }
+    }
+}
+
 fn speed_of(state: &TransferState) -> u64 {
     match state {
         TransferState::InProgress { bytes_per_sec } => *bytes_per_sec,
@@ -38,9 +86,13 @@ fn speed_of(state: &TransferState) -> u64 {
 pub fn groups(
     transfers: &BTreeMap<TransferId, Transfer>,
     direction: Direction,
+    filter: TransferFilter,
 ) -> Vec<TransferGroup> {
     let mut by_user: BTreeMap<&str, TransferGroup> = BTreeMap::new();
-    for transfer in transfers.values().filter(|t| t.direction == direction) {
+    for transfer in transfers
+        .values()
+        .filter(|t| t.direction == direction && filter.matches(&t.state))
+    {
         let group = by_user
             .entry(transfer.username.as_str())
             .or_insert_with(|| TransferGroup {
@@ -77,20 +129,22 @@ pub fn leading_transfer(transfers: &BTreeMap<TransferId, Transfer>) -> Option<(&
     Some((leader, running.len() - 1))
 }
 
-/// Bar heights from 0.0 to 1.0 for the newest `count` samples, scaled to
-/// `peak`, with empty bars on the left until a minute has passed.
-#[allow(clippy::cast_precision_loss, reason = "bar heights need no precision")]
-pub fn trace_heights(samples: &[u64], peak: u64, count: usize) -> Vec<f32> {
+/// Heights from 0.0 to 1.0 for the newest `count` samples, scaled to the
+/// largest of them, so a slow minute still shows its shape.
+#[allow(clippy::cast_precision_loss, reason = "a sparkline needs no precision")]
+pub fn sparkline(samples: &[u64], count: usize) -> Vec<f32> {
     let recent = &samples[samples.len().saturating_sub(count)..];
-    let mut heights = vec![0.0; count - recent.len()];
-    heights.extend(recent.iter().map(|&sample| {
-        if peak == 0 {
-            0.0
-        } else {
-            (sample as f32 / peak as f32).min(1.0)
-        }
-    }));
-    heights
+    let peak = recent.iter().copied().max().unwrap_or(0);
+    recent
+        .iter()
+        .map(|&sample| {
+            if peak == 0 {
+                0.0
+            } else {
+                sample as f32 / peak as f32
+            }
+        })
+        .collect()
 }
 
 /// From 0.0 to 1.0. A zero-byte file counts as done once completed.
@@ -181,13 +235,55 @@ mod tests {
             transfer(3, "zed", Direction::Download, active.clone()),
             transfer(4, "amy", Direction::Upload, active),
         ]);
-        let downloads = groups(&transfers, Direction::Download);
+        let downloads = groups(&transfers, Direction::Download, TransferFilter::All);
         assert_eq!(downloads.len(), 2);
         assert_eq!(downloads[0].username, "amy");
         assert_eq!(downloads[0].bytes_per_sec, 0);
         assert_eq!(downloads[1].transfers, [TransferId(1), TransferId(3)]);
         assert_eq!(downloads[1].bytes_per_sec, 20);
-        assert_eq!(groups(&transfers, Direction::Upload).len(), 1);
+        assert_eq!(
+            groups(&transfers, Direction::Upload, TransferFilter::All).len(),
+            1
+        );
+        let active = groups(&transfers, Direction::Download, TransferFilter::Active);
+        assert_eq!(active.len(), 2);
+        assert_eq!(
+            groups(&transfers, Direction::Download, TransferFilter::Done),
+            []
+        );
+    }
+
+    #[test]
+    fn every_state_belongs_to_exactly_one_filter() {
+        let cases = [
+            (
+                TransferState::Queued { place: None },
+                TransferFilter::Queued,
+            ),
+            (TransferState::Connecting, TransferFilter::Active),
+            (
+                TransferState::InProgress { bytes_per_sec: 1 },
+                TransferFilter::Active,
+            ),
+            (TransferState::Paused, TransferFilter::Active),
+            (TransferState::Completed, TransferFilter::Done),
+            (
+                TransferState::Failed {
+                    reason: String::new(),
+                },
+                TransferFilter::Failed,
+            ),
+        ];
+        for (state, home) in cases {
+            assert!(TransferFilter::All.matches(&state));
+            for filter in &TransferFilter::ALL[1..] {
+                assert_eq!(
+                    filter.matches(&state),
+                    *filter == home,
+                    "{state:?} {filter:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -246,11 +342,11 @@ mod tests {
     }
 
     #[test]
-    fn trace_bars_are_scaled_to_the_peak_and_padded_on_the_left() {
-        assert_eq!(trace_heights(&[], 10, 3), [0.0, 0.0, 0.0]);
-        assert_eq!(trace_heights(&[5, 10], 10, 3), [0.0, 0.5, 1.0]);
-        assert_eq!(trace_heights(&[1, 2, 3, 4], 0, 2), [0.0, 0.0]);
-        assert_eq!(trace_heights(&[20], 10, 1), [1.0]);
+    fn sparklines_keep_the_newest_samples_scaled_to_their_peak() {
+        assert_eq!(sparkline(&[], 3), Vec::<f32>::new());
+        assert_eq!(sparkline(&[5, 10], 3), [0.5, 1.0]);
+        assert_eq!(sparkline(&[40, 1, 2, 4], 3), [0.25, 0.5, 1.0]);
+        assert_eq!(sparkline(&[0, 0], 3), [0.0, 0.0]);
     }
 
     #[test]

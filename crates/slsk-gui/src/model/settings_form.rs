@@ -1,7 +1,8 @@
 //! The text fields on the settings screen: what each shows and how typed
 //! text is checked and written back into `Settings`.
 
-use slsk_config::settings::Settings;
+use slsk_config::paths::Paths;
+use slsk_config::settings::{Downloads, Settings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Field {
@@ -24,6 +25,34 @@ impl Field {
         Self::MaxDownloadKibS,
         Self::MaxQueuedFiles,
     ];
+}
+
+/// What a field holds decides its width: a port or a count needs a few
+/// digits, a host name a few dozen characters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldSize {
+    Number,
+    Text,
+}
+
+impl Field {
+    pub fn size(self) -> FieldSize {
+        match self {
+            Self::ServerHost => FieldSize::Text,
+            _ => FieldSize::Number,
+        }
+    }
+}
+
+/// The folders downloads go to. Settings that never went through loading
+/// (as in the demo) can hold empty paths, which loading would replace with
+/// the defaults, so the defaults are what the page shows.
+pub fn effective_download_folders(settings: &Settings, paths: Option<&Paths>) -> Downloads {
+    let mut settings = settings.clone();
+    if let Some(paths) = paths {
+        settings.fill_path_defaults(paths);
+    }
+    settings.downloads
 }
 
 pub fn field_text(settings: &Settings, field: Field) -> String {
@@ -85,6 +114,17 @@ pub fn apply_field(settings: &mut Settings, field: Field, text: &str) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unset_download_folders_show_their_defaults() {
+        let paths = Paths::under(std::path::Path::new("/seek"));
+        let mut settings = Settings::default();
+        settings.downloads.folder = "/music".into();
+        let shown = effective_download_folders(&settings, Some(&paths));
+        assert_eq!(shown.folder, std::path::Path::new("/music"));
+        assert!(shown.incomplete_folder.starts_with("/seek"));
+        assert!(shown.incomplete_folder.is_absolute());
+    }
 
     #[test]
     fn every_field_round_trips_its_own_text() {
