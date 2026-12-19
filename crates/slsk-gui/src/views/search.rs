@@ -10,12 +10,10 @@ use gpui_component::switch::Switch;
 use gpui_kit_assets::IconName;
 use slsk_core::api::{SearchId, SearchResult};
 
-use super::{empty_state, header, sidebar_body};
+use super::empty_state;
 use crate::app::{MenuAction, SeekApp};
-use crate::components::avatar::avatar;
-use crate::components::badge::dot;
+use crate::components::badge::{dot, quality_chip};
 use crate::components::button::{Variant, button, icon_button};
-use crate::components::list_item::{section_label, sidebar_item};
 use crate::components::text_field::text_field;
 use crate::model::format;
 use crate::model::search::{ResultRow, Sort, SortKey};
@@ -31,74 +29,63 @@ const COLUMNS: [(SortKey, &str, f32); 6] = [
 ];
 const ACTIONS_WIDTH: f32 = 40.0;
 
-pub fn sidebar(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
-    let theme = app.theme.clone();
+/// The open searches as tabs, each with its live result count, and the
+/// filter toggle at the right end.
+fn tabs_row(app: &SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
+    let theme = &app.theme;
+    let c = theme.colors;
     let tabs = app.state.searches.iter().map(|tab| {
         let id = tab.id;
         let selected = app.ui.active_search == Some(id);
-        sidebar_item(("search-tab", id.0 as usize), selected, &theme)
-            .group("search-tab")
+        div()
+            .id(("search-tab", id.0 as usize))
+            .flex()
+            .items_center()
+            .gap(theme.unit * 1.5)
+            .h_full()
+            .px(theme.unit * 1.5)
+            .border_b_2()
+            .border_color(if selected {
+                c.accent
+            } else {
+                gpui::transparent_black()
+            })
+            .text_color(if selected { c.text } else { c.text_muted })
+            .cursor_pointer()
+            .hover(move |style| style.text_color(c.text))
             .on_click(cx.listener(move |app, _, window, cx| app.select_search(id, window, cx)))
-            .child(Icon::new(IconName::Search).size(theme.text.body))
-            .child(div().flex_1().truncate().child(tab.query.clone()))
+            .child(div().max_w(px(220.0)).truncate().child(tab.query.clone()))
             .child(
                 div()
                     .text_size(theme.text.small)
-                    .text_color(theme.colors.text_muted)
+                    .text_color(c.text_muted)
+                    .font_features(SeekTheme::tabular_figures())
                     .child(tab.results.len().to_string()),
             )
             .child(
-                icon_button(("close-search", id.0 as usize), IconName::X, &theme)
-                    .size(theme.row_height * 0.6)
+                icon_button(("close-search", id.0 as usize), IconName::X, theme)
+                    .size(theme.row_height * 0.55)
                     .on_click(cx.listener(move |app, _, _, cx| {
                         cx.stop_propagation();
                         app.close_search(id, cx);
                     })),
             )
     });
-    let empty = app.state.searches.is_empty().then(|| {
-        div()
-            .p(theme.unit * 1.5)
-            .text_size(theme.text.small)
-            .text_color(theme.colors.text_muted)
-            .child("Searches you run appear here as tabs.")
-    });
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .child(header("Search", app))
-        .child(
-            sidebar_body("search-tabs", app)
-                .child(section_label("Searches", &theme))
-                .children(tabs)
-                .children(empty),
-        )
-        .into_any_element()
-}
-
-pub fn content(app: &mut SeekApp, _window: &mut Window, cx: &mut Context<SeekApp>) -> AnyElement {
-    let theme = app.theme.clone();
-    let c = theme.colors;
     let filters_on = app.ui.show_filters;
-    let query_bar = div()
+    div()
+        .debug_selector(|| "search-tabs".into())
+        .id("search-tabs")
         .flex()
         .flex_none()
         .items_center()
-        .gap(theme.unit * 2.0)
+        .gap(theme.unit)
         .h(px(super::HEADER_HEIGHT))
-        .px(theme.unit * 3.0)
+        .px(theme.unit * 2.0)
         .border_b_1()
         .border_color(c.border)
-        .child(
-            div()
-                .flex_1()
-                .child(text_field(&app.inputs.search_query, &theme)),
-        )
-        .child(
-            button("run-search", "Search", Variant::Primary, &theme)
-                .on_click(cx.listener(|app, _, window, cx| app.start_search(window, cx))),
-        )
+        .overflow_x_scroll()
+        .children(tabs)
+        .child(div().flex_1())
         .child(
             button(
                 "toggle-filters",
@@ -108,23 +95,28 @@ pub fn content(app: &mut SeekApp, _window: &mut Window, cx: &mut Context<SeekApp
                 } else {
                     Variant::Ghost
                 },
-                &theme,
+                theme,
             )
             .on_click(cx.listener(|app, _, _, cx| {
                 app.ui.show_filters = !app.ui.show_filters;
                 cx.notify();
             })),
-        );
+        )
+        .into_any_element()
+}
 
+pub fn content(app: &mut SeekApp, _window: &mut Window, cx: &mut Context<SeekApp>) -> AnyElement {
+    let theme = app.theme.clone();
+    let c = theme.colors;
+    let filters_on = app.ui.show_filters;
     let Some(id) = app.ui.active_search else {
         return div()
             .flex()
             .flex_col()
             .size_full()
-            .child(query_bar)
             .child(empty_state(
                 "Find music on Soulseek",
-                "Type what you're looking for and press Enter. Results arrive as other users answer, grouped by user and folder.",
+                "Type in the search field at the top and press Enter. Results arrive as other users answer, grouped by user and folder.",
                 app,
             ))
             .into_any_element();
@@ -191,7 +183,7 @@ pub fn content(app: &mut SeekApp, _window: &mut Window, cx: &mut Context<SeekApp
         .flex()
         .flex_col()
         .size_full()
-        .child(query_bar)
+        .child(tabs_row(app, cx))
         .children(filter_bar)
         .child(column_headers(view.sort, id, &theme, cx))
         .child(summary)
@@ -372,6 +364,8 @@ fn base_row(index: usize, theme: &SeekTheme) -> gpui::Stateful<gpui::Div> {
     let c = theme.colors;
     div()
         .id(("result", index))
+        .font_family(theme.table_font.clone())
+        .font_features(SeekTheme::tabular_figures())
         .flex()
         .items_center()
         .gap(theme.unit * 2.0)
@@ -423,10 +417,10 @@ fn user_row(
             MouseButton::Right,
             on_right_click(user_actions(username), cx),
         )
-        .child(avatar(username, theme.row_height * 0.7))
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.name_color(username))
                 .child(username.to_owned()),
         )
         .child(
@@ -442,7 +436,7 @@ fn user_row(
                 .text_size(theme.text.small)
                 .text_color(c.text_muted)
                 .child(format!(
-                    "{} · queue {queue_length}",
+                    "{}   queue {queue_length}",
                     format::speed(u64::from(avg_speed))
                 )),
         )
@@ -535,6 +529,7 @@ fn file_row(
             .text_color(c.text_muted)
             .child(text)
     };
+    let name = result.username.clone();
     base_row(index, theme)
         .pl(theme.unit * 9.0)
         .on_mouse_down(MouseButton::Right, on_right_click(actions, cx))
@@ -551,8 +546,13 @@ fn file_row(
                 .child(result.file.file_name().to_owned()),
         )
         .child(cell(COLUMNS[0].2, format::size(result.file.size)))
-        .child(cell(COLUMNS[1].2, format::quality(&result.file.attributes)))
-        .child(cell(COLUMNS[2].2, result.username.clone()))
+        .child(
+            div()
+                .w(px(COLUMNS[1].2))
+                .flex_none()
+                .child(quality_chip(&result.file, theme)),
+        )
+        .child(cell(COLUMNS[2].2, name.clone()).text_color(theme.name_color(&name)))
         .child(div().w(px(COLUMNS[3].2)).flex_none().child(dot(
             if result.slot_free {
                 c.success

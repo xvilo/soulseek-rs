@@ -62,7 +62,7 @@ pub fn initials(name: &str) -> String {
     clippy::cast_precision_loss,
     reason = "only 360 distinct hues are needed"
 )]
-pub fn avatar_hue(name: &str) -> f32 {
+pub fn name_hue(name: &str) -> f32 {
     // FNV-1a: tiny, and unlike the std hasher it is the same on every run.
     let mut hash: u32 = 0x811c_9dc5;
     for byte in name.bytes() {
@@ -121,10 +121,10 @@ mod tests {
 
     #[test]
     fn hue_is_stable_and_in_range() {
-        assert!((avatar_hue("amy") - avatar_hue("amy")).abs() < f32::EPSILON);
-        assert!((avatar_hue("amy") - avatar_hue("bob")).abs() > f32::EPSILON);
+        assert!((name_hue("amy") - name_hue("amy")).abs() < f32::EPSILON);
+        assert!((name_hue("amy") - name_hue("bob")).abs() > f32::EPSILON);
         for name in ["", "a", "someone with a long name"] {
-            let hue = avatar_hue(name);
+            let hue = name_hue(name);
             assert!((0.0..1.0).contains(&hue), "{name}: {hue}");
         }
     }

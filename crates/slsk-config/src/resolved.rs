@@ -47,7 +47,6 @@ pub struct ResolvedTheme {
     /// Corner radius in logical pixels.
     pub radius: f32,
     pub font: Font,
-    pub translucent: bool,
     pub terminal: Terminal,
 }
 
@@ -118,7 +117,6 @@ impl ResolvedTheme {
             reduce_motion: appearance.reduce_motion,
             radius: appearance.corners.radius(),
             font: appearance.font.clone(),
-            translucent: appearance.translucent,
             terminal: appearance.terminal,
         }
     }
@@ -345,12 +343,10 @@ mod tests {
     fn font_and_terminal_options_are_carried_over() {
         let appearance = Appearance {
             font: Font::Custom("Inter".into()),
-            translucent: true,
             ..Appearance::default()
         };
         let resolved = ResolvedTheme::resolve(&library(), &appearance);
         assert_eq!(resolved.font, Font::Custom("Inter".into()));
-        assert!(resolved.translucent);
         assert_eq!(resolved.terminal, Terminal::default());
     }
 

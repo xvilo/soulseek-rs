@@ -26,9 +26,9 @@ pub fn labelled_field(
         .child(
             div()
                 .text_size(theme.text.small)
-                .font_weight(gpui::FontWeight::BOLD)
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(c.text_muted)
-                .child(label.to_uppercase()),
+                .child(label.to_owned()),
         )
         .child(text_field(input, theme))
         .children(hint.map(|hint| {

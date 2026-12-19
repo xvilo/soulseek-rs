@@ -1,2 +1,3 @@
 # Tests read docs and fixtures byte for byte, so Windows checkouts keep LF.
 * text=auto eol=lf
+*.ttf binary

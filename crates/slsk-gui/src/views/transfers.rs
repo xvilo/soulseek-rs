@@ -3,21 +3,20 @@
 
 use std::rc::Rc;
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px, uniform_list,
 };
-use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 use slsk_core::api::{Command, Direction, Transfer, TransferId};
 
-use super::{empty_state, header, sidebar_body};
+use super::empty_state;
 use crate::app::SeekApp;
-use crate::components::avatar::avatar;
+use crate::components::badge::quality_chip;
 use crate::components::button::{Variant, button, icon_button};
-use crate::components::list_item::{section_label, sidebar_item};
+use crate::components::deck::tone_color;
 use crate::components::progress_bar::progress_bar;
-use crate::components::status_bar::tone_color;
 use crate::model::format;
 use crate::model::transfers::{
     Tone, can_pause, can_resume, can_retry, groups, progress, state_label, state_tone, total_speeds,
@@ -48,67 +47,97 @@ fn rows(app: &SeekApp, direction: Direction) -> Vec<Row> {
     rows
 }
 
-fn direction_title(direction: Direction) -> &'static str {
-    match direction {
-        Direction::Download => "Downloads",
-        Direction::Upload => "Uploads",
-    }
-}
-
-pub fn sidebar(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
-    let theme = app.theme.clone();
-    let speeds = total_speeds(&app.state.transfers);
-    let items = [
-        (Direction::Download, IconName::Download, speeds.download),
-        (Direction::Upload, IconName::Upload, speeds.upload),
+/// Downloads and Uploads as one segmented switch, each with its count,
+/// so the other direction's activity is visible without switching.
+fn direction_switch(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
+    let theme = &app.theme;
+    let c = theme.colors;
+    let segments = [
+        (Direction::Download, "Downloads"),
+        (Direction::Upload, "Uploads"),
     ]
-    .map(|(direction, icon, speed)| {
+    .map(|(direction, title)| {
         let count = app
             .state
             .transfers
             .values()
             .filter(|t| t.direction == direction)
             .count();
-        sidebar_item(
-            ("transfer-direction", direction as usize),
-            app.ui.transfer_direction == direction,
-            &theme,
-        )
-        .on_click(cx.listener(move |app, _, _, cx| {
-            app.ui.transfer_direction = direction;
-            cx.notify();
-        }))
-        .child(Icon::new(icon).size(theme.text.large))
-        .child(div().flex_1().child(direction_title(direction)))
-        .child(
-            div()
-                .text_size(theme.text.small)
-                .text_color(theme.colors.text_muted)
-                .child(if speed > 0 {
-                    format::speed(speed)
-                } else {
-                    count.to_string()
-                }),
-        )
+        let selected = app.ui.transfer_direction == direction;
+        div()
+            .id(("transfer-direction", direction as usize))
+            .flex()
+            .items_center()
+            .gap(theme.unit * 1.5)
+            .h_full()
+            .px(theme.unit * 3.0)
+            .rounded(theme.radius)
+            .cursor_pointer()
+            .when(selected, |segment| {
+                segment
+                    .bg(c.surface_hover)
+                    .text_color(c.text)
+                    .font_weight(FontWeight::MEDIUM)
+            })
+            .when(!selected, |segment| {
+                segment
+                    .text_color(c.text_muted)
+                    .hover(move |style| style.text_color(c.text))
+            })
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.ui.transfer_direction = direction;
+                cx.notify();
+            }))
+            .child(title)
+            .child(
+                div()
+                    .text_size(theme.text.small)
+                    .text_color(c.text_muted)
+                    .child(count.to_string()),
+            )
     });
     div()
         .flex()
-        .flex_col()
-        .size_full()
-        .child(header("Transfers", app))
-        .child(
-            sidebar_body("transfer-sections", app)
-                .child(section_label("Queues", &theme))
-                .children(items),
-        )
-        .into_any_element()
+        .items_center()
+        .h(theme.row_height)
+        .p(px(2.0))
+        .rounded(theme.radius)
+        .bg(c.surface)
+        .border_1()
+        .border_color(c.border)
+        .children(segments)
 }
 
 pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
     let theme = app.theme.clone();
     let direction = app.ui.transfer_direction;
     let rows = Rc::new(rows(app, direction));
-    let top = header(direction_title(direction), app)
+    let speeds = total_speeds(&app.state.transfers);
+    let speed = match direction {
+        Direction::Download => speeds.download,
+        Direction::Upload => speeds.upload,
+    };
+    let top = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(theme.unit * 3.0)
+        .h(px(super::HEADER_HEIGHT + 8.0))
+        .px(theme.unit * 3.0)
+        .border_b_1()
+        .border_color(theme.colors.border)
+        .child(direction_switch(app, cx))
+        .child(
+            div()
+                .text_size(theme.text.small)
+                .text_color(theme.colors.text_muted)
+                .font_features(SeekTheme::tabular_figures())
+                .child(if speed > 0 {
+                    format::speed(speed)
+                } else {
+                    String::new()
+                }),
+        )
         .child(div().flex_1())
         .child(
             button(
@@ -170,17 +199,18 @@ fn row(app: &SeekApp, row: &Row, index: usize, cx: &mut Context<SeekApp>) -> Any
         .items_center()
         .gap(theme.unit * 2.0)
         .h(theme.row_height * 1.5)
-        .px(theme.unit * 3.0);
+        .px(theme.unit * 3.0)
+        .font_features(SeekTheme::tabular_figures());
     match row {
         Row::User {
             username,
             count,
             bytes_per_sec,
         } => base
-            .child(avatar(username, theme.row_height * 0.8))
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.name_color(username))
                     .child(username.clone()),
             )
             .child(
@@ -221,8 +251,12 @@ fn transfer_row(
     let c = theme.colors;
     let id = transfer.id;
     let tone = state_tone(&transfer.state);
+    let direction_color = match transfer.direction {
+        Direction::Download => c.accent,
+        Direction::Upload => c.upload,
+    };
     let bar_color = match tone {
-        Tone::Normal | Tone::Active => c.accent,
+        Tone::Normal | Tone::Active => direction_color,
         other => tone_color(other, theme),
     };
     let done = format!(
@@ -265,18 +299,20 @@ fn transfer_row(
     base.pl(theme.unit * 6.0)
         .hover(move |style| style.bg(c.surface_hover.opacity(0.5)))
         .child(
-            Icon::new(IconName::Music)
-                .size(theme.text.body)
-                .text_color(c.text_muted),
-        )
-        .child(
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
                 .gap(px(5.0))
-                .child(div().truncate().child(transfer.file.file_name().to_owned()))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.unit * 1.5)
+                        .child(div().truncate().child(transfer.file.file_name().to_owned()))
+                        .child(quality_chip(&transfer.file, theme)),
+                )
                 .child(progress_bar(progress(transfer), bar_color, theme)),
         )
         .child(

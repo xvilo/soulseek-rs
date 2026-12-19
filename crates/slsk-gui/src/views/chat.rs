@@ -10,10 +10,9 @@ use slsk_proto::types::UserStatus;
 
 use super::{empty_state, header, sidebar_body};
 use crate::app::SeekApp;
-use crate::components::avatar::avatar;
-use crate::components::badge::{count_badge, dot};
+use crate::components::badge::count_badge;
 use crate::components::button::icon_button;
-use crate::components::list_item::{section_label, sidebar_item};
+use crate::components::list_item::sidebar_item;
 use crate::components::messages::{composer, message_list};
 use crate::components::text_field::text_field;
 use crate::theme::SeekTheme;
@@ -32,23 +31,26 @@ pub fn status_color(app: &SeekApp, username: &str) -> gpui::Hsla {
     }
 }
 
-/// An avatar with a presence dot on its corner, as in Discord's lists.
-pub fn avatar_with_status(app: &SeekApp, username: &str, theme: &SeekTheme) -> impl IntoElement {
-    let size = theme.row_height * 0.8;
-    div()
-        .relative()
+/// A presence mark before a name. Online is filled, away is half filled
+/// and offline is an empty ring, so the state reads without colour too.
+pub fn presence(app: &SeekApp, username: &str, theme: &SeekTheme) -> impl IntoElement {
+    let color = status_color(app, username);
+    let size = px(8.0);
+    let ring = div()
         .flex_none()
-        .child(avatar(username, size))
-        .child(
-            div()
-                .absolute()
-                .bottom(px(-2.0))
-                .right(px(-2.0))
-                .p(px(2.0))
-                .rounded_full()
-                .bg(theme.colors.chrome)
-                .child(dot(status_color(app, username), size * 0.3)),
-        )
+        .flex()
+        .items_end()
+        .size(size)
+        .rounded_full()
+        .border_1()
+        .border_color(color)
+        .overflow_hidden();
+    match app.state.users.get(username).map(|p| p.status) {
+        Some(UserStatus::Online) => ring.bg(color),
+        Some(UserStatus::Away) => ring.child(div().w_full().h(px(4.0)).bg(color)),
+        Some(UserStatus::Offline) | None => ring,
+    }
+    .ml(theme.unit * 0.5)
 }
 
 pub fn sidebar(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
@@ -67,7 +69,7 @@ pub fn sidebar(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
             let name = username.clone();
             sidebar_item(("chat", index), selected, &theme)
                 .on_click(cx.listener(move |app, _, _, cx| app.open_chat(&name, cx)))
-                .child(avatar_with_status(app, &username, &theme))
+                .child(presence(app, &username, &theme))
                 .child(div().flex_1().truncate().child(username.clone()))
                 .children((unread > 0).then(|| count_badge(unread, &theme)))
         });
@@ -75,18 +77,14 @@ pub fn sidebar(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .flex()
         .flex_col()
         .size_full()
-        .child(header("Direct Messages", app))
+        .child(header("Messages", app))
         .child(
             div()
                 .px(theme.unit * 1.5)
                 .pt(theme.unit * 2.0)
                 .child(text_field(&app.inputs.new_chat, &theme)),
         )
-        .child(
-            sidebar_body("chats", app)
-                .child(section_label("Direct messages", &theme))
-                .children(rows),
-        )
+        .child(sidebar_body("chats", app).children(rows))
         .into_any_element()
 }
 

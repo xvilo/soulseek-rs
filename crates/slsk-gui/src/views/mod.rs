@@ -1,6 +1,7 @@
 //! The screens. `root` picks between the login screen and the main layout:
-//! a rail of sections, a sidebar whose contents depend on the section, the
-//! section's content, and the status bar.
+//! the top bar with the section tabs and search, the section itself (with a
+//! list pane on the left where the section is a list and its detail), and
+//! the deck along the bottom.
 
 pub mod browse;
 pub mod chat;
@@ -13,18 +14,18 @@ pub mod users;
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, WindowControlArea, div, px,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
+use crate::actions::{FocusSearch, MAIN_CONTEXT};
 use crate::app::{Section, SeekApp};
 use crate::components::context_menu::context_menu;
-use crate::components::rail::rail;
-use crate::components::status_bar::status_bar;
+use crate::components::deck::deck;
+use crate::components::top_bar::top_bar;
 
-pub const SIDEBAR_WIDTH: f32 = 248.0;
-/// Height of the strip at the top of every column, which also sits under the
-/// transparent macOS titlebar and drags the window.
-pub const HEADER_HEIGHT: f32 = 48.0;
+pub const SIDEBAR_WIDTH: f32 = 240.0;
+/// Height of the title strip at the top of a pane.
+pub const HEADER_HEIGHT: f32 = 40.0;
 
 pub fn root(app: &mut SeekApp, window: &mut Window, cx: &mut Context<SeekApp>) -> impl IntoElement {
     let theme = app.theme.clone();
@@ -38,6 +39,7 @@ pub fn root(app: &mut SeekApp, window: &mut Window, cx: &mut Context<SeekApp>) -
         .flex()
         .flex_col()
         .bg(theme.colors.background)
+        .font_family(theme.font.clone())
         .text_color(theme.colors.text)
         .text_size(theme.text.body)
         .child(body)
@@ -50,58 +52,59 @@ fn main_layout(
     cx: &mut Context<SeekApp>,
 ) -> impl IntoElement {
     let theme = app.theme.clone();
-    let (sidebar, content) = match app.ui.section {
-        Section::Search => (search::sidebar(app, cx), search::content(app, window, cx)),
-        Section::Transfers => (transfers::sidebar(app, cx), transfers::content(app, cx)),
-        Section::Browse => (browse::sidebar(app, cx), browse::content(app, cx)),
-        Section::Chat => (chat::sidebar(app, cx), chat::content(app, cx)),
-        Section::Rooms => (rooms::sidebar(app, cx), rooms::content(app, cx)),
-        Section::Users => (users::sidebar(app, cx), users::content(app, cx)),
+    let (pane, content) = match app.ui.section {
+        Section::Search => (None, search::content(app, window, cx)),
+        Section::Transfers => (None, transfers::content(app, cx)),
+        Section::Browse => (Some(browse::sidebar(app, cx)), browse::content(app, cx)),
+        Section::Chat => (Some(chat::sidebar(app, cx)), chat::content(app, cx)),
+        Section::Rooms => (Some(rooms::sidebar(app, cx)), rooms::content(app, cx)),
+        Section::Users => (Some(users::sidebar(app, cx)), users::content(app, cx)),
         Section::Settings => (
-            settings::sidebar(app, cx),
+            Some(settings::sidebar(app, cx)),
             settings::content(app, window, cx),
         ),
     };
+    let pane = pane.map(|pane| {
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(SIDEBAR_WIDTH))
+            .h_full()
+            .bg(theme.colors.chrome)
+            .border_r_1()
+            .border_color(theme.colors.border)
+            .child(pane)
+    });
     div()
         .debug_selector(|| "main-layout".into())
+        .id("main-layout")
+        .key_context(MAIN_CONTEXT)
+        .track_focus(&app.focus_handle)
+        .on_action(cx.listener(|app, _: &FocusSearch, window, cx| app.focus_search(window, cx)))
         .size_full()
         .flex()
         .flex_col()
+        .child(top_bar(app, cx))
         .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(rail(app, cx))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_none()
-                        .w(px(SIDEBAR_WIDTH))
-                        .h_full()
-                        .bg(theme.colors.chrome)
-                        .child(sidebar),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .bg(theme.colors.background)
-                        .child(content),
-                ),
+            div().flex().flex_1().min_h_0().children(pane).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .bg(theme.colors.background)
+                    .child(content),
+            ),
         )
-        .child(status_bar(app, cx))
+        .child(deck(app, cx))
 }
 
 /// The top strip of a column: a title and optional controls on the right.
 pub fn header(title: impl Into<gpui::SharedString>, app: &SeekApp) -> gpui::Div {
     let theme = &app.theme;
     div()
-        .window_control_area(WindowControlArea::Drag)
         .flex()
         .flex_none()
         .items_center()
