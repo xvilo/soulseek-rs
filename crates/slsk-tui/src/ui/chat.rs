@@ -23,13 +23,7 @@ pub fn list_width(area_width: u16) -> u16 {
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let theme = &app.theme;
-    let [header, _, body] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Fill(1),
-    ])
-    .areas(area);
-    chrome::header(frame, header, "Chat", "Private conversations", theme);
+    let body = area;
 
     let list_width = list_width(area.width);
     let names: Vec<&str> = app.state.private_chats.keys().map(String::as_str).collect();
@@ -92,7 +86,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(
         Paragraph::new(Line::from(vec![
             Span::styled(
-                format!("@{current}"),
+                current.to_owned(),
                 theme.text().add_modifier(Modifier::BOLD),
             ),
             Span::styled(format!("   {status}"), theme.muted()),
@@ -107,7 +101,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         app.utc_offset,
         theme,
     );
-    let placeholder = format!("Message @{current}");
+    let placeholder = format!("Message {current}");
     let look = InputLook {
         style: theme.surface(),
         placeholder: &placeholder,
@@ -128,9 +122,10 @@ pub fn person_row(
     width: u16,
 ) -> Line<'static> {
     let theme = &app.theme;
+    let status = app.state.users.get(name).map(|user| user.status);
     let dot = Span::styled(
-        "● ",
-        status_style(theme, app.state.users.get(name).map(|user| user.status)),
+        format!("{} ", status_glyph(theme, status)),
+        status_style(theme, status),
     );
     list_row(theme, dot, name, unread, selected, focused, width)
 }
@@ -145,7 +140,7 @@ pub fn list_row(
     width: u16,
 ) -> Line<'static> {
     let badge = if unread > 0 {
-        format!(" {unread} ")
+        format!(" {unread}")
     } else {
         String::new()
     };
@@ -166,14 +161,24 @@ pub fn list_row(
         Style::new()
     };
     Line::from(vec![
-        Span::raw(" "),
+        chrome::cursor(focused, theme),
         prefix,
         Span::styled(name, name_style),
         Span::raw(" ".repeat(padding)),
-        Span::styled(badge, theme.on_accent()),
+        Span::styled(badge, theme.accent().add_modifier(Modifier::BOLD)),
         Span::raw(" "),
     ])
     .style(row_style)
+}
+
+/// Each status has its own shape, so it reads without the colour.
+pub fn status_glyph(theme: &Theme, status: Option<UserStatus>) -> &'static str {
+    let glyphs = theme.glyphs;
+    match status {
+        Some(UserStatus::Online) => glyphs.dot,
+        Some(UserStatus::Away) => glyphs.away,
+        Some(UserStatus::Offline) | None => glyphs.offline,
+    }
 }
 
 pub fn status_style(theme: &Theme, status: Option<UserStatus>) -> Style {

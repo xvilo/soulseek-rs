@@ -17,6 +17,7 @@ use slsk_config::theme::ThemeLibrary;
 use slsk_core::Client;
 use slsk_core::api::{Command, ConnectionState, Event, NoticeLevel};
 use slsk_core::state::{AppState, Notice};
+use slsk_core::throughput::{Speeds, ThroughputHistory};
 
 use crate::screens::Section;
 use crate::screens::browse::BrowseScreen;
@@ -28,9 +29,10 @@ use crate::screens::settings::SettingsScreen;
 use crate::screens::transfers::TransfersScreen;
 use crate::screens::users::UsersScreen;
 use crate::theme::{ColorMode, Theme};
-use crate::ui::sidebar;
+use crate::ui::tabs;
 
 const TOAST_DURATION: Duration = Duration::from_secs(6);
+const SPEED_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Things a screen asks for that reach beyond itself.
 #[derive(Debug, Clone, PartialEq)]
@@ -79,12 +81,18 @@ pub struct App {
     client: Client,
     credentials: Arc<dyn CredentialStore>,
     pub(crate) themes: ThemeLibrary,
+    /// What the terminal announced; the colours setting may override it.
     color_mode: ColorMode,
     pub(crate) theme: Theme,
     pub(crate) utc_offset: FixedOffset,
     pub(crate) section: Section,
     pub(crate) overlay: Option<Overlay>,
     pub(crate) toast: Option<Toast>,
+    pub(crate) throughput: ThroughputHistory,
+    /// The width of the last frame drawn, so mouse clicks on the tabs can
+    /// be matched to what was on screen.
+    pub(crate) screen_width: u16,
+    last_speed_sample: Option<Instant>,
     pub(crate) login: LoginForm,
     pub(crate) search: SearchScreen,
     pub(crate) chat: ChatScreen,
@@ -113,13 +121,19 @@ impl App {
             state: AppState::default(),
             client,
             credentials,
-            theme: Theme::new(&resolved, color_mode),
+            theme: Theme::new(
+                &resolved,
+                ColorMode::choose(resolved.terminal.colors, color_mode),
+            ),
             themes,
             color_mode,
             utc_offset,
             section: Section::Search,
             overlay: None,
             toast: None,
+            throughput: ThroughputHistory::default(),
+            screen_width: 80,
+            last_speed_sample: None,
             login: LoginForm::default(),
             search: SearchScreen::default(),
             chat: ChatScreen::default(),
@@ -133,6 +147,11 @@ impl App {
             open_folder_requests: Vec::new(),
             quit: false,
         }
+    }
+
+    #[must_use]
+    pub fn section(&self) -> Section {
+        self.section
     }
 
     #[must_use]
@@ -161,6 +180,13 @@ impl App {
     }
 
     pub fn tick(&mut self, now: Instant) {
+        if self
+            .last_speed_sample
+            .is_none_or(|last| now.duration_since(last) >= SPEED_SAMPLE_INTERVAL)
+        {
+            self.throughput.record(Speeds::of(&self.state.transfers));
+            self.last_speed_sample = Some(now);
+        }
         if let Some(toast) = &mut self.toast {
             match toast.expires_at {
                 None => toast.expires_at = Some(now + TOAST_DURATION),
@@ -285,7 +311,7 @@ impl App {
         self.mark_visible_conversation_read();
     }
 
-    /// The number shown on a sidebar item, if any.
+    /// The number shown next to a section tab, if any.
     #[must_use]
     pub(crate) fn badge(&self, section: Section) -> Option<usize> {
         let count = match section {
@@ -313,8 +339,8 @@ impl App {
         }
         let key = match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                if mouse.column < sidebar::WIDTH
-                    && let Some(section) = sidebar::section_at(mouse.row, self.theme.row_gap)
+                if mouse.row == tabs::ROW
+                    && let Some(section) = tabs::section_at(self, mouse.column)
                 {
                     self.section = section;
                     self.mark_visible_conversation_read();
@@ -453,7 +479,8 @@ impl App {
             .as_ref()
             .map_or_else(Default::default, |settings| settings.appearance.clone());
         let resolved = ResolvedTheme::resolve(&self.themes, &appearance);
-        self.theme = Theme::new(&resolved, self.color_mode);
+        let mode = ColorMode::choose(resolved.terminal.colors, self.color_mode);
+        self.theme = Theme::new(&resolved, mode);
     }
 
     /// Shows a message in the corner, the same way engine notices appear.

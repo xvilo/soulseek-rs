@@ -34,6 +34,37 @@ impl RemoteFile {
     pub fn folder(&self) -> &str {
         self.path.rsplit_once('\\').map_or("", |(folder, _)| folder)
     }
+
+    /// How good the file is likely to sound, for colouring results.
+    #[must_use]
+    pub fn quality_tier(&self) -> QualityTier {
+        const LOSSLESS: [&str; 7] = ["flac", "alac", "ape", "wav", "aiff", "aif", "wv"];
+        let extension = self
+            .path
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.to_lowercase());
+        let attributes = &self.attributes;
+        if extension.is_some_and(|extension| LOSSLESS.contains(&extension.as_str()))
+            || attributes.bit_depth.is_some()
+            || (attributes.bitrate.is_none() && attributes.sample_rate.is_some())
+        {
+            return QualityTier::Lossless;
+        }
+        match attributes.bitrate {
+            // V0 averages about 245 kbps, so it counts with 256 and 320.
+            Some(bitrate) if bitrate >= 220 => QualityTier::High,
+            Some(_) => QualityTier::Low,
+            None => QualityTier::Unknown,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QualityTier {
+    Lossless,
+    High,
+    Low,
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -287,4 +318,48 @@ pub enum Event {
         level: NoticeLevel,
         text: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str, attributes: FileAttributes) -> RemoteFile {
+        RemoteFile {
+            path: path.into(),
+            size: 1,
+            attributes,
+        }
+    }
+
+    #[test]
+    fn quality_tiers_follow_format_and_bitrate() {
+        let bitrate = |kbps| FileAttributes {
+            bitrate: Some(kbps),
+            ..FileAttributes::default()
+        };
+        let hires = FileAttributes {
+            sample_rate: Some(44_100),
+            bit_depth: Some(16),
+            ..FileAttributes::default()
+        };
+        let cases = [
+            (
+                file("a\\01.flac", FileAttributes::default()),
+                QualityTier::Lossless,
+            ),
+            (file("a\\01.FLAC", bitrate(900)), QualityTier::Lossless),
+            (file("a\\01.m4a", hires), QualityTier::Lossless),
+            (file("a\\01.mp3", bitrate(320)), QualityTier::High),
+            (file("a\\01.mp3", bitrate(245)), QualityTier::High),
+            (file("a\\01.mp3", bitrate(192)), QualityTier::Low),
+            (
+                file("a\\01.mp3", FileAttributes::default()),
+                QualityTier::Unknown,
+            ),
+        ];
+        for (file, tier) in cases {
+            assert_eq!(file.quality_tier(), tier, "{}", file.path);
+        }
+    }
 }

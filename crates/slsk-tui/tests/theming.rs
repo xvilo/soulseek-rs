@@ -40,11 +40,32 @@ fn picking_a_theme_in_settings_redraws_at_once() {
     let mut harness = Harness::logged_in();
     harness.key(KeyCode::F(7));
     for _ in 0..30 {
-        if harness.render(120, 60).contains("› Theme") {
+        if harness.render(120, 60).contains("▌ Theme") {
             break;
         }
         harness.key(KeyCode::Down);
     }
     harness.key(KeyCode::Right);
     assert_eq!(harness.background_at(60, 15), builtin_background("light"));
+}
+
+#[test]
+fn boxes_wrap_the_section_in_a_rounded_border() {
+    let mut harness = Harness::logged_in();
+    let mut boxed = settings();
+    boxed.appearance.terminal.borders = slsk_config::settings::Borders::Boxes;
+    harness.event(Event::SettingsChanged(Box::new(boxed)));
+    let screen = harness.render(80, 24);
+    let lines: Vec<&str> = screen.lines().collect();
+    assert!(lines[1].contains('╭'), "{screen}");
+    assert!(lines[22].contains('╰'), "{screen}");
+}
+
+#[test]
+fn the_terminal_colours_setting_keeps_the_terminal_background() {
+    let mut harness = Harness::logged_in();
+    let mut own = settings();
+    own.appearance.terminal.colors = slsk_config::settings::TerminalColors::Terminal;
+    harness.event(Event::SettingsChanged(Box::new(own)));
+    assert_eq!(harness.background_at(60, 15), TermColor::Reset);
 }

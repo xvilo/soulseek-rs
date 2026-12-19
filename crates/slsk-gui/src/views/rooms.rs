@@ -235,7 +235,7 @@ fn room_view(app: &mut SeekApp, room: &str, cx: &mut Context<SeekApp>) -> AnyEle
             .w(px(232.0))
             .h_full()
             .overflow_y_scroll()
-            .bg(c.sidebar)
+            .bg(c.chrome)
             .px(theme.unit * 1.5)
             .child(section_label(
                 &format!("Members — {}", state.members.len()),

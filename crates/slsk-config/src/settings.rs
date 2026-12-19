@@ -117,6 +117,35 @@ pub enum Density {
     Roomy,
 }
 
+/// How far apart the theme's background, surfaces and muted text sit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Contrast {
+    Soft,
+    #[default]
+    Standard,
+    High,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Corners {
+    Square,
+    #[default]
+    Soft,
+    Round,
+}
+
+/// The desktop app's typeface. `Custom` names any installed family.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Font {
+    #[default]
+    Bundled,
+    System,
+    Custom(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Appearance {
@@ -125,6 +154,12 @@ pub struct Appearance {
     pub density: Density,
     pub font_scale: f32,
     pub reduce_motion: bool,
+    pub contrast: Contrast,
+    pub corners: Corners,
+    pub font: Font,
+    /// Lets the desktop behind show through the top bar and deck (macOS).
+    pub translucent: bool,
+    pub terminal: Terminal,
 }
 
 impl Default for Appearance {
@@ -135,8 +170,52 @@ impl Default for Appearance {
             density: Density::Cozy,
             font_scale: 1.0,
             reduce_motion: false,
+            contrast: Contrast::Standard,
+            corners: Corners::Soft,
+            font: Font::Bundled,
+            translucent: false,
+            terminal: Terminal::default(),
         }
     }
+}
+
+/// Options only the terminal app reads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Terminal {
+    pub colors: TerminalColors,
+    pub borders: Borders,
+    pub glyphs: Glyphs,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TerminalColors {
+    /// Truecolour when the terminal says it has it, otherwise 256 colours.
+    #[default]
+    Auto,
+    Truecolor,
+    #[serde(rename = "256")]
+    Ansi256,
+    /// The terminal's own 16 colours and background, so its scheme shows.
+    Terminal,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Borders {
+    #[default]
+    Rules,
+    Boxes,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Glyphs {
+    #[default]
+    Unicode,
+    Ascii,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,6 +371,45 @@ mod tests {
         assert_eq!(outcome.settings.network.server_port, 2242);
         assert_eq!(outcome.settings.limits.upload_slots, 3);
         assert_eq!(outcome.settings.appearance.theme, "dark");
+    }
+
+    #[test]
+    fn appearance_written_before_the_redesign_still_loads() {
+        let (_root, paths) = temp_paths();
+        std::fs::write(
+            paths.settings_file(),
+            "[appearance]\ntheme = \"ocean\"\ndensity = \"compact\"\nfont_scale = 1.1\nreduce_motion = false\n",
+        )
+        .unwrap();
+        let outcome = Settings::load(&paths);
+        assert_eq!(outcome.warning, None);
+        let appearance = outcome.settings.appearance;
+        assert_eq!(appearance.theme, "ocean");
+        assert_eq!(appearance.density, Density::Compact);
+        assert_eq!(appearance.contrast, Contrast::Standard);
+        assert_eq!(appearance.corners, Corners::Soft);
+        assert_eq!(appearance.font, Font::Bundled);
+        assert_eq!(appearance.terminal, Terminal::default());
+    }
+
+    #[test]
+    fn new_appearance_options_parse() {
+        let text = "theme = \"dark\"\ncontrast = \"high\"\ncorners = \"round\"\nfont = { custom = \"Inter\" }\ntranslucent = true\n[terminal]\ncolors = \"256\"\nborders = \"boxes\"\nglyphs = \"ascii\"\n";
+        let appearance: Appearance = toml::from_str(text).unwrap();
+        assert_eq!(appearance.contrast, Contrast::High);
+        assert_eq!(appearance.corners, Corners::Round);
+        assert_eq!(appearance.font, Font::Custom("Inter".into()));
+        assert!(appearance.translucent);
+        assert_eq!(
+            appearance.terminal,
+            Terminal {
+                colors: TerminalColors::Ansi256,
+                borders: Borders::Boxes,
+                glyphs: Glyphs::Ascii,
+            }
+        );
+        let again: Appearance = toml::from_str(&toml::to_string(&appearance).unwrap()).unwrap();
+        assert_eq!(again, appearance);
     }
 
     #[test]

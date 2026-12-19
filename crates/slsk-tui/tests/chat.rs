@@ -72,12 +72,10 @@ fn private_chat_shows_conversations_and_messages() {
 #[test]
 fn viewing_a_conversation_clears_its_unread_badge() {
     let mut harness = private_chats();
-    let before = harness.screen();
-    let chat_row = before.lines().find(|row| row.contains("F4")).unwrap();
-    assert!(chat_row.contains(" 3 "), "{chat_row}");
+    let chat_row = harness.tab_bar();
+    assert!(chat_row.contains("Chat 3"), "{chat_row}");
     harness.key(KeyCode::F(4));
-    let after = harness.screen();
-    let chat_row = after.lines().find(|row| row.contains("F4")).unwrap();
+    let chat_row = harness.tab_bar();
     assert!(chat_row.contains(" 1 "), "{chat_row}");
 }
 
@@ -274,7 +272,7 @@ fn page_up_scrolls_messages_without_changing_room() {
     });
     harness.key(KeyCode::PageUp);
     let screen = harness.render(160, 48);
-    assert!(screen.contains("#electronic"), "{screen}");
+    assert!(screen.contains("electronic   "), "{screen}");
 }
 
 #[test]

@@ -6,6 +6,7 @@ pub mod api;
 pub mod client;
 mod engine;
 pub mod state;
+pub mod throughput;
 
 pub use client::{Client, DetachedClient, EventReceiver};
 pub use engine::{EngineConfig, PortMappingMode};

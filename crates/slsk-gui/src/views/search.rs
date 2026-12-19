@@ -227,7 +227,7 @@ fn filter_bar(
         .gap(theme.gap)
         .px(theme.unit * 3.0)
         .py(theme.unit * 1.5)
-        .bg(theme.colors.sidebar)
+        .bg(theme.colors.chrome)
         .border_b_1()
         .border_color(theme.colors.border)
         .child(labelled("Bitrate ≥", &app.inputs.filter_min_bitrate))

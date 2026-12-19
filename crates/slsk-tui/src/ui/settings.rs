@@ -21,21 +21,12 @@ fn label_width(area_width: u16) -> usize {
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     let theme = app.theme.clone();
-    let [header, _, body, _, hint] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
+    let [body, _, hint] = Layout::vertical([
         Constraint::Fill(1),
         Constraint::Length(1),
         Constraint::Length(1),
     ])
     .areas(area);
-    chrome::header(
-        frame,
-        header,
-        "Settings",
-        "Changes are saved as you make them",
-        &theme,
-    );
     let Some(settings) = app.state.settings.clone() else {
         chrome::empty(frame, body, "Loading settings…", "", &theme);
         return;
@@ -55,8 +46,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
             }
             group = item.group();
             lines.push(Line::styled(
-                group.to_uppercase(),
-                theme.muted().add_modifier(Modifier::BOLD),
+                group.to_owned(),
+                theme.accent().add_modifier(Modifier::BOLD),
             ));
         }
         let selected = index == app.settings.selected.min(items.len() - 1);
@@ -130,7 +121,10 @@ fn row(
     theme: &Theme,
 ) -> Line<'static> {
     let marker = if selected {
-        Span::styled("› ", theme.accent().add_modifier(Modifier::BOLD))
+        Span::styled(
+            format!("{} ", theme.glyphs.cursor),
+            theme.accent().add_modifier(Modifier::BOLD),
+        )
     } else {
         Span::raw("  ")
     };

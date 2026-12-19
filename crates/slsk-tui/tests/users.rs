@@ -4,6 +4,7 @@ use common::{Harness, settings};
 use crossterm::event::KeyCode;
 use slsk_core::api::{Command, Event};
 use slsk_proto::types::{UserStats, UserStatus};
+use slsk_tui::screens::Section;
 
 fn with_people() -> Harness {
     let mut harness = Harness::logged_in();
@@ -94,7 +95,8 @@ fn enter_messages_and_b_browses_a_buddy() {
     assert_eq!(harness.sent(), vec![Command::BrowseUser("erin".into())]);
     harness.key(KeyCode::F(6));
     harness.key(KeyCode::Enter);
-    assert!(harness.screen().contains("@erin"));
+    assert_eq!(harness.app.section(), Section::Chat);
+    assert!(harness.screen().contains("Message erin"));
 }
 
 #[test]

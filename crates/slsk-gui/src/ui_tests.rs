@@ -128,7 +128,7 @@ fn settings_changed_event_changes_the_theme(cx: &mut TestAppContext) {
     settings.appearance.reduce_motion = true;
     h.send(Event::SettingsChanged(Box::new(settings)));
     assert!(h.cx.update(|_, cx| cx.reduce_motion()));
-    assert_eq!(background, gpui::rgb(0x00ff_ffff).into());
+    assert_eq!(background, gpui::rgb(0x00f6_f6f3).into());
 }
 
 #[gpui::test]

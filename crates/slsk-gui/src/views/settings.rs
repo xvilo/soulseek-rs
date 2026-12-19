@@ -173,7 +173,7 @@ fn account(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .gap(theme.unit * 3.0)
         .p(theme.unit * 4.0)
         .rounded(theme.radius * 1.5)
-        .bg(c.sidebar)
+        .bg(c.chrome)
         .child(avatar(&username, px(64.0)))
         .child(
             div()
@@ -302,7 +302,7 @@ fn folder_row(id: (&'static str, usize), path: &str, theme: &SeekTheme) -> gpui:
         .h(theme.row_height * 1.2)
         .px(theme.unit * 2.0)
         .rounded(theme.radius)
-        .bg(theme.colors.sidebar)
+        .bg(theme.colors.chrome)
         .child(
             Icon::new(IconName::Folder)
                 .size(theme.text.large)
@@ -529,7 +529,7 @@ fn theme_card(
                 .w(px(42.0))
                 .h_full()
                 .p(px(6.0))
-                .bg(hsla(p.sidebar))
+                .bg(hsla(p.chrome))
                 .child(line(26.0, p.text_muted))
                 .child(div().h(px(8.0)).rounded(px(3.0)).bg(hsla(p.selection)))
                 .child(line(22.0, p.text_muted)),
@@ -694,7 +694,7 @@ fn appearance(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
             .gap(px(4.0))
             .p(px(4.0))
             .rounded(theme.radius * 1.3)
-            .bg(c.sidebar)
+            .bg(c.chrome)
             .children(density_options),
     );
 
@@ -719,7 +719,7 @@ fn appearance(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
             div()
                 .p(theme.unit * 3.0)
                 .rounded(theme.radius)
-                .bg(c.sidebar)
+                .bg(c.chrome)
                 .flex()
                 .gap(theme.unit * 2.0)
                 .child(avatar("seek", theme.text.body * 2.8))

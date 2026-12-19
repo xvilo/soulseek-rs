@@ -46,7 +46,7 @@ pub fn avatar_with_status(app: &SeekApp, username: &str, theme: &SeekTheme) -> i
                 .right(px(-2.0))
                 .p(px(2.0))
                 .rounded_full()
-                .bg(theme.colors.sidebar)
+                .bg(theme.colors.chrome)
                 .child(dot(status_color(app, username), size * 0.3)),
         )
 }

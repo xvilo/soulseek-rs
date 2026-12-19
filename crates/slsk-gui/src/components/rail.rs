@@ -49,7 +49,7 @@ fn badge_count(app: &SeekApp, section: Section) -> u32 {
 pub fn rail(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
     let theme = &app.theme;
     let c = theme.colors;
-    let background = c.sidebar.blend(c.border.opacity(0.5));
+    let background = c.chrome.blend(c.border.opacity(0.5));
     let mut column = div()
         .flex()
         .flex_col()

@@ -80,7 +80,7 @@ fn main_layout(
                         .flex_none()
                         .w(px(SIDEBAR_WIDTH))
                         .h_full()
-                        .bg(theme.colors.sidebar)
+                        .bg(theme.colors.chrome)
                         .child(sidebar),
                 )
                 .child(

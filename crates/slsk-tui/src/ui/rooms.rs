@@ -19,13 +19,7 @@ const MEMBERS_MIN_TOTAL: u16 = 100;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let theme = &app.theme;
-    let [header, _, body] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Fill(1),
-    ])
-    .areas(area);
-    chrome::header(frame, header, "Rooms", "Public chat rooms", theme);
+    let body = area;
 
     let list_width = list_width(area.width);
     let names: Vec<&str> = app.state.rooms.keys().map(String::as_str).collect();
@@ -44,10 +38,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let focus = app.rooms.focus;
     let [list_items, list_hint] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(list);
-    let mut rows: Vec<Line> = vec![Line::styled(
-        " JOINED",
-        theme.muted().add_modifier(Modifier::BOLD),
-    )];
+    let mut rows: Vec<Line> = vec![Line::styled(" Joined", theme.muted())];
     if names.is_empty() {
         rows.push(Line::styled(" none yet", theme.muted()));
     }
@@ -56,7 +47,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         let selected = Some(*name) == current && focus != RoomsFocus::Directory;
         rows.push(list_row(
             theme,
-            Span::styled("# ", theme.muted()),
+            Span::raw(""),
             name,
             room.unread,
             selected,
@@ -89,7 +80,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(
         Paragraph::new(Line::from(vec![
             Span::styled(
-                format!("#{current}"),
+                current.to_owned(),
                 theme.text().add_modifier(Modifier::BOLD),
             ),
             Span::styled(format!("   {} members", room.members.len()), theme.muted()),
@@ -104,7 +95,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         app.utc_offset,
         theme,
     );
-    let placeholder = format!("Message #{current}");
+    let placeholder = format!("Message {current}");
     let look = InputLook {
         style: theme.surface(),
         placeholder: &placeholder,
@@ -117,8 +108,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     if show_members {
         let names = sorted_member_names(&room.members);
         let mut rows = vec![Line::styled(
-            format!(" MEMBERS — {}", room.members.len()),
-            theme.muted().add_modifier(Modifier::BOLD),
+            format!(" Members  {}", room.members.len()),
+            theme.muted(),
         )];
         let visible = usize::from(members.height.saturating_sub(1));
         let offset = scroll_offset(0, app.rooms.member_selected, visible);
@@ -180,17 +171,19 @@ fn draw_directory(frame: &mut Frame, area: Rect, app: &App) {
                 Style::new()
             };
             Row::new(vec![
-                Cell::from(format!("# {}", room.name)).style(theme.text()),
+                Cell::from(chrome::cursor(index == app.rooms.directory_selected, theme)),
+                Cell::from(room.name.clone()).style(theme.text()),
                 Cell::from(thousands(room.user_count)).style(theme.muted()),
                 Cell::from(if room.private { "private" } else { "" }).style(theme.muted()),
             ])
             .style(style)
         });
-    let header = Row::new(vec!["Room", "Users", ""]).style(theme.muted());
+    let header = Row::new(vec!["", "Room", "Users", ""]).style(theme.muted());
     frame.render_widget(
         Table::new(
             rows,
             [
+                Constraint::Length(1),
                 Constraint::Fill(1),
                 Constraint::Length(8),
                 Constraint::Length(8),

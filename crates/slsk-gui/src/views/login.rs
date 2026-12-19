@@ -63,7 +63,7 @@ pub fn view(
         .gap(theme.gap * 1.6)
         .p(theme.unit * 6.0)
         .rounded(theme.radius * 1.6)
-        .bg(c.sidebar)
+        .bg(c.chrome)
         .border_1()
         .border_color(c.border)
         .shadow_lg()

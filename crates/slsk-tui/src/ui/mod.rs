@@ -3,23 +3,25 @@
 
 mod browse;
 mod chat;
+mod deck;
 mod login;
 mod overlay;
 mod rooms;
 mod search;
 mod settings;
-pub(crate) mod sidebar;
-mod status_bar;
+pub(crate) mod tabs;
 mod toast;
 mod transfers;
 mod users;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::widgets::Block;
+use ratatui::widgets::{Block, BorderType};
+use slsk_config::settings::Borders;
 
 use crate::app::App;
 use crate::screens::Section;
+use crate::widgets::chrome;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
@@ -27,25 +29,34 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.showing_login() {
         login::draw(frame, area, app);
     } else {
-        let [body, status] =
-            Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
-        let [sidebar, main] =
-            Layout::horizontal([Constraint::Length(sidebar::WIDTH), Constraint::Fill(1)])
-                .areas(body);
-        sidebar::draw(frame, sidebar, app);
-        draw_section(frame, inset(main), app);
-        status_bar::draw(frame, status, app);
+        app.screen_width = area.width;
+        let [top, body, rule, bottom] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Fill(1),
+            Constraint::Length(u16::from(app.theme.borders == Borders::Rules)),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+        tabs::draw(frame, top, app);
+        let body = if app.theme.borders == Borders::Boxes {
+            let block = Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(app.theme.border());
+            let inner = block.inner(body);
+            frame.render_widget(block, body);
+            inner
+        } else {
+            body
+        };
+        draw_section(frame, inset(body), app);
+        chrome::rule(frame, rule, &app.theme);
+        deck::draw(frame, bottom, app);
     }
     toast::draw(frame, area, app);
     overlay::draw(frame, area, app);
 }
 
 fn draw_section(frame: &mut Frame, area: Rect, app: &mut App) {
-    let area = Rect {
-        y: area.y + 1,
-        height: area.height.saturating_sub(1),
-        ..area
-    };
     match app.section {
         Section::Search => search::draw(frame, area, app),
         Section::Chat => chat::draw(frame, area, app),
@@ -57,11 +68,10 @@ fn draw_section(frame: &mut Frame, area: Rect, app: &mut App) {
     }
 }
 
-/// The main pane keeps one column of air on each side, like a page margin.
+/// One column of air on the right; the left column holds the cursor mark.
 fn inset(area: Rect) -> Rect {
     Rect {
-        x: area.x + 1,
-        width: area.width.saturating_sub(2),
+        width: area.width.saturating_sub(1),
         ..area
     }
 }
