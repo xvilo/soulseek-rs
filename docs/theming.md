@@ -36,7 +36,7 @@ Colours are written as `"#rrggbb"`. Upper and lower case both work.
 | `upload` | Upload progress and speed, so they read apart from downloads. |
 | `success` | Finished transfers, online buddies. |
 | `warning` | Queued or stalled transfers, away status. |
-| `danger` | Failed transfers, errors, destructive buttons. |
+| `danger` | Failed transfers, errors, and the outline of a destructive button under the pointer. |
 | `selection` | Selected text, and selected rows in the terminal app. The desktop app marks selected rows with a faint wash of `accent` instead. |
 
 Theme files written before the redesign used `sidebar` for `chrome`. Seek still reads `sidebar`. A theme without `extends` that leaves out `upload` gets one made from its accent with the red, green and blue values rotated, so uploads still look different from downloads.
