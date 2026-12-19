@@ -192,3 +192,33 @@ fn x_on_a_row_that_is_not_a_folder_does_nothing() {
     harness.char('x');
     assert_eq!(harness.sent(), vec![]);
 }
+
+#[test]
+fn download_folders_must_be_full_paths() {
+    for label in ["Download folder", "Incomplete downloads"] {
+        let mut harness = on_settings();
+        select(&mut harness, label);
+        for typed in ["", "Downloads/Seek"] {
+            harness.key(KeyCode::Enter);
+            clear_and_type(&mut harness, typed);
+            harness.key(KeyCode::Enter);
+            assert_eq!(harness.sent(), vec![], "{label}: {typed:?}");
+            assert!(
+                harness.screen().contains("Use a full path"),
+                "{label}: {typed:?}"
+            );
+            harness.key(KeyCode::Esc);
+        }
+    }
+}
+
+#[test]
+fn download_folders_may_start_at_home() {
+    let mut harness = on_settings();
+    select(&mut harness, "Download folder");
+    harness.key(KeyCode::Enter);
+    clear_and_type(&mut harness, "~/Seek");
+    harness.key(KeyCode::Enter);
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    assert_eq!(saved(&mut harness).downloads.folder, home.join("Seek"));
+}

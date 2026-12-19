@@ -229,13 +229,16 @@ impl Settings {
         }
     }
 
+    /// A relative folder, e.g. typed into the file by hand, would be
+    /// resolved against wherever the app happened to start, so it is
+    /// replaced like a missing one.
     fn fill_path_defaults(&mut self, paths: &Paths) {
-        if self.downloads.folder.as_os_str().is_empty() {
+        if !self.downloads.folder.is_absolute() {
             self.downloads.folder = UserDirs::new()
                 .and_then(|dirs| dirs.download_dir().map(|dir| dir.join("Seek")))
                 .unwrap_or_else(|| paths.data_dir.join("downloads"));
         }
-        if self.downloads.incomplete_folder.as_os_str().is_empty() {
+        if !self.downloads.incomplete_folder.is_absolute() {
             self.downloads.incomplete_folder = paths.data_dir.join("incomplete");
         }
     }
@@ -297,6 +300,22 @@ mod tests {
         let outcome = Settings::load(&paths);
         assert_eq!(outcome.warning, None);
         assert_eq!(outcome.settings, Settings::default_for(&paths));
+    }
+
+    #[test]
+    fn relative_download_folders_fall_back_to_the_defaults() {
+        let (_root, paths) = temp_paths();
+        std::fs::write(
+            paths.settings_file(),
+            "[downloads]\nfolder = \"Downloads\"\nincomplete_folder = \"\"\n",
+        )
+        .unwrap();
+        let defaults = Settings::default_for(&paths).downloads;
+
+        let loaded = Settings::load(&paths).settings.downloads;
+
+        assert_eq!(loaded.folder, defaults.folder);
+        assert_eq!(loaded.incomplete_folder, defaults.incomplete_folder);
     }
 
     #[test]
