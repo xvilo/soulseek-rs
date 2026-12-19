@@ -9,28 +9,21 @@ use crate::app::App;
 use crate::format;
 use crate::screens::list::scroll_offset;
 use crate::screens::users::UserList;
-use crate::ui::chat::status_style;
+use crate::ui::chat::{status_glyph, status_style};
 use crate::widgets::chrome::{self, TabLabel};
 use crate::widgets::input::{self, InputLook};
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let theme = &app.theme;
-    let [header, _, tabs, _, adding, table] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
+    let [tabs, rule, adding, table] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(if app.users.adding.is_some() { 2 } else { 0 }),
         Constraint::Fill(1),
     ])
     .areas(area);
-    chrome::header(
-        frame,
-        header,
-        "Users",
-        "Buddies and the people you keep out",
-        theme,
-    );
+    chrome::rule(frame, rule, theme);
+    let tabs = chrome::past_cursor(tabs);
 
     let users = app
         .state
@@ -106,7 +99,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             let presence = app.state.users.get(name);
             let status = presence.map(|presence| presence.status);
             let name_cell = Cell::from(Line::from(vec![
-                Span::styled("● ", status_style(theme, status)),
+                Span::styled(
+                    format!("{} ", status_glyph(theme, status)),
+                    status_style(theme, status),
+                ),
                 Span::styled(name.clone(), theme.text()),
                 Span::styled(
                     if presence.is_some_and(|presence| presence.privileged) {
@@ -129,7 +125,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             } else {
                 Style::new()
             };
-            let mut cells = vec![name_cell];
+            let mut cells = vec![
+                Cell::from(chrome::cursor(index == app.users.selected, theme)),
+                name_cell,
+            ];
             if buddies {
                 cells.push(Cell::from(status_text).style(status_style(theme, status)));
                 cells.push(
@@ -149,8 +148,9 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         });
     let (header_row, widths) = if buddies {
         (
-            Row::new(vec!["User", "Status", "Shared", "Speed"]),
+            Row::new(vec!["", "User", "Status", "Shared", "Speed"]),
             vec![
+                Constraint::Length(1),
                 Constraint::Fill(1),
                 Constraint::Length(9),
                 Constraint::Length(16),
@@ -158,7 +158,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             ],
         )
     } else {
-        (Row::new(vec!["User"]), vec![Constraint::Fill(1)])
+        (
+            Row::new(vec!["", "User"]),
+            vec![Constraint::Length(1), Constraint::Fill(1)],
+        )
     };
     frame.render_widget(
         Table::new(rows, widths)

@@ -1,9 +1,9 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Paragraph, Row as TableRow, Table};
-use slsk_core::api::SearchResult;
+use ratatui::widgets::{Cell, HighlightSpacing, Paragraph, Row as TableRow, Table, TableState};
+use slsk_core::api::{QualityTier, SearchResult};
 use slsk_core::state::SearchTab;
 use unicode_width::UnicodeWidthStr;
 
@@ -19,10 +19,7 @@ use crate::widgets::text::{truncate, truncate_start};
 use crate::widgets::text_field::TextField;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
-    let [header, _, query, _, tabs, filters, _, table] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Length(1),
+    let [query, tabs, filters, rule, table] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
@@ -31,14 +28,9 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     ])
     .areas(area);
     let theme = app.theme.clone();
-    chrome::header(
-        frame,
-        header,
-        "Search",
-        "Find files shared by other users",
-        &theme,
-    );
+    let (tabs, filters) = (chrome::past_cursor(tabs), chrome::past_cursor(filters));
     draw_query(frame, query, app);
+    chrome::rule(frame, rule, &theme);
 
     let state = &app.state;
     let screen = &mut app.search;
@@ -82,14 +74,22 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
 fn draw_query(frame: &mut Frame, area: Rect, app: &App) {
     let theme = &app.theme;
     let focused = app.search.focus == SearchFocus::Query;
+    let prompt_style = if focused {
+        theme.accent().add_modifier(Modifier::BOLD)
+    } else {
+        theme.muted()
+    };
+    let [prompt, area] =
+        Layout::horizontal([Constraint::Length(3), Constraint::Fill(1)]).areas(area);
+    frame.render_widget(Paragraph::new(Span::styled(" / ", prompt_style)), prompt);
     let look = InputLook {
-        style: theme.surface(),
+        style: theme.base(),
         placeholder: if focused {
             "Search the network…  Enter to search, Esc to cancel"
         } else {
             "Press / to search"
         },
-        placeholder_style: theme.surface().patch(theme.muted()),
+        placeholder_style: theme.base().patch(theme.muted()),
         focused,
         masked: false,
     };
@@ -266,14 +266,14 @@ impl Column {
     }
 }
 
-const MIN_FILE_WIDTH: u16 = 24;
+const MIN_FILE_WIDTH: u16 = 30;
 
 /// Columns are dropped from the end of this list when space runs out.
 const OPTIONAL_COLUMNS: [Column; 6] = [
     Column::Size,
     Column::Quality,
-    Column::Slot,
     Column::Speed,
+    Column::Slot,
     Column::Queue,
     Column::User,
 ];
@@ -318,7 +318,8 @@ fn draw_results(frame: &mut Frame, area: Rect, tab: &SearchTab, view: &mut TabVi
         return;
     }
     let columns = columns_for(area.width);
-    let fixed: u16 = columns.iter().map(|column| column.width() + 1).sum();
+    // The cursor column takes one cell.
+    let fixed: u16 = 1 + columns.iter().map(|column| column.width() + 1).sum::<u16>();
     let file_width = usize::from(area.width.saturating_sub(fixed));
 
     let line_height = 1 + theme.row_gap;
@@ -328,18 +329,10 @@ fn draw_results(frame: &mut Frame, area: Rect, tab: &SearchTab, view: &mut TabVi
     let rows: Vec<TableRow> = view
         .rows()
         .iter()
-        .enumerate()
         .skip(view.offset)
         .take(visible)
-        .map(|(index, row)| {
-            let style = if index == view.selected {
-                theme.selected()
-            } else {
-                Style::new()
-            };
-            table_row(row, &tab.results, &columns, file_width, theme)
-                .style(style)
-                .bottom_margin(theme.row_gap)
+        .map(|row| {
+            table_row(row, &tab.results, &columns, file_width, theme).bottom_margin(theme.row_gap)
         })
         .collect();
 
@@ -352,9 +345,16 @@ fn draw_results(frame: &mut Frame, area: Rect, tab: &SearchTab, view: &mut TabVi
         Column::File => Constraint::Fill(1),
         other => Constraint::Length(other.width()),
     });
-    frame.render_widget(
-        Table::new(rows, widths).header(header).column_spacing(1),
+    let mut state = TableState::new().with_selected(view.selected.checked_sub(view.offset));
+    frame.render_stateful_widget(
+        Table::new(rows, widths)
+            .header(header)
+            .column_spacing(1)
+            .row_highlight_style(theme.selected())
+            .highlight_symbol(chrome::cursor(true, theme))
+            .highlight_spacing(HighlightSpacing::Always),
         area,
+        &mut state,
     );
 }
 
@@ -399,7 +399,7 @@ fn folder_cell(
                 file_width.saturating_sub(name_width + 4),
             );
             Cell::from(Line::from(vec![
-                Span::styled("▾ ", theme.muted()),
+                Span::styled(format!("{} ", theme.glyphs.open), theme.muted()),
                 Span::styled(
                     truncate(&first.username, file_width.saturating_sub(2)),
                     theme.username(&first.username),
@@ -442,7 +442,14 @@ fn file_cell(
         ))
         .style(theme.text()),
         Column::Size => Cell::from(format::size(result.file.size)).style(theme.text()),
-        Column::Quality => Cell::from(format::quality(&result.file.attributes)).style(theme.text()),
+        Column::Quality => {
+            let style = match result.file.quality_tier() {
+                QualityTier::Lossless => theme.accent(),
+                QualityTier::High => theme.text(),
+                QualityTier::Low | QualityTier::Unknown => theme.muted(),
+            };
+            Cell::from(format::quality(&result.file.attributes)).style(style)
+        }
         Column::User => Cell::from(truncate(&result.username, 14)).style(theme.muted()),
         Column::Slot | Column::Queue | Column::Speed => Cell::from(""),
     }

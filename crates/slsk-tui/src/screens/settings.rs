@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use slsk_config::settings::{Density, Settings};
+use slsk_config::settings::{Borders, Contrast, Density, Glyphs, Settings, TerminalColors};
 use slsk_config::theme::{Color, ThemeLibrary};
 use slsk_core::api::Command;
 
@@ -38,9 +38,13 @@ pub enum Item {
     QueuedFilesPerUser,
     Theme,
     Accent,
+    Contrast,
     Density,
     ReduceMotion,
     FontScale,
+    Colors,
+    Borders,
+    Glyphs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,9 +69,13 @@ impl Item {
             | Self::UploadLimit
             | Self::DownloadLimit
             | Self::QueuedFilesPerUser => "Limits",
-            Self::Theme | Self::Accent | Self::Density | Self::ReduceMotion | Self::FontScale => {
-                "Appearance"
-            }
+            Self::Theme
+            | Self::Accent
+            | Self::Contrast
+            | Self::Density
+            | Self::ReduceMotion
+            | Self::FontScale => "Appearance",
+            Self::Colors | Self::Borders | Self::Glyphs => "Terminal",
         }
     }
 
@@ -95,9 +103,13 @@ impl Item {
             Self::QueuedFilesPerUser => "Queued files per user",
             Self::Theme => "Theme",
             Self::Accent => "Accent colour",
+            Self::Contrast => "Contrast",
             Self::Density => "Density",
             Self::ReduceMotion => "Reduce motion",
             Self::FontScale => "Font scale",
+            Self::Colors => "Colours",
+            Self::Borders => "Borders",
+            Self::Glyphs => "Characters",
         };
         label.to_owned()
     }
@@ -106,7 +118,12 @@ impl Item {
     pub fn kind(self) -> Kind {
         match self {
             Self::PortMapping | Self::PerUserFolders | Self::ReduceMotion => Kind::Switch,
-            Self::Theme | Self::Density => Kind::Choice,
+            Self::Theme
+            | Self::Contrast
+            | Self::Density
+            | Self::Colors
+            | Self::Borders
+            | Self::Glyphs => Kind::Choice,
             Self::SharedFolder(_) | Self::Rescan => Kind::Button,
             Self::FontScale => Kind::Disabled,
             Self::Username
@@ -157,6 +174,30 @@ impl Item {
             }
             .to_owned(),
             Self::ReduceMotion => switch(settings.appearance.reduce_motion),
+            Self::Contrast => match settings.appearance.contrast {
+                Contrast::Soft => "Soft",
+                Contrast::Standard => "Standard",
+                Contrast::High => "High",
+            }
+            .to_owned(),
+            Self::Colors => match settings.appearance.terminal.colors {
+                TerminalColors::Auto => "Automatic",
+                TerminalColors::Truecolor => "Truecolour",
+                TerminalColors::Ansi256 => "256 colours",
+                TerminalColors::Terminal => "Terminal's own",
+            }
+            .to_owned(),
+            Self::Borders => match settings.appearance.terminal.borders {
+                Borders::Rules => "Rules",
+                Borders::Boxes => "Boxes",
+                Borders::None => "None",
+            }
+            .to_owned(),
+            Self::Glyphs => match settings.appearance.terminal.glyphs {
+                Glyphs::Unicode => "Unicode",
+                Glyphs::Ascii => "ASCII",
+            }
+            .to_owned(),
             Self::FontScale => format!("{:.2}×  desktop app only", settings.appearance.font_scale),
         }
     }
@@ -188,9 +229,13 @@ impl Item {
             | Self::Rescan
             | Self::PerUserFolders
             | Self::Theme
+            | Self::Contrast
             | Self::Density
             | Self::ReduceMotion
-            | Self::FontScale => String::new(),
+            | Self::FontScale
+            | Self::Colors
+            | Self::Borders
+            | Self::Glyphs => String::new(),
         }
     }
 
@@ -255,9 +300,13 @@ impl Item {
             | Self::Rescan
             | Self::PerUserFolders
             | Self::Theme
+            | Self::Contrast
             | Self::Density
             | Self::ReduceMotion
-            | Self::FontScale => {}
+            | Self::FontScale
+            | Self::Colors
+            | Self::Borders
+            | Self::Glyphs => {}
         }
         Ok(())
     }
@@ -288,9 +337,13 @@ pub fn items(settings: &Settings) -> Vec<Item> {
         Item::QueuedFilesPerUser,
         Item::Theme,
         Item::Accent,
+        Item::Contrast,
         Item::Density,
         Item::ReduceMotion,
         Item::FontScale,
+        Item::Colors,
+        Item::Borders,
+        Item::Glyphs,
     ]);
     items
 }
@@ -405,12 +458,40 @@ fn cycle(item: Item, settings: &mut Settings, themes: &ThemeLibrary, forward: bo
         }
         Item::Density => {
             let densities = [Density::Compact, Density::Cozy, Density::Roomy];
-            let index = densities
-                .iter()
-                .position(|density| *density == settings.appearance.density)
-                .unwrap_or(1);
-            settings.appearance.density = densities[step(index, densities.len())];
+            settings.appearance.density = next(&densities, settings.appearance.density, step);
+        }
+        Item::Contrast => {
+            let levels = [Contrast::Soft, Contrast::Standard, Contrast::High];
+            settings.appearance.contrast = next(&levels, settings.appearance.contrast, step);
+        }
+        Item::Colors => {
+            let modes = [
+                TerminalColors::Auto,
+                TerminalColors::Truecolor,
+                TerminalColors::Ansi256,
+                TerminalColors::Terminal,
+            ];
+            let terminal = &mut settings.appearance.terminal;
+            terminal.colors = next(&modes, terminal.colors, step);
+        }
+        Item::Borders => {
+            let borders = [Borders::Rules, Borders::Boxes, Borders::None];
+            let terminal = &mut settings.appearance.terminal;
+            terminal.borders = next(&borders, terminal.borders, step);
+        }
+        Item::Glyphs => {
+            let sets = [Glyphs::Unicode, Glyphs::Ascii];
+            let terminal = &mut settings.appearance.terminal;
+            terminal.glyphs = next(&sets, terminal.glyphs, step);
         }
         _ => {}
     }
+}
+
+fn next<T: Copy + PartialEq>(choices: &[T], current: T, step: impl Fn(usize, usize) -> usize) -> T {
+    let index = choices
+        .iter()
+        .position(|choice| *choice == current)
+        .unwrap_or(0);
+    choices[step(index, choices.len())]
 }

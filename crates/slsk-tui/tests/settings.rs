@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use common::{Harness, settings};
 use crossterm::event::{KeyCode, KeyModifiers};
-use slsk_config::settings::{Density, Settings};
+use slsk_config::settings::{Borders, Contrast, Density, Glyphs, Settings, TerminalColors};
 use slsk_config::theme::Color;
 use slsk_core::api::Command;
 
@@ -19,10 +19,9 @@ fn select(harness: &mut Harness, label: &str) {
     harness.key(KeyCode::Home);
     for _ in 0..40 {
         let screen = harness.render(120, 60);
-        if screen
-            .lines()
-            .any(|line| line.contains(&format!("› {label}")))
-        {
+        if screen.lines().any(|line| {
+            line.contains(&format!("▌ {label}")) || line.contains(&format!("> {label}"))
+        }) {
             return;
         }
         harness.key(KeyCode::Down);
@@ -136,6 +135,46 @@ fn right_cycles_the_theme_and_density() {
     select(&mut harness, "Density");
     harness.key(KeyCode::Right);
     assert_eq!(saved(&mut harness).appearance.density, Density::Roomy);
+}
+
+#[test]
+fn right_cycles_the_terminal_appearance_options() {
+    let mut harness = on_settings();
+    select(&mut harness, "Contrast");
+    harness.key(KeyCode::Right);
+    assert_eq!(saved(&mut harness).appearance.contrast, Contrast::High);
+    select(&mut harness, "Colours");
+    harness.key(KeyCode::Right);
+    assert_eq!(
+        saved(&mut harness).appearance.terminal.colors,
+        TerminalColors::Truecolor
+    );
+    select(&mut harness, "Borders");
+    harness.key(KeyCode::Left);
+    assert_eq!(
+        saved(&mut harness).appearance.terminal.borders,
+        Borders::None
+    );
+    select(&mut harness, "Characters");
+    harness.key(KeyCode::Right);
+    assert_eq!(
+        saved(&mut harness).appearance.terminal.glyphs,
+        Glyphs::Ascii
+    );
+}
+
+#[test]
+fn ascii_characters_and_no_borders_redraw_at_once() {
+    let mut harness = on_settings();
+    select(&mut harness, "Borders");
+    harness.key(KeyCode::Left);
+    let screen = harness.render(80, 24);
+    assert!(!screen.contains("────"), "{screen}");
+    select(&mut harness, "Characters");
+    harness.key(KeyCode::Right);
+    let screen = harness.render(80, 24);
+    assert!(screen.contains("> Characters"), "{screen}");
+    assert!(!screen.contains('▁'), "{screen}");
 }
 
 #[test]

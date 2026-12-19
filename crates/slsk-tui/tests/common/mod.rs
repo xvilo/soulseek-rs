@@ -129,4 +129,16 @@ impl Harness {
     pub fn screen(&mut self) -> String {
         self.render(100, 30)
     }
+
+    /// The top line, where the section tabs and their counts are, with
+    /// string indexes matching screen columns.
+    pub fn tab_bar(&mut self) -> String {
+        self.tab_bar_at(100)
+    }
+
+    pub fn tab_bar_at(&mut self, width: u16) -> String {
+        let screen = self.render(width, 20);
+        let line = screen.lines().next().unwrap_or_default();
+        line.trim_matches('"').to_owned()
+    }
 }

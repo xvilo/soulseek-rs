@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Paragraph, Row, Table};
+use ratatui::widgets::{Cell, HighlightSpacing, Paragraph, Row, Table, TableState};
 use slsk_core::api::{Direction, Transfer, TransferState};
 
 use crate::app::App;
@@ -18,21 +18,14 @@ const WIDE: u16 = 100;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     let theme = app.theme.clone();
-    let [header, _, tabs, _, table] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
+    let [tabs, rule, table] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Fill(1),
     ])
     .areas(area);
-    chrome::header(
-        frame,
-        header,
-        "Transfers",
-        "Files moving to and from you",
-        &theme,
-    );
+    chrome::rule(frame, rule, &theme);
+    let tabs = chrome::past_cursor(tabs);
 
     let count = |direction: Direction| {
         app.state
@@ -81,10 +74,9 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
 
     let table_rows: Vec<Row> = rows
         .iter()
-        .enumerate()
         .skip(screen.offset)
         .take(visible)
-        .map(|(index, row)| {
+        .map(|row| {
             let cells = match row {
                 TransferRow::User {
                     username,
@@ -100,12 +92,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
                     transfer_cells(&app.state.transfers[id], bar_width, wide, &theme)
                 }
             };
-            let style = if index == screen.selected {
-                theme.selected()
-            } else {
-                Style::new()
-            };
-            Row::new(cells).style(style).bottom_margin(theme.row_gap)
+            Row::new(cells).bottom_margin(theme.row_gap)
         })
         .collect();
 
@@ -132,11 +119,16 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         )
     };
     let header = Row::new(headers).style(theme.muted());
-    frame.render_widget(
+    let mut state = TableState::new().with_selected(screen.selected.checked_sub(screen.offset));
+    frame.render_stateful_widget(
         Table::new(table_rows, widths)
             .header(header)
-            .column_spacing(1),
+            .column_spacing(1)
+            .row_highlight_style(theme.selected())
+            .highlight_symbol(chrome::cursor(true, &theme))
+            .highlight_spacing(HighlightSpacing::Always),
         table,
+        &mut state,
     );
 }
 
@@ -156,14 +148,17 @@ fn user_cells(
         format!("{} files", transfers.len())
     };
     let name = Cell::from(Line::from(vec![
-        Span::styled("▾ ", theme.muted()),
+        Span::styled(format!("{} ", theme.glyphs.open), theme.muted()),
         Span::styled(username.to_owned(), theme.username(username)),
         Span::styled(format!("  {files}"), theme.muted()),
     ]));
+    let direction = transfers
+        .first()
+        .map_or(Direction::Download, |t| t.direction);
     let bar = Cell::from(progress::bar(
         format::percent(done, total),
         bar_width,
-        theme.accent(),
+        direction_style(direction, theme),
         theme,
     ));
     if wide {
@@ -196,7 +191,9 @@ fn transfer_cells(
         TransferState::Completed => theme.success(),
         TransferState::Failed { .. } => theme.danger(),
         TransferState::Paused | TransferState::Queued { .. } => theme.muted(),
-        TransferState::Connecting | TransferState::InProgress { .. } => theme.accent(),
+        TransferState::Connecting | TransferState::InProgress { .. } => {
+            direction_style(transfer.direction, theme)
+        }
     };
     let name = Cell::from(format!("    {}", transfer.file.file_name())).style(theme.text());
     let bar = Cell::from(progress::bar(
@@ -233,6 +230,14 @@ fn transfer_cells(
     }
 }
 
+/// Downloads take the accent, uploads their own colour, as in the deck.
+fn direction_style(direction: Direction, theme: &Theme) -> Style {
+    match direction {
+        Direction::Download => theme.accent(),
+        Direction::Upload => theme.upload(),
+    }
+}
+
 fn current_speed(transfer: &Transfer) -> u64 {
     match transfer.state {
         TransferState::InProgress { bytes_per_sec } => bytes_per_sec,
@@ -248,11 +253,13 @@ fn status(state: &TransferState, direction: Direction, theme: &Theme) -> (String
         TransferState::Queued { place: None } => ("Queued".into(), theme.warning()),
         TransferState::Connecting => ("Connecting…".into(), theme.muted()),
         TransferState::InProgress { .. } => match direction {
-            Direction::Download => ("Downloading".into(), theme.accent()),
-            Direction::Upload => ("Uploading".into(), theme.accent()),
+            Direction::Download => (format!("{} Downloading", theme.glyphs.down), theme.accent()),
+            Direction::Upload => (format!("{} Uploading", theme.glyphs.up), theme.upload()),
         },
-        TransferState::Paused => ("Paused".into(), theme.muted()),
+        TransferState::Paused => (format!("{} Paused", theme.glyphs.paused), theme.muted()),
         TransferState::Completed => ("Done".into(), theme.success()),
-        TransferState::Failed { reason } => (format!("Failed: {reason}"), theme.danger()),
+        TransferState::Failed { reason } => {
+            (format!("{} {reason}", theme.glyphs.failed), theme.danger())
+        }
     }
 }

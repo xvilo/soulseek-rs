@@ -19,32 +19,32 @@ const QUALITY_MIN_WIDTH: u16 = 56;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     let theme = app.theme.clone();
-    let [header, _, user_input, _, tabs, _, body] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Length(1),
+    let [user_row, tabs, rule, body] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Fill(1),
     ])
     .areas(area);
-    chrome::header(
-        frame,
-        header,
-        "Browse",
-        "Look through a user's shared files",
-        &theme,
-    );
+    chrome::rule(frame, rule, &theme);
+    let tabs = chrome::past_cursor(tabs);
     let focused = app.browse.focus == BrowseFocus::User;
+    let prompt_style = if focused {
+        theme.accent().add_modifier(Modifier::BOLD)
+    } else {
+        theme.muted()
+    };
+    let [prompt, user_input] =
+        Layout::horizontal([Constraint::Length(3), Constraint::Fill(1)]).areas(user_row);
+    frame.render_widget(Paragraph::new(Span::styled(" @ ", prompt_style)), prompt);
     let look = InputLook {
-        style: theme.surface(),
+        style: theme.base(),
         placeholder: if focused {
             "Username…  Enter to browse, Esc to cancel"
         } else {
             "Press / to browse a user"
         },
-        placeholder_style: theme.surface().patch(theme.muted()),
+        placeholder_style: theme.base().patch(theme.muted()),
         focused,
         masked: false,
     };
@@ -116,18 +116,21 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
                 .skip(offset)
                 .take(height)
                 .map(|(index, node)| {
+                    let glyphs = theme.glyphs;
                     let marker = if !node.has_children {
-                        "  "
+                        "  ".to_owned()
                     } else if view.expanded.contains(&node.path) {
-                        "▾ "
+                        format!("{} ", glyphs.open)
                     } else {
-                        "▸ "
+                        format!("{} ", glyphs.closed)
                     };
                     let indent = "  ".repeat(node.depth);
                     let width = usize::from(tree_area.width).saturating_sub(indent.len() + 3);
-                    let style = row_style(index == selected, focus == BrowseFocus::Tree, &theme);
+                    let is_selected = index == selected;
+                    let style = row_style(is_selected, focus == BrowseFocus::Tree, &theme);
                     Line::from(vec![
-                        Span::raw(format!(" {indent}")),
+                        chrome::cursor(is_selected && focus == BrowseFocus::Tree, &theme),
+                        Span::raw(indent),
                         Span::styled(marker, theme.muted()),
                         Span::styled(truncate(&node.name, width), theme.text()),
                     ])
@@ -163,7 +166,9 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
                 .skip(view.file_offset)
                 .take(visible)
                 .map(|(index, file)| {
+                    let on_cursor = index == view.file_selected && focus == BrowseFocus::Files;
                     let mut cells = vec![
+                        Cell::from(chrome::cursor(on_cursor, &theme)),
                         Cell::from(file.name.clone()).style(theme.text()),
                         Cell::from(format::size(file.size)).style(theme.muted()),
                     ];
@@ -180,8 +185,9 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
                 });
             let (titles, widths) = if show_quality {
                 (
-                    vec!["File", "Size", "Quality"],
+                    vec!["", "File", "Size", "Quality"],
                     vec![
+                        Constraint::Length(1),
                         Constraint::Fill(1),
                         Constraint::Length(9),
                         Constraint::Length(18),
@@ -189,8 +195,12 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
                 )
             } else {
                 (
-                    vec!["File", "Size"],
-                    vec![Constraint::Fill(1), Constraint::Length(9)],
+                    vec!["", "File", "Size"],
+                    vec![
+                        Constraint::Length(1),
+                        Constraint::Fill(1),
+                        Constraint::Length(9),
+                    ],
                 )
             };
             let header = Row::new(titles).style(theme.muted().add_modifier(Modifier::BOLD));

@@ -9,6 +9,7 @@ use slsk_core::api::{
     TransferId, TransferState,
 };
 use slsk_proto::types::FileAttributes;
+use slsk_tui::screens::Section;
 
 fn running_download() -> Transfer {
     Transfer {
@@ -57,9 +58,9 @@ fn logged_in_empty_state_wide() {
 fn function_keys_and_alt_digits_switch_sections() {
     let mut harness = Harness::logged_in();
     harness.key(KeyCode::F(2));
-    assert!(harness.screen().contains("▎ Transfers"));
+    assert_eq!(harness.app.section(), Section::Transfers);
     harness.key_with(KeyCode::Char('7'), KeyModifiers::ALT);
-    assert!(harness.screen().contains("▎ Settings"));
+    assert_eq!(harness.app.section(), Section::Settings);
 }
 
 #[test]
@@ -76,9 +77,8 @@ fn unread_messages_show_as_sidebar_badges() {
             },
         });
     }
-    let screen = harness.screen();
-    let chat_row = screen.lines().find(|line| line.contains("Chat")).unwrap();
-    assert!(chat_row.contains(" 3 "), "{chat_row}");
+    let tab_bar = harness.tab_bar();
+    assert!(tab_bar.contains("Chat 3"), "{tab_bar}");
 }
 
 #[test]
@@ -152,21 +152,59 @@ fn mouse(harness: &mut Harness, kind: crossterm::event::MouseEventKind, column: 
 }
 
 #[test]
-fn clicking_a_sidebar_item_switches_section() {
+fn clicking_a_tab_switches_section() {
     use crossterm::event::{MouseButton, MouseEventKind};
     let mut harness = Harness::logged_in();
-    let screen = harness.screen();
-    let row = screen
-        .lines()
-        .position(|line| line.contains("Transfers"))
-        .unwrap();
+    let tab_bar = harness.tab_bar();
+    for section in [Section::Transfers, Section::Settings, Section::Search] {
+        let column = tab_bar.find(section.title()).unwrap();
+        mouse(
+            &mut harness,
+            MouseEventKind::Down(MouseButton::Left),
+            u16::try_from(column + 1).unwrap(),
+            0,
+        );
+        assert_eq!(harness.app.section(), section);
+    }
+}
+
+#[test]
+fn clicking_between_tabs_or_below_them_changes_nothing() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let mut harness = Harness::logged_in();
+    let tab_bar = harness.tab_bar();
+    let gap = tab_bar.find("Transfers").unwrap() - 1;
     mouse(
         &mut harness,
         MouseEventKind::Down(MouseButton::Left),
-        5,
-        u16::try_from(row).unwrap(),
+        u16::try_from(gap).unwrap(),
+        0,
     );
-    assert!(harness.screen().contains("▎ Transfers"));
+    let column = u16::try_from(tab_bar.find("Settings").unwrap()).unwrap();
+    mouse(
+        &mut harness,
+        MouseEventKind::Down(MouseButton::Left),
+        column,
+        3,
+    );
+    assert_eq!(harness.app.section(), Section::Search);
+}
+
+#[test]
+fn narrow_tabs_turn_into_numbers_and_still_click() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let mut harness = Harness::logged_in();
+    let tab_bar = harness.tab_bar_at(50);
+    assert!(tab_bar.contains("1 Search"), "{tab_bar}");
+    assert!(!tab_bar.contains("Transfers"), "{tab_bar}");
+    let column = tab_bar.find(" 2 ").unwrap() + 1;
+    mouse(
+        &mut harness,
+        MouseEventKind::Down(MouseButton::Left),
+        u16::try_from(column).unwrap(),
+        0,
+    );
+    assert_eq!(harness.app.section(), Section::Transfers);
 }
 
 #[test]
@@ -175,5 +213,32 @@ fn scrolling_moves_the_selection() {
     let mut harness = Harness::logged_in();
     harness.key(KeyCode::F(7));
     mouse(&mut harness, MouseEventKind::ScrollDown, 50, 10);
-    assert!(harness.render(120, 48).contains("› Listen port"));
+    assert!(harness.render(120, 48).contains("▌ Listen port"));
+}
+
+#[test]
+fn the_deck_traces_download_speed_once_a_second() {
+    let mut harness = busy_shell();
+    let start = Instant::now();
+    harness.app.tick(start);
+    harness.event(Event::TransferUpdated(running_download()));
+    harness.app.tick(start + Duration::from_millis(500));
+    let idle = harness.render(80, 24);
+    let deck = idle.lines().last().unwrap();
+    assert!(deck.contains("▁▁▁▁▁▁▁▁"), "{deck}");
+
+    harness.app.tick(start + Duration::from_secs(1));
+    let busy = harness.render(80, 24);
+    let deck = busy.lines().last().unwrap();
+    assert!(deck.contains("↓ 1.4 MB/s"), "{deck}");
+    assert!(deck.contains("▁▁▁▁▁▁▁█"), "{deck}");
+}
+
+#[test]
+fn the_deck_keeps_the_connection_when_space_runs_out() {
+    let mut harness = busy_shell();
+    let deck = harness.render(40, 12).lines().last().unwrap().to_owned();
+    assert!(deck.contains("xvilo"), "{deck}");
+    assert!(deck.contains("↓"), "{deck}");
+    assert!(!deck.contains("shared"), "{deck}");
 }

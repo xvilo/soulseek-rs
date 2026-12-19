@@ -4,6 +4,7 @@ use common::Harness;
 use crossterm::event::KeyCode;
 use slsk_core::api::{Command, Event, RemoteFile, SearchId, SearchResult};
 use slsk_proto::types::FileAttributes;
+use slsk_tui::screens::Section;
 
 fn mp3(user: &str, path: &str, size: u64, bitrate: u32, secs: u32) -> SearchResult {
     SearchResult {
@@ -194,7 +195,7 @@ fn b_browses_the_selected_user() {
     harness.key(KeyCode::End);
     harness.char('b');
     assert_eq!(harness.sent(), vec![Command::BrowseUser("carol".into())]);
-    assert!(harness.screen().contains("▎ Browse"));
+    assert_eq!(harness.app.section(), Section::Browse);
 }
 
 #[test]
@@ -202,7 +203,7 @@ fn m_opens_a_private_chat_with_the_selected_user() {
     let mut harness = with_search();
     harness.char('m');
     let screen = harness.screen();
-    assert!(screen.contains("▎ Chat"), "{screen}");
+    assert_eq!(harness.app.section(), Section::Chat);
     assert!(screen.contains("bob"), "{screen}");
 }
 
