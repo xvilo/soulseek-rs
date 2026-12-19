@@ -626,6 +626,33 @@ async fn a_download_fails_after_too_many_attempts() {
 }
 
 #[tokio::test]
+async fn drops_after_progress_do_not_use_up_the_retries() {
+    let mut server = FakeServer::start().await;
+    let config = slsk_core::EngineConfig {
+        max_transfer_retries: 1,
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    support::log_in(&mut server, &mut client).await;
+    let data = song_bytes(4000);
+    let (mut bob, id) = Uploader::queue(&mut server, &mut client, SONG, 4000).await;
+
+    for (token, end) in [(1, 1000), (2, 2000), (3, 3000)] {
+        bob.offer(SONG, token, 4000).await;
+        let (mut file, offset) = Uploader::open_file_connection(&client, token).await;
+        file.send_raw(&data[usize::try_from(offset).unwrap()..end])
+            .await;
+        drop(file);
+        wait_for_state(&mut client, id, TransferState::Queued { place: None }).await;
+        bob.expect_queue_request(SONG).await;
+    }
+
+    bob.offer(SONG, 4, 4000).await;
+    let done = finish_download(&mut client, id, 4, &data).await;
+    assert_eq!(std::fs::read(done.local_path).unwrap(), data);
+}
+
+#[tokio::test]
 async fn progress_alone_does_not_rewrite_the_download_list() {
     let mut server = FakeServer::start().await;
     let config = slsk_core::EngineConfig {
