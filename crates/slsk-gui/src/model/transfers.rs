@@ -26,6 +26,54 @@ pub enum Tone {
     Danger,
 }
 
+/// The state filter next to the direction switch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TransferFilter {
+    #[default]
+    All,
+    Active,
+    Queued,
+    Done,
+    Failed,
+}
+
+impl TransferFilter {
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Active,
+        Self::Queued,
+        Self::Done,
+        Self::Failed,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Active => "Active",
+            Self::Queued => "Queued",
+            Self::Done => "Done",
+            Self::Failed => "Failed",
+        }
+    }
+
+    /// Paused and connecting transfers count as active: they are started
+    /// and not finished, and resuming one is done from that list.
+    pub fn matches(self, state: &TransferState) -> bool {
+        match self {
+            Self::All => true,
+            Self::Active => matches!(
+                state,
+                TransferState::Connecting
+                    | TransferState::InProgress { .. }
+                    | TransferState::Paused
+            ),
+            Self::Queued => matches!(state, TransferState::Queued { .. }),
+            Self::Done => *state == TransferState::Completed,
+            Self::Failed => matches!(state, TransferState::Failed { .. }),
+        }
+    }
+}
+
 fn speed_of(state: &TransferState) -> u64 {
     match state {
         TransferState::InProgress { bytes_per_sec } => *bytes_per_sec,
@@ -38,9 +86,13 @@ fn speed_of(state: &TransferState) -> u64 {
 pub fn groups(
     transfers: &BTreeMap<TransferId, Transfer>,
     direction: Direction,
+    filter: TransferFilter,
 ) -> Vec<TransferGroup> {
     let mut by_user: BTreeMap<&str, TransferGroup> = BTreeMap::new();
-    for transfer in transfers.values().filter(|t| t.direction == direction) {
+    for transfer in transfers
+        .values()
+        .filter(|t| t.direction == direction && filter.matches(&t.state))
+    {
         let group = by_user
             .entry(transfer.username.as_str())
             .or_insert_with(|| TransferGroup {
@@ -181,13 +233,55 @@ mod tests {
             transfer(3, "zed", Direction::Download, active.clone()),
             transfer(4, "amy", Direction::Upload, active),
         ]);
-        let downloads = groups(&transfers, Direction::Download);
+        let downloads = groups(&transfers, Direction::Download, TransferFilter::All);
         assert_eq!(downloads.len(), 2);
         assert_eq!(downloads[0].username, "amy");
         assert_eq!(downloads[0].bytes_per_sec, 0);
         assert_eq!(downloads[1].transfers, [TransferId(1), TransferId(3)]);
         assert_eq!(downloads[1].bytes_per_sec, 20);
-        assert_eq!(groups(&transfers, Direction::Upload).len(), 1);
+        assert_eq!(
+            groups(&transfers, Direction::Upload, TransferFilter::All).len(),
+            1
+        );
+        let active = groups(&transfers, Direction::Download, TransferFilter::Active);
+        assert_eq!(active.len(), 2);
+        assert_eq!(
+            groups(&transfers, Direction::Download, TransferFilter::Done),
+            []
+        );
+    }
+
+    #[test]
+    fn every_state_belongs_to_exactly_one_filter() {
+        let cases = [
+            (
+                TransferState::Queued { place: None },
+                TransferFilter::Queued,
+            ),
+            (TransferState::Connecting, TransferFilter::Active),
+            (
+                TransferState::InProgress { bytes_per_sec: 1 },
+                TransferFilter::Active,
+            ),
+            (TransferState::Paused, TransferFilter::Active),
+            (TransferState::Completed, TransferFilter::Done),
+            (
+                TransferState::Failed {
+                    reason: String::new(),
+                },
+                TransferFilter::Failed,
+            ),
+        ];
+        for (state, home) in cases {
+            assert!(TransferFilter::All.matches(&state));
+            for filter in &TransferFilter::ALL[1..] {
+                assert_eq!(
+                    filter.matches(&state),
+                    *filter == home,
+                    "{state:?} {filter:?}"
+                );
+            }
+        }
     }
 
     #[test]

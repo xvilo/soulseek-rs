@@ -23,6 +23,27 @@ pub fn size(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+/// "19.3 of 36.2 MB": both amounts in the unit of the total, so the
+/// unit is said once.
+#[allow(clippy::cast_precision_loss, reason = "one decimal is shown")]
+pub fn size_of(done: u64, total: u64) -> String {
+    if total < 1024 {
+        return format!("{done} of {total} B");
+    }
+    let mut divisor = 1024.0;
+    let mut unit = 0;
+    while total as f64 / divisor >= 1024.0 && unit < UNITS.len() - 1 {
+        divisor *= 1024.0;
+        unit += 1;
+    }
+    format!(
+        "{:.1} of {:.1} {}",
+        done as f64 / divisor,
+        total as f64 / divisor,
+        UNITS[unit]
+    )
+}
+
 pub fn speed(bytes_per_sec: u64) -> String {
     format!("{}/s", size(bytes_per_sec))
 }
@@ -145,6 +166,13 @@ mod tests {
         assert_eq!(size(1536), "1.5 KB");
         assert_eq!(size(5 * 1024 * 1024 + 300 * 1024), "5.3 MB");
         assert_eq!(size(3 * 1024 * 1024 * 1024), "3.0 GB");
+    }
+
+    #[test]
+    fn partial_sizes_name_the_unit_once() {
+        assert_eq!(size_of(20_237_517, 37_958_451), "19.3 of 36.2 MB");
+        assert_eq!(size_of(0, 2048), "0.0 of 2.0 KB");
+        assert_eq!(size_of(10, 500), "10 of 500 B");
     }
 
     #[test]
