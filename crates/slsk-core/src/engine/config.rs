@@ -9,6 +9,13 @@ pub struct EngineConfig {
     /// repeated for every attempt after it.
     pub reconnect_delays: Vec<Duration>,
     pub keepalive_interval: Duration,
+    /// How long the server may take to answer our login before the attempt
+    /// counts as failed.
+    pub login_timeout: Duration,
+    /// The server connection counts as lost when nothing has arrived on it
+    /// for this long. The server answers every keepalive ping, so this
+    /// should cover more than one `keepalive_interval`.
+    pub server_silence_timeout: Duration,
     /// The address the peer listener binds to, with the port from the
     /// settings.
     pub listen_ip: Ipv4Addr,
@@ -70,6 +77,8 @@ impl Default for EngineConfig {
         Self {
             reconnect_delays: [5, 10, 30, 60].map(Duration::from_secs).to_vec(),
             keepalive_interval: Duration::from_mins(5),
+            login_timeout: Duration::from_secs(30),
+            server_silence_timeout: Duration::from_mins(11),
             listen_ip: Ipv4Addr::UNSPECIFIED,
             port_mapping: PortMappingMode::Upnp,
             port_mapping_timeout: Duration::from_secs(5),

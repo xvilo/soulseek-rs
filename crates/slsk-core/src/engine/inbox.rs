@@ -11,6 +11,7 @@ use super::Engine;
 use super::connect::ConnectNews;
 use super::listener::IncomingConnection;
 use super::peer_connection::{ConnectionId, Owed, PeerEvent};
+use super::server::LinkId;
 use super::shares::SharesNews;
 use super::transfers::{TransferNews, TransferTimer};
 use crate::api::{Event, PortStatus};
@@ -58,6 +59,8 @@ pub(super) enum Timer {
         request: u64,
     },
     Transfer(TransferTimer),
+    /// The server took too long to answer the login on this connection.
+    Login(LinkId),
 }
 
 impl Engine {
@@ -100,6 +103,7 @@ impl Engine {
                 self.user_info_timed_out(&username, request);
             }
             Timer::Transfer(timer) => self.transfer_timer_fired(timer),
+            Timer::Login(link) => self.login_timed_out(link),
         }
     }
 }

@@ -303,8 +303,10 @@ impl Engine {
             self.next_link_id,
             network.server_host.clone(),
             network.server_port,
+            self.config.server_silence_timeout,
             self.link_events.clone(),
         );
+        self.start_timer(self.config.login_timeout, Timer::Login(link.id));
         link.send(ToServer::Login {
             hash: login_hash(&credentials.username, &credentials.password),
             username: credentials.username,
@@ -328,6 +330,13 @@ impl Engine {
         self.reconnect_at = None;
         self.session.phase = Phase::LoggingIn;
         self.open_connection();
+    }
+
+    fn login_timed_out(&mut self, link: LinkId) {
+        let current = self.server.as_ref().map(|server| server.id);
+        if current == Some(link) && self.session.phase == Phase::LoggingIn {
+            self.connection_lost("The server did not answer the login".into());
+        }
     }
 
     fn send_keepalive(&self) {
