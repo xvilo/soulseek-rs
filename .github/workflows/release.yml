@@ -1,0 +1,196 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+# A newer push to main replaces the Latest build, so an older one can stop.
+# Tag builds are never cancelled.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-aarch64, os: macos-latest, target: aarch64-apple-darwin }
+          - { name: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin }
+          - { name: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { name: windows-aarch64, os: windows-11-arm, target: aarch64-pc-windows-msvc }
+          # 22.04 so the Linux binaries need glibc 2.35, not 24.04's 2.39.
+          - { name: linux-x86_64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { name: linux-aarch64, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set the version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=latest" >> "$GITHUB_ENV"
+          fi
+      - name: Install GPUI's Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+            libssl-dev libzstd-dev pkg-config
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} -p slsk-tui -p slsk-gui
+
+      - name: Bundle Seek.app
+        if: matrix.name == 'macos-aarch64'
+        run: |
+          cargo install cargo-bundle --locked
+          cargo bundle --release -p slsk-gui --target ${{ matrix.target }}
+      - name: Collect the macOS binaries
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p out
+          cp target/${{ matrix.target }}/release/slsk-tui target/${{ matrix.target }}/release/slsk-gui out/
+          if [[ -d target/${{ matrix.target }}/release/bundle/osx/Seek.app ]]; then
+            cp -R target/${{ matrix.target }}/release/bundle/osx/Seek.app out/
+          fi
+          mkdir -p dist
+          tar -czf dist/${{ matrix.name }}.tar.gz -C out .
+
+      - name: Package for Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = "target/${{ matrix.target }}/release"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path "$dir/slsk-gui.exe", README.md -DestinationPath "dist/seek-gui-$env:VERSION-${{ matrix.name }}.zip"
+          Compress-Archive -Path "$dir/slsk-tui.exe", README.md -DestinationPath "dist/seek-tui-$env:VERSION-${{ matrix.name }}.zip"
+
+      - name: Package for Linux
+        if: runner.os == 'Linux'
+        run: |
+          dir=target/${{ matrix.target }}/release
+          mkdir -p dist gui tui
+          cp "$dir/slsk-gui" README.md gui/
+          cp "$dir/slsk-tui" README.md tui/
+          tar -czf "dist/seek-gui-$VERSION-${{ matrix.name }}.tar.gz" -C gui .
+          tar -czf "dist/seek-tui-$VERSION-${{ matrix.name }}.tar.gz" -C tui .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ runner.os == 'macOS' && 'part' || 'dist' }}-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  macos-universal:
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set the version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=latest" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: part-macos-*
+          merge-multiple: true
+          path: parts
+      - name: Combine both architectures
+        run: |
+          mkdir arm x86 tui dmg dist
+          tar -xzf parts/macos-aarch64.tar.gz -C arm
+          tar -xzf parts/macos-x86_64.tar.gz -C x86
+
+          lipo -create -output tui/slsk-tui arm/slsk-tui x86/slsk-tui
+          cp README.md tui/
+
+          app=arm/Seek.app
+          exe=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
+          lipo -create -output "$app/Contents/MacOS/$exe" arm/slsk-gui x86/slsk-gui
+          # Replacing the binary breaks the bundle's ad-hoc signature, and
+          # Apple silicon refuses to run arm64 code without a valid one.
+          codesign --force --deep --sign - "$app"
+          codesign --force --sign - tui/slsk-tui
+          lipo -archs tui/slsk-tui "$app/Contents/MacOS/$exe"
+
+          cp -R "$app" dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname Seek -srcfolder dmg -format UDZO "dist/seek-gui-$VERSION-macos-universal.dmg"
+          tar -czf "dist/seek-tui-$VERSION-macos-universal.tar.gz" -C tui .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-macos-universal
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [build, macos-universal]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - name: Write checksums and notes
+        run: |
+          (cd dist && sha256sum -- * > ../SHA256SUMS) && mv SHA256SUMS dist/ && cat dist/SHA256SUMS
+          cat > notes.md <<EOF
+          Built from ${GITHUB_SHA}.
+
+          Each platform has a desktop app (\`seek-gui-…\`) and a terminal app (\`seek-tui-…\`). \`SHA256SUMS\` lists the checksum of every file.
+
+          **macOS:** the app is not signed or notarised, so macOS blocks it on first launch. Right-click Seek.app and choose Open, or clear the quarantine flag after copying it to Applications:
+
+              xattr -dr com.apple.quarantine /Applications/Seek.app
+
+          Do the same for the terminal app: \`xattr -d com.apple.quarantine slsk-tui\`.
+
+          **Windows and Linux:** these builds come from CI and have not been tested by hand yet. Windows may show a SmartScreen warning because the files are not signed. The Linux desktop app needs X11 or Wayland, libxkbcommon and a Vulkan driver.
+          EOF
+      - name: Publish the tag's release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag=$GITHUB_REF_NAME
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+          else
+            prerelease=()
+            [[ "$tag" == *-* ]] && prerelease=(--prerelease)
+            gh release create "$tag" dist/* --verify-tag --title "Seek ${tag#v}" --notes-file notes.md "${prerelease[@]}"
+          fi
+      - name: Replace the Latest build
+        if: github.ref == 'refs/heads/main'
+        run: |
+          gh release delete latest --cleanup-tag --yes || true
+          gh api -X DELETE "repos/$GH_REPO/git/refs/tags/latest" || true
+          gh release create latest dist/* --prerelease --latest=false \
+            --target "$GITHUB_SHA" --title "Latest build" --notes-file notes.md
