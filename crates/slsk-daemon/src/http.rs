@@ -218,6 +218,7 @@ impl Session {
                             tracing::warn!(range = self.range, missed, "a front-end fell behind; sending the whole state again");
                             let subscription = self.hub.subscribe();
                             events = subscription.events;
+                            self.ask_again();
                             self.hello(subscription.state)
                         }
                         Err(RecvError::Closed) => break,
@@ -247,6 +248,17 @@ impl Session {
         }
     }
 
+    /// A browse or user info that arrived while this front-end lagged was
+    /// skipped, and the new hello doesn't carry it, so it is asked for again.
+    fn ask_again(&self) {
+        for username in &self.browses {
+            self.hub.send(Command::BrowseUser(username.clone()));
+        }
+        for username in &self.user_infos {
+            self.hub.send(Command::GetUserInfo(username.clone()));
+        }
+    }
+
     fn hello(&self, state: slsk_core::state::AppState) -> ServerMessage {
         ServerMessage::Hello {
             version: PROTOCOL_VERSION,
@@ -269,9 +281,14 @@ impl Session {
             Command::Search { id, .. } => {
                 self.searches.insert(*id);
             }
+            Command::CancelSearch(id) if search_range(*id) != self.range => {
+                return Some("That search isn't one of yours.".into());
+            }
             Command::CancelSearch(id) => {
+                // A search from before a reconnect was already cancelled when
+                // the old session ended; closing its tab needs nothing more.
                 if !self.searches.remove(id) {
-                    return Some("That search isn't one of yours.".into());
+                    return None;
                 }
             }
             Command::BrowseUser(username) => {
@@ -426,6 +443,37 @@ mod tests {
                 .filter(|command| matches!(command, Command::CancelSearch(_)))
                 .count(),
             2
+        );
+    }
+
+    #[test]
+    fn closing_a_search_from_before_a_reconnect_is_quiet() {
+        use slsk_core::remote::SEARCH_IDS_PER_RANGE;
+
+        let detached = slsk_core::Client::detached();
+        let mut commands = detached.commands;
+        let mut session = Session::new(Hub::new(detached.client), 1);
+        let old = SearchId(SEARCH_IDS_PER_RANGE + 7);
+        assert_eq!(session.command(Command::CancelSearch(old)), None);
+        assert!(commands.try_recv().is_err(), "the old session cancelled it");
+    }
+
+    #[test]
+    fn a_front_end_that_lagged_asks_again_for_what_it_waits_on() {
+        let detached = slsk_core::Client::detached();
+        let mut commands = detached.commands;
+        let mut session = Session::new(Hub::new(detached.client), 1);
+        session.command(Command::BrowseUser("bob".into()));
+        session.command(Command::GetUserInfo("eve".into()));
+        while commands.try_recv().is_ok() {}
+        session.ask_again();
+        assert_eq!(
+            commands.try_recv().ok(),
+            Some(Command::BrowseUser("bob".into()))
+        );
+        assert_eq!(
+            commands.try_recv().ok(),
+            Some(Command::GetUserInfo("eve".into()))
         );
     }
 

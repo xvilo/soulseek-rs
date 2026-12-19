@@ -55,6 +55,7 @@ fn open_with_themes(cx: &mut TestAppContext, themes_dir: PathBuf) -> Harness<'_>
         credentials: credentials.clone(),
         themes_dir,
         watch_themes: false,
+        remote: false,
     };
     let (app, cx) = cx.add_window_view(|window, cx| SeekApp::new(startup, window, cx));
     cx.run_until_parked();
@@ -409,6 +410,7 @@ fn the_keychain_is_read_once_per_username(cx: &mut TestAppContext) {
         credentials: credentials.clone(),
         themes_dir: PathBuf::from("/nonexistent/seek-themes"),
         watch_themes: false,
+        remote: false,
     };
     let (_app, cx) = cx.add_window_view(|window, cx| SeekApp::new(startup, window, cx));
     cx.run_until_parked();

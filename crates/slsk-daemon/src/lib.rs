@@ -69,6 +69,14 @@ pub struct Running {
     _lock: InstanceLock,
 }
 
+impl Running {
+    /// Where local apps find this seekd's address and token.
+    #[must_use]
+    pub fn daemon_file(&self) -> std::path::PathBuf {
+        LocalDaemon::file(&self.paths)
+    }
+}
+
 /// Starts the engine and the HTTP server. Returns once both are up.
 pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Running, DaemonError> {
     let paths = match &options.data_dir {

@@ -123,7 +123,9 @@ export function SearchScreen() {
         onSubmit={(event) => {
           event.preventDefault();
           if (query.trim().length < 3) return;
-          setSelected(socket.search(query.trim()));
+          const id = socket.search(query.trim());
+          if (id === null) return;
+          setSelected(id);
           setQuery("");
         }}
       >

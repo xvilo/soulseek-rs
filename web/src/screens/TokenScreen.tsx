@@ -13,8 +13,8 @@ export function TokenScreen({ rejected, onSubmit }: { rejected: boolean; onSubmi
       >
         <h1>Seek</h1>
         <p className="muted">
-          Enter the token seekd was started with (<code>SEEK_TOKEN</code>). A seekd that made one up prints it at start
-          and keeps it in <code>daemon.json</code> in its data folder.
+          Enter the token seekd was started with (<code>SEEK_TOKEN</code>). A seekd that made one up keeps it
+          in <code>daemon.json</code> in its data folder.
         </p>
         {rejected && <p className="error">Couldn't connect to seekd. Check the token, or whether seekd is running.</p>}
         <label>

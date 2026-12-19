@@ -91,7 +91,7 @@ export function BrowseScreen() {
         onSubmit={(event) => {
           event.preventDefault();
           if (!name.trim()) return;
-          socket.browse(name.trim());
+          if (!socket.browse(name.trim())) return;
           setSelected(name.trim());
           setName("");
         }}

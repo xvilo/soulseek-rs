@@ -26,8 +26,8 @@ async fn main() -> ExitCode {
     };
     if options.token.is_none() && options.token_file.is_none() {
         tracing::info!(
-            "no token was set, so seekd made one up: {} (also in daemon.json in the data folder)",
-            running.token
+            "no token was set, so seekd made one up and wrote it to {}",
+            running.daemon_file().display()
         );
     }
     match running.wait(stop_signal()).await {

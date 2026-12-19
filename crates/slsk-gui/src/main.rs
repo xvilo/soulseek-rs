@@ -44,18 +44,22 @@ fn main() {
 
     // The demo never touches the real data folder, so it can run next to a
     // real session.
+    let mut remote = false;
     let (client, events, credentials, lock): (_, _, Arc<dyn CredentialStore>, _) = if demo_mode {
         let (client, events) = demo::start();
         (client, events, Arc::new(MemoryStore::default()), None)
     } else {
         match start_or_attach(&paths, target) {
             // Attached to a daemon, the password belongs to the daemon's machine.
-            Ok(session) if session.remote.is_some() => (
-                session.client,
-                session.events,
-                Arc::new(MemoryStore::default()),
-                None,
-            ),
+            Ok(session) if session.remote.is_some() => {
+                remote = true;
+                (
+                    session.client,
+                    session.events,
+                    Arc::new(MemoryStore::default()),
+                    None,
+                )
+            }
             Ok(session) => (
                 session.client,
                 session.events,
@@ -90,6 +94,7 @@ fn main() {
         credentials,
         themes_dir: paths.themes_dir(),
         watch_themes: !demo_mode,
+        remote,
     };
 
     gpui_platform::application()

@@ -16,10 +16,10 @@ cargo run --release -p slsk-daemon
 
 ```
 INFO slsk_daemon: seekd listens on http://127.0.0.1:2280
-INFO seekd: no token was set, so seekd made one up: c9576b6875ba65b5d804ce9c16ec7954dfa70eb92b46762b (also in daemon.json in the data folder)
+INFO seekd: no token was set, so seekd made one up and wrote it to /Users/YOU/Library/Application Support/org.soulseek-rs.Seek/daemon.json
 ```
 
-Open <http://127.0.0.1:2280>, paste the token, and log in. `seekd` uses the same data folder as the apps, so it finds your settings, shares and download queue.
+Open <http://127.0.0.1:2280>, paste the `token` from `daemon.json`, and log in. The token isn't logged, so it doesn't end up wherever your logs go. `seekd` uses the same data folder as the apps, so it finds your settings, shares and download queue.
 
 While `seekd` runs, starting `slsk-tui` or `slsk-gui` attaches them to it instead of refusing to run, using the address and token in `daemon.json`. That's how you run the terminal and desktop apps side by side. It only works when `seekd` starts first: an app that started its own engine holds the data folder, and `seekd` then refuses to start:
 
@@ -36,11 +36,12 @@ ERROR seekd: seekd listens on 0.0.0.0:8080, which other machines can reach, so i
 ## Attach an app to a seekd elsewhere
 
 ```sh
-slsk-tui --remote wss://seek.example.com/api/ws --token YOUR_TOKEN
-slsk-gui --remote ws://192.168.1.20:8080/api/ws --token YOUR_TOKEN
+export SEEK_TOKEN=YOUR_TOKEN
+slsk-tui --remote wss://seek.example.com/api/ws
+slsk-gui --remote ws://192.168.1.20:8080/api/ws
 ```
 
-The token can also come from `SEEK_TOKEN`. If `seekd` can't be reached, the app says so and exits:
+`--token YOUR_TOKEN` works too, but other users on the machine can see command-line arguments in the process list, so prefer `SEEK_TOKEN`. If `seekd` can't be reached, the app says so and exits:
 
 ```
 Seek could not start: could not attach to ws://127.0.0.1:2280/api/ws: could not reach seekd: IO error: Connection refused (os error 61)

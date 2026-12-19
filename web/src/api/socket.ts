@@ -85,19 +85,21 @@ export class SeekSocket {
     this.socket = null;
   }
 
-  send(command: Command) {
+  send(command: Command): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN || this.snapshot.link !== "open") {
       this.notify("Warning", "Not connected to seekd, so that didn't go through.");
-      return;
+      return false;
     }
     const message: ClientMessage = { type: "Command", data: command };
     this.socket.send(JSON.stringify(message));
+    return true;
   }
 
-  search(query: string): number {
-    const id = this.nextSearchId++;
+  search(query: string): number | null {
+    const id = this.nextSearchId;
+    if (!this.send({ type: "Search", data: { id, query } })) return null;
+    this.nextSearchId++;
     this.update((state) => startSearch(state, id, query));
-    this.send({ type: "Search", data: { id, query } });
     return id;
   }
 
@@ -106,9 +108,10 @@ export class SeekSocket {
     this.send({ type: "CancelSearch", data: id });
   }
 
-  browse(username: string) {
+  browse(username: string): boolean {
+    if (!this.send({ type: "BrowseUser", data: username })) return false;
     this.update((state) => startBrowse(state, username));
-    this.send({ type: "BrowseUser", data: username });
+    return true;
   }
 
   closeBrowse(username: string) {

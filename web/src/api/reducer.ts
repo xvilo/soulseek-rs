@@ -80,9 +80,47 @@ export function markRoomRead(state: AppState, name: string): AppState {
   return { ...state, rooms: { ...state.rooms, [name]: { ...room, unread: 0 } } };
 }
 
+function lastTime(lines: ChatLine[]): number | null {
+  const last = lines[lines.length - 1];
+  return last ? last.time : null;
+}
+
+function newerThan(lines: ChatLine[], seen: number | null): number {
+  return seen === null ? lines.length : lines.filter((line) => line.time > seen).length;
+}
+
 function replaceShared(state: AppState, other: AppState): AppState {
+  const own = [...Object.values(state.rooms), ...Object.values(state.private_chats)];
+  const times = own.map((chat) => (chat ? lastTime(chat.messages) : null)).filter((time) => time !== null);
+  const seen = times.length > 0 ? Math.max(...times) : null;
+
+  const rooms: { [key: string]: Room } = {};
+  for (const [name, room] of Object.entries(other.rooms)) {
+    if (!room) continue;
+    const mine = state.rooms[name];
+    const unread = mine ? mine.unread + newerThan(room.messages, lastTime(mine.messages)) : 0;
+    rooms[name] = { ...room, unread };
+  }
+  const privateChats: { [key: string]: PrivateChat } = {};
+  for (const [username, chat] of Object.entries(other.private_chats)) {
+    if (!chat) continue;
+    const mine = state.private_chats[username];
+    let unread: number;
+    if (mine) {
+      unread = mine.unread + newerThan(chat.messages, lastTime(mine.messages));
+    } else if (seen === null) {
+      unread = 0;
+    } else {
+      unread = newerThan(chat.messages, seen);
+      if (unread === 0) continue;
+    }
+    privateChats[username] = { ...chat, unread };
+  }
+
   return {
     ...other,
+    rooms,
+    private_chats: privateChats,
     searches: state.searches,
     browses: state.browses,
     user_infos: state.user_infos,

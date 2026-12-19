@@ -208,10 +208,14 @@ pub struct Startup {
     pub credentials: Arc<dyn CredentialStore>,
     pub themes_dir: PathBuf,
     pub watch_themes: bool,
+    /// Attached to a seekd: paths in settings and transfers are on the
+    /// daemon's machine, so local folder pickers and Finder don't apply.
+    pub remote: bool,
 }
 
 pub struct SeekApp {
     pub client: Client,
+    pub remote: bool,
     pub credentials: Arc<dyn CredentialStore>,
     /// Each keychain read can show a macOS prompt, so it is read once per
     /// username rather than on every settings change.
@@ -262,6 +266,7 @@ impl SeekApp {
 
         let mut app = Self {
             client: startup.client,
+            remote: startup.remote,
             credentials: startup.credentials,
             keychain_read_for: None,
             pending_login: None,

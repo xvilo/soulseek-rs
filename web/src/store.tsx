@@ -34,8 +34,7 @@ export function useUserActions() {
   const { go } = useNavigation();
   return {
     browse(username: string) {
-      socket.browse(username);
-      go("browse");
+      if (socket.browse(username)) go("browse");
     },
     message(username: string) {
       go("chat", username);

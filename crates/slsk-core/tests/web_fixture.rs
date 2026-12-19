@@ -95,6 +95,24 @@ fn steps() -> Vec<Step> {
         room: "lounge".into(),
         line: line("carol", "from the daemon", 50, true),
     });
+    for (room, ms) in [("nicotine", 30), ("nicotine", 35)] {
+        shared.apply(&Event::RoomMessage {
+            room: room.into(),
+            line: line("carol", "in the room", ms, true),
+        });
+    }
+    for (username, ms) in [
+        ("erin", 10),
+        ("erin", 20),
+        ("erin", 40),
+        ("closed", 5),
+        ("frank", 60),
+    ] {
+        shared.apply(&Event::PrivateMessage {
+            username: username.into(),
+            line: line(username, "to the daemon", ms, true),
+        });
+    }
     vec![
         event(Event::SettingsChanged(Box::default())),
         event(Event::Connection(ConnectionState::Connecting)),

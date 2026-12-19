@@ -16,7 +16,7 @@ export function Conversation({
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [messages.length]);
+  }, [messages]);
 
   return (
     <div className="conversation">

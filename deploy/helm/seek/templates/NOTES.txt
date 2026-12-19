@@ -23,4 +23,4 @@ service's. If the two differ, use peer.hostPort or hostNetwork instead.
 {{- end }}
 
 Attach the terminal app:
-  slsk-tui --remote wss://<host>/api/ws --token <token>
+  SEEK_TOKEN=<token> slsk-tui --remote wss://<host>/api/ws
