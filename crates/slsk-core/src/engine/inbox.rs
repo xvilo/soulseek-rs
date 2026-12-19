@@ -10,7 +10,7 @@ use slsk_proto::peer::PeerMessage;
 use super::Engine;
 use super::connect::ConnectNews;
 use super::listener::IncomingConnection;
-use super::peer_connection::{ConnectionId, PeerEvent};
+use super::peer_connection::{ConnectionId, Owed, PeerEvent};
 use super::shares::SharesNews;
 use super::transfers::{TransferNews, TransferTimer};
 use crate::api::{Event, PortStatus};
@@ -28,6 +28,7 @@ pub(super) enum Background {
     /// list compresses it and that would stall the engine.
     Reply {
         connection: ConnectionId,
+        answering: Owed,
         frame: Vec<u8>,
     },
     /// Our encoded share list, built from the index of this generation.
@@ -68,7 +69,11 @@ impl Engine {
             Background::Shares(news) => self.handle_shares_news(news),
             Background::Port(status) => self.emit(Event::Port(status)),
             Background::Timer(timer) => self.timer_fired(timer),
-            Background::Reply { connection, frame } => self.send_frame_on(connection, frame),
+            Background::Reply {
+                connection,
+                answering,
+                frame,
+            } => self.send_answer_on(connection, answering, Bytes::from(frame)),
             Background::ShareList { generation, frame } => {
                 self.share_list_built(generation, frame);
             }

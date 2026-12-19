@@ -6,7 +6,7 @@ use slsk_proto::Message;
 use slsk_proto::peer::PeerMessage;
 use slsk_proto::types::SharedFolder;
 
-use super::peer_connection::ConnectionId;
+use super::peer_connection::{ConnectionId, Owed};
 use super::{Background, Engine, Timer};
 use crate::api::Event;
 
@@ -79,15 +79,19 @@ impl Engine {
 
     /// Banned users get an empty list rather than silence, which is what
     /// other clients do. Every request that reaches here must be answered
-    /// with [`Engine::send_share_list_on`]: the connection ignores further
+    /// with [`Engine::send_answer_on`]: the connection ignores further
     /// requests until it is.
     pub(super) fn share_list_requested(&mut self, connection: ConnectionId, username: &str) {
         if self.is_banned(username) {
-            self.send_share_list_on(connection, Bytes::from(empty_share_list().to_frame()));
+            self.send_answer_on(
+                connection,
+                Owed::ShareList,
+                Bytes::from(empty_share_list().to_frame()),
+            );
             return;
         }
         if let Some(frame) = self.shares.share_list.frame_for(self.shares.generation) {
-            self.send_share_list_on(connection, frame);
+            self.send_answer_on(connection, Owed::ShareList, frame);
             return;
         }
         self.shares.share_list.waiting.push(connection);
@@ -121,7 +125,7 @@ impl Engine {
             return;
         }
         for connection in std::mem::take(&mut self.shares.share_list.waiting) {
-            self.send_share_list_on(connection, frame.clone());
+            self.send_answer_on(connection, Owed::ShareList, frame.clone());
         }
         self.shares.share_list.frame = Some((generation, frame));
     }
@@ -134,6 +138,7 @@ impl Engine {
         folder: String,
     ) {
         if self.is_banned(username) {
+            self.leave_unanswered_on(connection, Owed::FolderContents);
             return;
         }
         self.with_index(move |index| {
@@ -145,6 +150,7 @@ impl Engine {
             };
             Some(Background::Reply {
                 connection,
+                answering: Owed::FolderContents,
                 frame: contents.to_frame(),
             })
         });
