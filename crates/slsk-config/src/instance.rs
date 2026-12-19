@@ -72,6 +72,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "Windows locks are mandatory: no other handle can read the file while it is locked"
+    )]
     fn lock_file_holds_pid() {
         let (_root, paths) = temp_paths();
         let _lock = InstanceLock::acquire(&paths).unwrap();
