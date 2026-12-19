@@ -111,22 +111,23 @@ pub fn leading_transfer(transfers: &BTreeMap<TransferId, Transfer>) -> Option<(&
     Some((leader, running.len() - 1))
 }
 
-/// Heights from 0.0 to 1.0 for the newest `count` samples, scaled to the
-/// largest of them, so a slow minute still shows its shape.
+/// Below this, a trace stays near the bottom instead of blowing a trickle
+/// up to full height.
+const SPARKLINE_FLOOR: u64 = 1024;
+
+/// Heights from 0.0 to 1.0 for the newest `count` samples. The scale sits a
+/// quarter above the average, so a steady speed draws at 80% and a spike
+/// still reaches the top.
 #[allow(clippy::cast_precision_loss, reason = "a sparkline needs no precision")]
 pub fn sparkline(samples: &[u64], count: usize) -> Vec<f32> {
     let recent = &samples[samples.len().saturating_sub(count)..];
-    let peak = recent.iter().copied().max().unwrap_or(0);
-    recent
-        .iter()
-        .map(|&sample| {
-            if peak == 0 {
-                0.0
-            } else {
-                sample as f32 / peak as f32
-            }
-        })
-        .collect()
+    if recent.is_empty() {
+        return Vec::new();
+    }
+    let peak = recent.iter().copied().max().unwrap_or(0) as f32;
+    let average = recent.iter().sum::<u64>() as f32 / recent.len() as f32;
+    let scale = peak.max(average * 1.25).max(SPARKLINE_FLOOR as f32);
+    recent.iter().map(|&sample| sample as f32 / scale).collect()
 }
 
 /// From 0.0 to 1.0. A zero-byte file counts as done once completed.
@@ -292,11 +293,24 @@ mod tests {
     }
 
     #[test]
-    fn sparklines_keep_the_newest_samples_scaled_to_their_peak() {
+    fn sparklines_leave_headroom_above_a_steady_speed() {
+        let close = |heights: Vec<f32>, expected: &[f32]| {
+            assert_eq!(heights.len(), expected.len());
+            for (height, want) in heights.iter().zip(expected) {
+                assert!((height - want).abs() < 0.01, "{heights:?} vs {expected:?}");
+            }
+        };
         assert_eq!(sparkline(&[], 3), Vec::<f32>::new());
-        assert_eq!(sparkline(&[5, 10], 3), [0.5, 1.0]);
-        assert_eq!(sparkline(&[40, 1, 2, 4], 3), [0.25, 0.5, 1.0]);
-        assert_eq!(sparkline(&[0, 0], 3), [0.0, 0.0]);
+        close(sparkline(&[2_000_000; 5], 60), &[0.8; 5]);
+        close(sparkline(&[0, 0, 0], 60), &[0.0; 3]);
+        let spike = sparkline(&[100_000, 100_000, 100_000, 1_000_000], 60);
+        assert!((spike[3] - 1.0).abs() < 0.01, "{spike:?}");
+        assert!(spike[0] < 0.2, "{spike:?}");
+        close(sparkline(&[9, 1_000_000, 1_000_000], 2), &[0.8, 0.8]);
+        assert!(
+            sparkline(&[10, 10], 60)[0] < 0.1,
+            "a trickle stays near the floor"
+        );
     }
 
     #[test]

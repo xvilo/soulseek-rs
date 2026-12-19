@@ -25,13 +25,28 @@ use crate::model::transfers::{
 use crate::platform::reveal_in_finder;
 use crate::theme::SeekTheme;
 
-/// Fixed widths, so every row puts its columns at the same x.
-const PROGRESS_WIDTH: f32 = 160.0;
-const SIZE_WIDTH: f32 = 150.0;
-const STATUS_WIDTH: f32 = 180.0;
+/// Each column starts at its base width and takes one share of the spare
+/// width up to its cap; the file name takes `FILE_SHARE` shares. Every row
+/// is built the same way, so the columns line up.
+const PROGRESS_WIDTH: (f32, f32) = (160.0, 260.0);
+const SIZE_WIDTH: (f32, f32) = (150.0, 200.0);
+const STATUS_WIDTH: (f32, f32) = (180.0, 260.0);
+const FILE_SHARE: f32 = 4.0;
 /// Room for the most buttons a row can have: pause, resume or retry,
 /// then reveal and remove.
 const ACTION_SLOTS: f32 = 3.0;
+
+fn column((base, cap): (f32, f32)) -> gpui::Div {
+    let mut column = div().w(px(base)).max_w(px(cap)).flex_shrink_0();
+    column.style().flex_grow = Some(1.0);
+    column
+}
+
+fn file_column() -> gpui::Div {
+    let mut column = div().flex_1().min_w_0();
+    column.style().flex_grow = Some(FILE_SHARE);
+    column
+}
 
 fn actions_width(theme: &SeekTheme) -> Pixels {
     theme.row_height * 0.75 * ACTION_SLOTS + px(4.0)
@@ -249,7 +264,6 @@ pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
 
 fn column_headers(theme: &SeekTheme) -> impl IntoElement {
     let c = theme.colors;
-    let cell = |width: Pixels, label: &'static str| div().w(width).flex_none().child(label);
     div()
         .flex()
         .flex_none()
@@ -263,23 +277,24 @@ fn column_headers(theme: &SeekTheme) -> impl IntoElement {
         .text_size(theme.text.small)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c.text_muted)
-        .child(div().flex_1().min_w_0().child("File"))
-        .child(cell(px(PROGRESS_WIDTH), "Progress"))
-        .child(cell(px(SIZE_WIDTH), "Size"))
-        .child(cell(px(STATUS_WIDTH), "Status"))
+        .child(file_column().child("File"))
+        .child(column(PROGRESS_WIDTH).child("Progress"))
+        .child(column(SIZE_WIDTH).child("Size"))
+        .child(column(STATUS_WIDTH).child("Status"))
         .child(div().w(actions_width(theme)).flex_none())
 }
 
 fn row(app: &SeekApp, row: &Row, index: usize, cx: &mut Context<SeekApp>) -> AnyElement {
     let theme = &app.theme;
-    // A uniform list sizes its items to their content unless told to fill.
+    // A uniform list sizes its items to their content unless told to fill,
+    // and gives every item the first one's height.
     let base = div()
         .id(("transfer-row", index))
         .w_full()
         .flex()
         .items_center()
         .gap(theme.unit * 3.0)
-        .h(theme.row_height * 1.5)
+        .h(theme.row_height)
         .px(theme.unit * 3.0)
         .font_features(SeekTheme::tabular_figures());
     match row {
@@ -288,6 +303,10 @@ fn row(app: &SeekApp, row: &Row, index: usize, cx: &mut Context<SeekApp>) -> Any
             count,
             bytes_per_sec,
         } => base
+            .when(index > 0, |row| {
+                row.border_t_1()
+                    .border_color(theme.colors.border.opacity(0.6))
+            })
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -382,10 +401,8 @@ fn transfer_row(
         other => tone_color(other, theme),
     };
     let fraction = progress(transfer);
-    let small_muted = |width: f32| {
-        div()
-            .w(px(width))
-            .flex_none()
+    let small_muted = |width| {
+        column(width)
             .text_size(theme.text.small)
             .text_color(c.text_muted)
     };
@@ -394,10 +411,9 @@ fn transfer_row(
         .debug_selector(move || format!("transfer-row-{}", id.0))
         .hover(move |style| style.bg(c.surface_hover.opacity(0.5)))
         .child(
-            div()
+            file_column()
+                .debug_selector(move || format!("transfer-file-{}", id.0))
                 .flex()
-                .flex_1()
-                .min_w_0()
                 .items_center()
                 .gap(theme.unit * 1.5)
                 .child(
@@ -409,9 +425,8 @@ fn transfer_row(
                 .child(quality_chip(&transfer.file, theme)),
         )
         .child(
-            div()
-                .w(px(PROGRESS_WIDTH))
-                .flex_none()
+            column(PROGRESS_WIDTH)
+                .debug_selector(move || format!("transfer-progress-{}", id.0))
                 .flex()
                 .items_center()
                 .gap(theme.unit * 2.0)

@@ -1,6 +1,7 @@
 //! Browse: users whose shares were opened in the sidebar; a folder tree and
 //! the selected folder's files in the content pane.
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
     ParentElement, StatefulInteractiveElement, Styled, div, px,
@@ -59,7 +60,12 @@ pub fn sidebar(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         )
         .child(
             sidebar_body("browse-users", app)
-                .child(section_label("Shares", &theme))
+                .when(!app.state.browses.is_empty(), |list| {
+                    list.child(
+                        section_label("Shares", &theme)
+                            .debug_selector(|| "browse-shares-heading".into()),
+                    )
+                })
                 .children(users),
         )
         .into_any_element()
