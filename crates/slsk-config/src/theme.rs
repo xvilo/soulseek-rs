@@ -60,6 +60,60 @@ impl Color {
         }
     }
 
+    /// The same colour a third of the way round the colour wheel, made by
+    /// rotating the channels. Lightness stays close, so contrast holds.
+    #[must_use]
+    pub fn rotated_hue(self) -> Self {
+        Self {
+            r: self.b,
+            g: self.r,
+            b: self.g,
+        }
+    }
+
+    /// Moves `amount` of the way from this colour to `other`; an amount
+    /// above 1 or below 0 overshoots, clamped at the channel limits.
+    #[must_use]
+    pub fn mix(self, other: Self, amount: f32) -> Self {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped to the channel range first"
+        )]
+        let channel = |from: u8, to: u8| {
+            let from = f32::from(from);
+            (from + (f32::from(to) - from) * amount)
+                .round()
+                .clamp(0.0, 255.0) as u8
+        };
+        Self {
+            r: channel(self.r, other.r),
+            g: channel(self.g, other.g),
+            b: channel(self.b, other.b),
+        }
+    }
+
+    /// WCAG 2 relative luminance, from 0 (black) to 1 (white).
+    #[must_use]
+    pub fn luminance(self) -> f64 {
+        let linear = |channel: u8| {
+            let value = f64::from(channel) / 255.0;
+            if value <= 0.040_45 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b)
+    }
+
+    /// The WCAG 2 contrast ratio between two colours, from 1 to 21.
+    #[must_use]
+    pub fn contrast(self, other: Self) -> f64 {
+        let (a, b) = (self.luminance(), other.luminance());
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
     fn nearest_cube_color(self) -> (u8, Self) {
         const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
         let nearest_level = |channel: u8| -> u8 {
@@ -130,7 +184,8 @@ impl<'de> Deserialize<'de> for Color {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Palette {
     pub background: Color,
-    pub sidebar: Color,
+    /// The strips around the content: the top bar, the deck and list panes.
+    pub chrome: Color,
     pub surface: Color,
     pub surface_hover: Color,
     pub border: Color,
@@ -138,6 +193,8 @@ pub struct Palette {
     pub text_muted: Color,
     pub accent: Color,
     pub accent_text: Color,
+    /// Uploads, so they read apart from downloads, which use the accent.
+    pub upload: Color,
     pub success: Color,
     pub warning: Color,
     pub danger: Color,
@@ -168,7 +225,9 @@ struct ThemeFile {
 #[serde(deny_unknown_fields)]
 struct PartialPalette {
     background: Option<Color>,
-    sidebar: Option<Color>,
+    /// Themes written before the redesign call this `sidebar`.
+    #[serde(alias = "sidebar")]
+    chrome: Option<Color>,
     surface: Option<Color>,
     surface_hover: Option<Color>,
     border: Option<Color>,
@@ -176,6 +235,7 @@ struct PartialPalette {
     text_muted: Option<Color>,
     accent: Option<Color>,
     accent_text: Option<Color>,
+    upload: Option<Color>,
     success: Option<Color>,
     warning: Option<Color>,
     danger: Option<Color>,
@@ -186,7 +246,7 @@ impl PartialPalette {
     fn fill_from(self, base: &Palette) -> Palette {
         Palette {
             background: self.background.unwrap_or(base.background),
-            sidebar: self.sidebar.unwrap_or(base.sidebar),
+            chrome: self.chrome.unwrap_or(base.chrome),
             surface: self.surface.unwrap_or(base.surface),
             surface_hover: self.surface_hover.unwrap_or(base.surface_hover),
             border: self.border.unwrap_or(base.border),
@@ -194,6 +254,7 @@ impl PartialPalette {
             text_muted: self.text_muted.unwrap_or(base.text_muted),
             accent: self.accent.unwrap_or(base.accent),
             accent_text: self.accent_text.unwrap_or(base.accent_text),
+            upload: self.upload.unwrap_or(base.upload),
             success: self.success.unwrap_or(base.success),
             warning: self.warning.unwrap_or(base.warning),
             danger: self.danger.unwrap_or(base.danger),
@@ -201,17 +262,21 @@ impl PartialPalette {
         }
     }
 
+    /// `upload` came after the first 13 tokens, so a complete theme may
+    /// leave it out; it then gets the accent with its hue rotated.
     fn complete(self) -> Option<Palette> {
+        let accent = self.accent?;
         Some(Palette {
             background: self.background?,
-            sidebar: self.sidebar?,
+            chrome: self.chrome?,
             surface: self.surface?,
             surface_hover: self.surface_hover?,
             border: self.border?,
             text: self.text?,
             text_muted: self.text_muted?,
-            accent: self.accent?,
+            accent,
             accent_text: self.accent_text?,
+            upload: self.upload.unwrap_or_else(|| accent.rotated_hue()),
             success: self.success?,
             warning: self.warning?,
             danger: self.danger?,
@@ -222,11 +287,12 @@ impl PartialPalette {
 
 const DEFAULT_PARENT: &str = "dark";
 
-const BUILTIN_FILES: [(&str, &str); 4] = [
+const BUILTIN_FILES: [(&str, &str); 5] = [
     ("dark.toml", include_str!("../themes/dark.toml")),
     ("light.toml", include_str!("../themes/light.toml")),
     ("midnight.toml", include_str!("../themes/midnight.toml")),
     ("ocean.toml", include_str!("../themes/ocean.toml")),
+    ("classic.toml", include_str!("../themes/classic.toml")),
 ];
 
 /// Parses a theme file. Missing tokens come from the theme named in
@@ -271,7 +337,8 @@ fn theme_id(file: &Path) -> String {
         .map_or_else(String::new, |stem| stem.to_string_lossy().to_lowercase())
 }
 
-/// The four themes shipped inside the binary: Dark, Light, Midnight, Ocean.
+/// The themes shipped inside the binary. `dark` and `light` are Deck and
+/// Sleeve; `classic` keeps the colours Seek had before them.
 ///
 /// # Panics
 ///
@@ -395,7 +462,7 @@ mod tests {
     #[test]
     fn all_builtins_load() {
         let ids: Vec<String> = builtin_themes().into_iter().map(|theme| theme.id).collect();
-        assert_eq!(ids, ["dark", "light", "midnight", "ocean"]);
+        assert_eq!(ids, ["dark", "light", "midnight", "ocean", "classic"]);
         assert!(builtin_themes().iter().all(|theme| theme.builtin));
     }
 
@@ -407,7 +474,7 @@ mod tests {
             midnight.palette.background,
             Color::parse("#000000").unwrap()
         );
-        assert_eq!(midnight.palette.accent, builtin("dark").palette.accent);
+        assert_eq!(midnight.palette.danger, builtin("dark").palette.danger);
     }
 
     #[test]
@@ -440,7 +507,7 @@ mod tests {
         let (library, _) = ThemeLibrary::load(dir.path());
         let plain = library.get("plain").unwrap();
         assert_eq!(plain.palette.text, Color::parse("#eeeeee").unwrap());
-        assert_eq!(plain.palette.sidebar, builtin("dark").palette.sidebar);
+        assert_eq!(plain.palette.chrome, builtin("dark").palette.chrome);
     }
 
     #[test]
@@ -457,7 +524,7 @@ mod tests {
             "name = \"Bad\"\n[colors]\naccent = \"blue\"\n",
         );
         let (library, errors) = ThemeLibrary::load(dir.path());
-        assert_eq!(library.ids().len(), 5);
+        assert_eq!(library.ids().len(), 6);
         assert!(library.get("good").is_some());
         assert_eq!(errors.len(), 1);
         assert!(errors[0].to_string().contains("bad.toml"), "{}", errors[0]);
@@ -492,7 +559,10 @@ mod tests {
         );
         let (library, errors) = ThemeLibrary::load(dir.path());
         assert_eq!(errors, []);
-        assert_eq!(library.ids(), ["dark", "light", "midnight", "ocean"]);
+        assert_eq!(
+            library.ids(),
+            ["dark", "light", "midnight", "ocean", "classic"]
+        );
         let dark = library.get("dark").unwrap();
         assert_eq!(dark.name, "My Dark");
         assert!(!dark.builtin);
@@ -505,7 +575,56 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (library, errors) = ThemeLibrary::load(&dir.path().join("absent"));
         assert_eq!(errors, []);
-        assert_eq!(library.ids(), ["dark", "light", "midnight", "ocean"]);
+        assert_eq!(
+            library.ids(),
+            ["dark", "light", "midnight", "ocean", "classic"]
+        );
+    }
+
+    #[test]
+    fn old_theme_with_sidebar_key_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        write_theme(
+            dir.path(),
+            "old.toml",
+            "name = \"Old\"\nextends = \"dark\"\n[colors]\nsidebar = \"#101010\"\n",
+        );
+        let (library, errors) = ThemeLibrary::load(dir.path());
+        assert_eq!(errors, []);
+        let old = library.get("old").unwrap();
+        assert_eq!(old.palette.chrome, Color::parse("#101010").unwrap());
+        assert_eq!(old.palette.upload, builtin("dark").palette.upload);
+    }
+
+    #[test]
+    fn chrome_key_sets_chrome() {
+        let dir = tempfile::tempdir().unwrap();
+        write_theme(
+            dir.path(),
+            "new.toml",
+            "name = \"New\"\n[colors]\nchrome = \"#202020\"\nupload = \"#00ff00\"\n",
+        );
+        let (library, errors) = ThemeLibrary::load(dir.path());
+        assert_eq!(errors, []);
+        let new = library.get("new").unwrap();
+        assert_eq!(new.palette.chrome, Color::parse("#202020").unwrap());
+        assert_eq!(new.palette.upload, Color::parse("#00ff00").unwrap());
+    }
+
+    #[test]
+    fn complete_theme_without_upload_derives_one_from_its_accent() {
+        let text = include_str!("../themes/classic.toml").replace("upload = \"#3ba3d4\"\n", "");
+        assert!(!text.contains("upload"));
+        let theme = parse_theme(Path::new("x.toml"), &text, &[], false).unwrap();
+        assert_ne!(theme.palette.upload, theme.palette.accent);
+        assert_ne!(theme.palette.upload, theme.palette.background);
+    }
+
+    #[test]
+    fn classic_keeps_the_original_surfaces() {
+        let classic = builtin("classic");
+        assert_eq!(classic.palette.background, Color::parse("#313338").unwrap());
+        assert_eq!(classic.palette.surface, Color::parse("#383a40").unwrap());
     }
 
     /// Readers copy these examples, so they must keep parsing.

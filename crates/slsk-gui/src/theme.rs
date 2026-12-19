@@ -12,7 +12,7 @@ use slsk_config::theme::ThemeLibrary;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Colors {
     pub background: Hsla,
-    pub sidebar: Hsla,
+    pub chrome: Hsla,
     pub surface: Hsla,
     pub surface_hover: Hsla,
     pub border: Hsla,
@@ -76,7 +76,7 @@ impl SeekTheme {
         let palette = &resolved.palette;
         let colors = Colors {
             background: hsla(palette.background),
-            sidebar: hsla(palette.sidebar),
+            chrome: hsla(palette.chrome),
             surface: hsla(palette.surface),
             surface_hover: hsla(palette.surface_hover),
             border: hsla(palette.border),
@@ -163,7 +163,7 @@ pub fn apply_to_components(theme: &SeekTheme, cx: &mut App) {
         colors.popover_foreground = c.text;
         colors.list_hover = c.surface_hover;
         colors.list_active = c.selection;
-        colors.sidebar = c.sidebar;
+        colors.sidebar = c.chrome;
         colors.sidebar_foreground = c.text;
         colors.slider_bar = c.accent;
         colors.slider_thumb = c.accent_text;
@@ -199,9 +199,9 @@ mod tests {
     fn dark_theme_maps_every_token() {
         let theme = resolve(&Appearance::default());
         assert_eq!(theme.id, "dark");
-        assert_eq!(theme.colors.background, Hsla::from(gpui::rgb(0x0031_3338)));
-        assert_eq!(theme.colors.accent, Hsla::from(gpui::rgb(0x0058_65f2)));
-        assert_eq!(theme.colors.selection, Hsla::from(gpui::rgb(0x0040_4249)));
+        assert_eq!(theme.colors.background, Hsla::from(gpui::rgb(0x001c_1b18)));
+        assert_eq!(theme.colors.accent, Hsla::from(gpui::rgb(0x00f2_b33d)));
+        assert_eq!(theme.colors.selection, Hsla::from(gpui::rgb(0x0055_441d)));
         assert!(theme.is_dark);
     }
 

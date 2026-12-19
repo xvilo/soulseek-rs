@@ -62,7 +62,7 @@ impl Theme {
     #[must_use]
     pub fn sidebar(&self) -> Style {
         self.fg(self.palette.text)
-            .bg(self.color(self.palette.sidebar))
+            .bg(self.color(self.palette.chrome))
     }
 
     #[must_use]
@@ -199,7 +199,7 @@ mod tests {
         let theme = Theme::new(&resolved, ColorMode::TrueColor);
         let palette = resolved.palette;
         let rgb = |color: Color| TermColor::Rgb(color.r, color.g, color.b);
-        assert_eq!(theme.sidebar().bg, Some(rgb(palette.sidebar)));
+        assert_eq!(theme.sidebar().bg, Some(rgb(palette.chrome)));
         assert_eq!(theme.surface().bg, Some(rgb(palette.surface)));
         assert_eq!(theme.muted().fg, Some(rgb(palette.text_muted)));
         assert_eq!(theme.border().fg, Some(rgb(palette.border)));

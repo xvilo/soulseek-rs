@@ -1,0 +1,17 @@
+name = "Classic"
+
+[colors]
+background = "#313338"
+chrome = "#25272b"
+surface = "#383a40"
+surface_hover = "#404249"
+border = "#1f2023"
+text = "#dbdee1"
+text_muted = "#a5abb3"
+accent = "#8c95f6"
+accent_text = "#11132a"
+upload = "#3ba3d4"
+success = "#3fbf74"
+warning = "#f0b232"
+danger = "#f6676a"
+selection = "#404249"

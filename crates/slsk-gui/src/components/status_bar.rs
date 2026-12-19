@@ -51,7 +51,7 @@ pub fn status_bar(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement 
         .gap(theme.gap * 1.5)
         .h(theme.text.small * 2.0)
         .px(theme.unit * 2.0)
-        .bg(c.sidebar)
+        .bg(c.chrome)
         .border_t_1()
         .border_color(c.border)
         .text_size(theme.text.small)

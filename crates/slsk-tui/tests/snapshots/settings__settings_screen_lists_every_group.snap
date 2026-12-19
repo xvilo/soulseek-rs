@@ -1,6 +1,5 @@
 ---
 source: crates/slsk-tui/tests/settings.rs
-assertion_line: 50
 expression: "harness.render(120, 48)"
 ---
 "                                                                                                                        "
@@ -30,7 +29,7 @@ expression: "harness.render(120, 48)"
 "                         Queued files per user           500                                                            "
 "                                                                                                                        "
 "                       APPEARANCE                                                                                       "
-"                         Theme                           ‹ Dark ›                                                       "
+"                         Theme                           ‹ Deck ›                                                       "
 "                         Accent colour                   Theme default                                                  "
 "                         Density                         ‹ Cozy ›                                                       "
 "                         Reduce motion                   ○ Off                                                          "
