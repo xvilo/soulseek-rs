@@ -8,12 +8,20 @@ on:
 jobs:
   check:
     strategy:
+      fail-fast: false
       matrix:
-        # Windows and Linux join this list once those builds are supported.
-        os: [macos-latest]
+        os: [macos-latest, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install GPUI's Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+            libssl-dev libzstd-dev pkg-config
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
