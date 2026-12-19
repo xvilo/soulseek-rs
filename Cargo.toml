@@ -18,6 +18,16 @@ hex-literal = "1"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 serde_json = "1"
+ts-rs = { version = "12", features = ["no-serde-warnings"] }
+axum = { version = "0.8", features = ["ws"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+rust-embed = "8"
+clap = { version = "4", features = ["derive", "env"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+subtle = "2"
+rand = "0.9"
+mime_guess = "2"
 directories = "6"
 keyring = "4"
 notify = "9"

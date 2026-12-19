@@ -19,9 +19,20 @@ thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rlimit.workspace = true
+tokio-tungstenite = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+ts-rs = { workspace = true, optional = true }
+
+[features]
+# Attaching to a running daemon (`seekd`) instead of starting an engine.
+remote = ["dep:tokio-tungstenite", "dep:futures-util"]
+# Writes the API as TypeScript types for the web UI: `cargo test -p slsk-core --features ts`.
+ts = ["dep:ts-rs", "slsk-proto/ts", "slsk-config/ts"]
 
 [dev-dependencies]
 tempfile.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
 
 [lints]
 workspace = true

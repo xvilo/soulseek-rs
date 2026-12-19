@@ -4,20 +4,25 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use serde::{Deserialize, Serialize};
 use slsk_config::settings::Settings;
 pub use slsk_proto::types::{FileAttributes, FileEntry, SharedFolder, UserStats, UserStatus};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SearchId(pub u32);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct TransferId(pub u64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct TransferId(#[cfg_attr(feature = "ts", ts(type = "number"))] pub u64);
 
 /// A file offered by another user, as found in a search result or a browse.
 /// `path` is the full backslash-separated path on their side.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RemoteFile {
     pub path: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub size: u64,
     pub attributes: FileAttributes,
 }
@@ -67,7 +72,9 @@ pub enum QualityTier {
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", content = "data")]
 pub enum Command {
     Connect {
         username: String,
@@ -128,7 +135,9 @@ pub enum Command {
     Shutdown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", content = "data")]
 pub enum ConnectionState {
     Disconnected {
         reason: Option<String>,
@@ -140,18 +149,22 @@ pub enum ConnectionState {
     },
     /// The connection dropped; the engine tries again after `retry_in_secs`.
     Reconnecting {
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
         retry_in_secs: u64,
         reason: String,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum Direction {
     Download,
     Upload,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", content = "data")]
 pub enum TransferState {
     /// Waiting in the other user's upload queue (downloads) or ours (uploads).
     Queued {
@@ -159,6 +172,7 @@ pub enum TransferState {
     },
     Connecting,
     InProgress {
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
         bytes_per_sec: u64,
     },
     Paused,
@@ -175,18 +189,21 @@ impl TransferState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Transfer {
     pub id: TransferId,
     pub direction: Direction,
     pub username: String,
     pub file: RemoteFile,
     pub local_path: PathBuf,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub bytes_done: u64,
     pub state: TransferState,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SearchResult {
     pub username: String,
     pub file: RemoteFile,
@@ -195,7 +212,8 @@ pub struct SearchResult {
     pub queue_length: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct UserInfo {
     pub description: String,
     pub picture: Option<Vec<u8>>,
@@ -204,37 +222,45 @@ pub struct UserInfo {
     pub slots_free: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RoomMember {
     pub username: String,
     pub status: UserStatus,
     pub stats: UserStats,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RoomSummary {
     pub name: String,
     pub user_count: u32,
     pub private: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ChatLine {
     pub username: String,
     pub text: String,
+    #[serde(with = "crate::serde_time")]
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub time: SystemTime,
     /// False for lines we sent ourselves.
     pub incoming: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum NoticeLevel {
     Info,
     Warning,
     Error,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", content = "data")]
 pub enum PortStatus {
     Unknown,
     /// The router forwarded the port through `UPnP` or `NAT-PMP`.
@@ -248,7 +274,9 @@ pub enum PortStatus {
     },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", content = "data")]
 pub enum Event {
     Connection(ConnectionState),
     /// Our account logged in from somewhere else and the server closed this
@@ -314,6 +342,10 @@ pub enum Event {
         files: u32,
     },
     SettingsChanged(Box<Settings>),
+    /// Sent only by a client attached to a daemon (`seekd`), after it
+    /// (re)connects: the daemon's shared state. See
+    /// [`crate::state::AppState::apply`].
+    StateReplaced(Box<crate::state::AppState>),
     Notice {
         level: NoticeLevel,
         text: String,

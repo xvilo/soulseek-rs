@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use serde::{Deserialize, Serialize};
 use slsk_config::settings::Settings;
 use slsk_proto::types::{SharedFolder, UserStats, UserStatus};
 
@@ -16,47 +17,57 @@ use crate::api::{
 pub const MAX_CHAT_LINES: usize = 1000;
 const MAX_NOTICES: usize = 100;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SearchTab {
     pub id: SearchId,
     pub query: String,
     pub results: Vec<SearchResult>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Room {
     pub members: Vec<RoomMember>,
+    #[cfg_attr(feature = "ts", ts(as = "Vec<ChatLine>"))]
     pub messages: VecDeque<ChatLine>,
     pub unread: u32,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct PrivateChat {
+    #[cfg_attr(feature = "ts", ts(as = "Vec<ChatLine>"))]
     pub messages: VecDeque<ChatLine>,
     pub unread: u32,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", content = "data")]
 pub enum BrowseState {
     Loading,
     Loaded(Vec<SharedFolder>),
     Failed(String),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct UserPresence {
     pub status: UserStatus,
     pub privileged: bool,
     pub stats: Option<UserStats>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Notice {
     pub level: NoticeLevel,
     pub text: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct AppState {
     pub connection: ConnectionState,
     pub logged_in_elsewhere: bool,
@@ -71,6 +82,7 @@ pub struct AppState {
     pub user_infos: HashMap<String, UserInfo>,
     pub shared: Option<(u32, u32)>,
     pub settings: Option<Settings>,
+    #[cfg_attr(feature = "ts", ts(as = "Vec<Notice>"))]
     pub notices: VecDeque<Notice>,
 }
 
@@ -152,6 +164,35 @@ impl AppState {
     pub fn mark_room_read(&mut self, room: &str) {
         if let Some(room) = self.rooms.get_mut(room) {
             room.unread = 0;
+        }
+    }
+
+    /// Takes everything the engine owns from `other` and keeps what this
+    /// front-end opened itself: search tabs, browses, user info and the
+    /// connection. The sender of `Event::StateReplaced` follows it with an
+    /// `Event::Connection`, so a front-end reacts to the connection the same
+    /// way it does for a local engine.
+    fn replace_shared(&mut self, other: &AppState) {
+        let searches = std::mem::take(&mut self.searches);
+        let browses = std::mem::take(&mut self.browses);
+        let user_infos = std::mem::take(&mut self.user_infos);
+        let connection = self.connection.clone();
+        *self = other.clone();
+        self.searches = searches;
+        self.browses = browses;
+        self.user_infos = user_infos;
+        self.connection = connection;
+    }
+
+    /// The part of the state every front-end shares, as a daemon sends it to
+    /// a front-end that attaches. Tabs a front-end opened itself are left out.
+    #[must_use]
+    pub fn shared(&self) -> AppState {
+        AppState {
+            searches: Vec::new(),
+            browses: BTreeMap::new(),
+            user_infos: HashMap::new(),
+            ..self.clone()
         }
     }
 
@@ -260,6 +301,7 @@ impl AppState {
             }
             Event::SharesScanned { folders, files } => self.shared = Some((*folders, *files)),
             Event::SettingsChanged(settings) => self.settings = Some((**settings).clone()),
+            Event::StateReplaced(state) => self.replace_shared(state),
             Event::Notice { level, text } => push_capped(
                 &mut self.notices,
                 Notice {
@@ -474,6 +516,36 @@ mod tests {
         assert!(state.logged_in_elsewhere);
         state.apply(&Event::Connection(ConnectionState::Connecting));
         assert!(!state.logged_in_elsewhere);
+    }
+
+    #[test]
+    fn replacing_the_state_keeps_this_front_ends_own_tabs() {
+        let mut daemon = AppState::default();
+        daemon.apply(&Event::TransferUpdated(transfer(
+            1,
+            TransferState::Completed,
+        )));
+        daemon.apply(&Event::Connection(ConnectionState::Connecting));
+        let mut state = AppState::default();
+        state.start_search(SearchId(7), "air");
+        state.start_browse("bob");
+        state.apply(&Event::TransferUpdated(transfer(
+            2,
+            TransferState::Completed,
+        )));
+
+        state.apply(&Event::StateReplaced(Box::new(daemon.shared())));
+        assert_eq!(
+            state.transfers.keys().copied().collect::<Vec<_>>(),
+            vec![TransferId(1)]
+        );
+        assert_eq!(state.searches.len(), 1);
+        assert!(state.browses.contains_key("bob"));
+        assert_eq!(
+            state.connection,
+            ConnectionState::Disconnected { reason: None },
+            "the connection arrives as its own event"
+        );
     }
 
     #[test]

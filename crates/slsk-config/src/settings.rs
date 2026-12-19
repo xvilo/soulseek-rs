@@ -11,6 +11,7 @@ use crate::paths::Paths;
 use crate::theme::Color;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Settings {
     pub account: Account,
@@ -26,12 +27,14 @@ pub struct Settings {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Account {
     pub username: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Network {
     pub server_host: String,
@@ -54,6 +57,7 @@ impl Default for Network {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Shares {
     pub folders: Vec<PathBuf>,
@@ -72,6 +76,7 @@ impl Default for Shares {
 /// The folder paths depend on the machine, so they start empty here and are
 /// filled in by `Settings::fill_path_defaults`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Downloads {
     pub folder: PathBuf,
@@ -90,6 +95,7 @@ impl Default for Downloads {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Limits {
     pub upload_slots: u32,
@@ -110,6 +116,7 @@ impl Default for Limits {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Density {
     Compact,
@@ -148,9 +155,11 @@ pub enum Font {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Appearance {
     pub theme: String,
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub accent: Option<Color>,
     pub density: Density,
     pub font_scale: f32,
@@ -217,12 +226,14 @@ pub enum Glyphs {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Chat {
     pub auto_join_rooms: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Users {
     pub buddies: Vec<String>,
@@ -232,6 +243,7 @@ pub struct Users {
 
 /// What other users see when they ask for our user info.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Profile {
     pub description: String,
