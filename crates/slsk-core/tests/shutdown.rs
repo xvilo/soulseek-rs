@@ -2,13 +2,11 @@ mod support;
 
 use std::time::Duration;
 
-use slsk_config::paths::Paths;
-use slsk_config::settings::Settings;
 use slsk_core::Client;
 use slsk_core::api::{Command, Event, RemoteFile};
 use slsk_proto::types::FileAttributes;
 use support::fake_server::FakeServer;
-use support::{TestClient, fast_config, free_port, log_in};
+use support::{TestClient, fast_config, log_in};
 
 #[tokio::test]
 async fn shutdown_saves_the_download_queue_before_returning() {
@@ -55,6 +53,10 @@ fn shutdown_on_a_detached_client_sends_the_command() {
 #[cfg(unix)]
 #[tokio::test]
 async fn shutdown_does_not_wait_for_share_work_that_is_stuck() {
+    use slsk_config::paths::Paths;
+    use slsk_config::settings::Settings;
+    use support::free_port;
+
     let root = tempfile::tempdir().unwrap();
     let paths = Paths::under(root.path());
     paths.ensure_dirs().unwrap();
