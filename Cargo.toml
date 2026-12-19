@@ -21,6 +21,7 @@ serde_json = "1"
 ts-rs = { version = "12", features = ["no-serde-warnings"] }
 axum = { version = "0.8", features = ["ws"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 rust-embed = "8"
 clap = { version = "4", features = ["derive", "env"] }

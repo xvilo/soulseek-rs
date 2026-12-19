@@ -1,0 +1,801 @@
+{
+  "expected": {
+    "browses": {
+      "bob": {
+        "data": [
+          {
+            "files": [
+              {
+                "attributes": {
+                  "bit_depth": null,
+                  "bitrate": null,
+                  "duration_secs": null,
+                  "sample_rate": null,
+                  "vbr": null
+                },
+                "name": "01.mp3",
+                "size": 4000000
+              }
+            ],
+            "path": "Music\\Air"
+          }
+        ],
+        "type": "Loaded"
+      },
+      "dave": {
+        "data": "offline",
+        "type": "Failed"
+      }
+    },
+    "connection": {
+      "data": {
+        "reason": "bye"
+      },
+      "type": "Disconnected"
+    },
+    "logged_in_elsewhere": false,
+    "notices": [
+      {
+        "level": "Error",
+        "text": "after the snapshot"
+      }
+    ],
+    "port": {
+      "type": "Unknown"
+    },
+    "private_chats": {},
+    "room_list": [
+      {
+        "name": "lounge",
+        "private": false,
+        "user_count": 3
+      }
+    ],
+    "rooms": {
+      "lounge": {
+        "members": [],
+        "messages": [
+          {
+            "incoming": true,
+            "text": "from the daemon",
+            "time": 50,
+            "username": "carol"
+          }
+        ],
+        "unread": 1
+      }
+    },
+    "searches": [
+      {
+        "id": 1,
+        "query": "air",
+        "results": [
+          {
+            "avg_speed": 5000,
+            "file": {
+              "attributes": {
+                "bit_depth": null,
+                "bitrate": 320,
+                "duration_secs": 200,
+                "sample_rate": null,
+                "vbr": false
+              },
+              "path": "Music\\Air\\01.mp3",
+              "size": 4000000
+            },
+            "queue_length": 0,
+            "slot_free": true,
+            "username": "bob"
+          }
+        ]
+      }
+    ],
+    "settings": null,
+    "shared": null,
+    "transfers": {
+      "9": {
+        "bytes_done": 9000,
+        "direction": "Download",
+        "file": {
+          "attributes": {
+            "bit_depth": null,
+            "bitrate": 320,
+            "duration_secs": 200,
+            "sample_rate": null,
+            "vbr": false
+          },
+          "path": "Music\\Air\\01.mp3",
+          "size": 4000000
+        },
+        "id": 9,
+        "local_path": "/downloads/01.mp3",
+        "state": {
+          "type": "Completed"
+        },
+        "username": "bob"
+      }
+    },
+    "user_infos": {
+      "bob": {
+        "description": "hi",
+        "picture": [
+          1,
+          2,
+          3
+        ],
+        "queue_size": 0,
+        "slots_free": true,
+        "upload_slots": 2
+      }
+    },
+    "users": {}
+  },
+  "steps": [
+    {
+      "event": {
+        "data": {
+          "account": {
+            "username": ""
+          },
+          "appearance": {
+            "accent": null,
+            "density": "cozy",
+            "font_scale": 1.0,
+            "reduce_motion": false,
+            "theme": "dark"
+          },
+          "chat": {
+            "auto_join_rooms": []
+          },
+          "downloads": {
+            "folder": "",
+            "incomplete_folder": "",
+            "per_user_folders": true
+          },
+          "limits": {
+            "max_download_kib_s": null,
+            "max_queued_files_per_user": 500,
+            "max_upload_kib_s": null,
+            "upload_slots": 3
+          },
+          "network": {
+            "listen_port": 2234,
+            "port_mapping": true,
+            "server_host": "server.slsknet.org",
+            "server_port": 2242
+          },
+          "profile": {
+            "description": "",
+            "picture": null
+          },
+          "shares": {
+            "folders": [],
+            "rescan_on_start": true
+          },
+          "users": {
+            "banned": [],
+            "buddies": [],
+            "ignored": []
+          }
+        },
+        "type": "SettingsChanged"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "type": "Connecting"
+        },
+        "type": "Connection"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "type": "LoggedInElsewhere"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "type": "Connecting"
+        },
+        "type": "Connection"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "data": {
+            "motd": "welcome",
+            "username": "me"
+          },
+          "type": "LoggedIn"
+        },
+        "type": "Connection"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "data": {
+            "external_port": 2234
+          },
+          "type": "Mapped"
+        },
+        "type": "Port"
+      },
+      "op": "event"
+    },
+    {
+      "id": 1,
+      "op": "start_search",
+      "query": "air"
+    },
+    {
+      "event": {
+        "data": {
+          "id": 1,
+          "results": [
+            {
+              "avg_speed": 5000,
+              "file": {
+                "attributes": {
+                  "bit_depth": null,
+                  "bitrate": 320,
+                  "duration_secs": 200,
+                  "sample_rate": null,
+                  "vbr": false
+                },
+                "path": "Music\\Air\\01.mp3",
+                "size": 4000000
+              },
+              "queue_length": 0,
+              "slot_free": true,
+              "username": "bob"
+            }
+          ]
+        },
+        "type": "SearchResults"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "id": 2,
+          "results": []
+        },
+        "type": "SearchResults"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "bytes_done": 1000,
+          "direction": "Download",
+          "file": {
+            "attributes": {
+              "bit_depth": null,
+              "bitrate": 320,
+              "duration_secs": 200,
+              "sample_rate": null,
+              "vbr": false
+            },
+            "path": "Music\\Air\\01.mp3",
+            "size": 4000000
+          },
+          "id": 1,
+          "local_path": "/downloads/01.mp3",
+          "state": {
+            "data": {
+              "place": 3
+            },
+            "type": "Queued"
+          },
+          "username": "bob"
+        },
+        "type": "TransferUpdated"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "bytes_done": 1000,
+          "direction": "Download",
+          "file": {
+            "attributes": {
+              "bit_depth": null,
+              "bitrate": 320,
+              "duration_secs": 200,
+              "sample_rate": null,
+              "vbr": false
+            },
+            "path": "Music\\Air\\01.mp3",
+            "size": 4000000
+          },
+          "id": 1,
+          "local_path": "/downloads/01.mp3",
+          "state": {
+            "data": {
+              "bytes_per_sec": 1200
+            },
+            "type": "InProgress"
+          },
+          "username": "bob"
+        },
+        "type": "TransferUpdated"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "bytes_done": 2000,
+          "direction": "Upload",
+          "file": {
+            "attributes": {
+              "bit_depth": null,
+              "bitrate": 320,
+              "duration_secs": 200,
+              "sample_rate": null,
+              "vbr": false
+            },
+            "path": "Music\\Air\\01.mp3",
+            "size": 4000000
+          },
+          "id": 2,
+          "local_path": "/downloads/01.mp3",
+          "state": {
+            "type": "Paused"
+          },
+          "username": "bob"
+        },
+        "type": "TransferUpdated"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "bytes_done": 3000,
+          "direction": "Download",
+          "file": {
+            "attributes": {
+              "bit_depth": null,
+              "bitrate": 320,
+              "duration_secs": 200,
+              "sample_rate": null,
+              "vbr": false
+            },
+            "path": "Music\\Air\\01.mp3",
+            "size": 4000000
+          },
+          "id": 3,
+          "local_path": "/downloads/01.mp3",
+          "state": {
+            "data": {
+              "reason": "gone"
+            },
+            "type": "Failed"
+          },
+          "username": "bob"
+        },
+        "type": "TransferUpdated"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": 3,
+        "type": "TransferRemoved"
+      },
+      "op": "event"
+    },
+    {
+      "op": "start_browse",
+      "username": "bob"
+    },
+    {
+      "event": {
+        "data": {
+          "folders": [
+            {
+              "files": [
+                {
+                  "attributes": {
+                    "bit_depth": null,
+                    "bitrate": null,
+                    "duration_secs": null,
+                    "sample_rate": null,
+                    "vbr": null
+                  },
+                  "name": "01.mp3",
+                  "size": 4000000
+                }
+              ],
+              "path": "Music\\Air"
+            }
+          ],
+          "username": "bob"
+        },
+        "type": "BrowseResult"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "reason": "offline",
+          "username": "dave"
+        },
+        "type": "BrowseFailed"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "info": {
+            "description": "hi",
+            "picture": [
+              1,
+              2,
+              3
+            ],
+            "queue_size": 0,
+            "slots_free": true,
+            "upload_slots": 2
+          },
+          "username": "bob"
+        },
+        "type": "UserInfo"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "privileged": true,
+          "status": "Away",
+          "username": "bob"
+        },
+        "type": "UserStatus"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "stats": {
+            "avg_speed": 100,
+            "dirs": 2,
+            "files": 10,
+            "unknown": 0,
+            "upload_num": 1
+          },
+          "username": "bob"
+        },
+        "type": "UserStats"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "stats": {
+            "avg_speed": 100,
+            "dirs": 2,
+            "files": 10,
+            "unknown": 0,
+            "upload_num": 1
+          },
+          "username": "erin"
+        },
+        "type": "UserStats"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "line": {
+            "incoming": true,
+            "text": "hello",
+            "time": 10,
+            "username": "erin"
+          },
+          "username": "erin"
+        },
+        "type": "PrivateMessage"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "line": {
+            "incoming": false,
+            "text": "hi",
+            "time": 20,
+            "username": "me"
+          },
+          "username": "erin"
+        },
+        "type": "PrivateMessage"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": [
+          {
+            "name": "nicotine",
+            "private": true,
+            "user_count": 12
+          }
+        ],
+        "type": "RoomList"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "members": [
+            {
+              "stats": {
+                "avg_speed": 100,
+                "dirs": 2,
+                "files": 10,
+                "unknown": 0,
+                "upload_num": 1
+              },
+              "status": "Online",
+              "username": "carol"
+            },
+            {
+              "stats": {
+                "avg_speed": 100,
+                "dirs": 2,
+                "files": 10,
+                "unknown": 0,
+                "upload_num": 1
+              },
+              "status": "Online",
+              "username": "dave"
+            }
+          ],
+          "room": "nicotine"
+        },
+        "type": "RoomJoined"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "member": {
+            "stats": {
+              "avg_speed": 100,
+              "dirs": 2,
+              "files": 10,
+              "unknown": 0,
+              "upload_num": 1
+            },
+            "status": "Online",
+            "username": "erin"
+          },
+          "room": "nicotine"
+        },
+        "type": "UserJoinedRoom"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "member": {
+            "stats": {
+              "avg_speed": 100,
+              "dirs": 2,
+              "files": 10,
+              "unknown": 0,
+              "upload_num": 1
+            },
+            "status": "Online",
+            "username": "carol"
+          },
+          "room": "nicotine"
+        },
+        "type": "UserJoinedRoom"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "room": "nicotine",
+          "username": "dave"
+        },
+        "type": "UserLeftRoom"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "line": {
+            "incoming": true,
+            "text": "hey",
+            "time": 30,
+            "username": "carol"
+          },
+          "room": "nicotine"
+        },
+        "type": "RoomMessage"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "members": [
+            {
+              "stats": {
+                "avg_speed": 100,
+                "dirs": 2,
+                "files": 10,
+                "unknown": 0,
+                "upload_num": 1
+              },
+              "status": "Online",
+              "username": "x"
+            }
+          ],
+          "room": "old"
+        },
+        "type": "RoomJoined"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": "old",
+        "type": "RoomLeft"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "files": 120,
+          "folders": 4
+        },
+        "type": "SharesScanned"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "level": "Warning",
+          "text": "careful"
+        },
+        "type": "Notice"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "data": {
+            "reason": "dropped",
+            "retry_in_secs": 5
+          },
+          "type": "Reconnecting"
+        },
+        "type": "Connection"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "data": {
+            "reason": "bye"
+          },
+          "type": "Disconnected"
+        },
+        "type": "Connection"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "browses": {},
+          "connection": {
+            "data": {
+              "reason": null
+            },
+            "type": "Disconnected"
+          },
+          "logged_in_elsewhere": false,
+          "notices": [],
+          "port": {
+            "type": "Unknown"
+          },
+          "private_chats": {},
+          "room_list": [
+            {
+              "name": "lounge",
+              "private": false,
+              "user_count": 3
+            }
+          ],
+          "rooms": {
+            "lounge": {
+              "members": [],
+              "messages": [
+                {
+                  "incoming": true,
+                  "text": "from the daemon",
+                  "time": 50,
+                  "username": "carol"
+                }
+              ],
+              "unread": 1
+            }
+          },
+          "searches": [],
+          "settings": null,
+          "shared": null,
+          "transfers": {
+            "9": {
+              "bytes_done": 9000,
+              "direction": "Download",
+              "file": {
+                "attributes": {
+                  "bit_depth": null,
+                  "bitrate": 320,
+                  "duration_secs": 200,
+                  "sample_rate": null,
+                  "vbr": false
+                },
+                "path": "Music\\Air\\01.mp3",
+                "size": 4000000
+              },
+              "id": 9,
+              "local_path": "/downloads/01.mp3",
+              "state": {
+                "type": "Completed"
+              },
+              "username": "bob"
+            }
+          },
+          "user_infos": {},
+          "users": {}
+        },
+        "type": "StateReplaced"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "level": "Error",
+          "text": "after the snapshot"
+        },
+        "type": "Notice"
+      },
+      "op": "event"
+    }
+  ]
+}

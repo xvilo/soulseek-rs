@@ -1,0 +1,198 @@
+import type { AppState, ChatLine, Event, Room, SearchTab } from "./types";
+import type { PrivateChat } from "./generated/PrivateChat";
+
+export const MAX_CHAT_LINES = 1000;
+const MAX_NOTICES = 100;
+
+export function emptyState(): AppState {
+  return {
+    connection: { type: "Disconnected", data: { reason: null } },
+    logged_in_elsewhere: false,
+    port: { type: "Unknown" },
+    searches: [],
+    transfers: {},
+    room_list: [],
+    rooms: {},
+    private_chats: {},
+    users: {},
+    browses: {},
+    user_infos: {},
+    shared: null,
+    settings: null,
+    notices: [],
+  };
+}
+
+function pushCapped<T>(items: T[], item: T, cap: number): T[] {
+  const next = items.length >= cap ? items.slice(items.length - cap + 1) : items.slice();
+  next.push(item);
+  return next;
+}
+
+function without<V>(record: { [key: string]: V }, key: string): { [key: string]: V } {
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
+function emptyRoom(): Room {
+  return { members: [], messages: [], unread: 0 };
+}
+
+function addLine<T extends Room | PrivateChat>(conversation: T, line: ChatLine): T {
+  return {
+    ...conversation,
+    unread: conversation.unread + (line.incoming ? 1 : 0),
+    messages: pushCapped(conversation.messages, line, MAX_CHAT_LINES),
+  };
+}
+
+export function startSearch(state: AppState, id: number, query: string): AppState {
+  const tab: SearchTab = { id, query, results: [] };
+  return { ...state, searches: [...state.searches, tab] };
+}
+
+export function closeSearch(state: AppState, id: number): AppState {
+  return { ...state, searches: state.searches.filter((tab) => tab.id !== id) };
+}
+
+export function startBrowse(state: AppState, username: string): AppState {
+  return { ...state, browses: { ...state.browses, [username]: { type: "Loading" } } };
+}
+
+export function closeBrowse(state: AppState, username: string): AppState {
+  return { ...state, browses: without(state.browses, username) };
+}
+
+export function closePrivateChat(state: AppState, username: string): AppState {
+  return { ...state, private_chats: without(state.private_chats, username) };
+}
+
+export function markPrivateChatRead(state: AppState, username: string): AppState {
+  const chat = state.private_chats[username];
+  if (!chat || chat.unread === 0) return state;
+  return { ...state, private_chats: { ...state.private_chats, [username]: { ...chat, unread: 0 } } };
+}
+
+export function markRoomRead(state: AppState, name: string): AppState {
+  const room = state.rooms[name];
+  if (!room || room.unread === 0) return state;
+  return { ...state, rooms: { ...state.rooms, [name]: { ...room, unread: 0 } } };
+}
+
+function replaceShared(state: AppState, other: AppState): AppState {
+  return {
+    ...other,
+    searches: state.searches,
+    browses: state.browses,
+    user_infos: state.user_infos,
+    connection: state.connection,
+  };
+}
+
+export function applyEvent(state: AppState, event: Event): AppState {
+  switch (event.type) {
+    case "Connection": {
+      const connection = event.data;
+      let next: AppState = { ...state, connection };
+      if (connection.type === "Connecting") next.logged_in_elsewhere = false;
+      if (connection.type === "Disconnected" || connection.type === "Reconnecting") {
+        const rooms: { [key: string]: Room } = {};
+        for (const [name, room] of Object.entries(state.rooms)) {
+          if (room) rooms[name] = { ...room, members: [] };
+        }
+        next = { ...next, rooms };
+      }
+      return next;
+    }
+    case "LoggedInElsewhere":
+      return { ...state, logged_in_elsewhere: true };
+    case "Port":
+      return { ...state, port: event.data };
+    case "SearchResults": {
+      const { id, results } = event.data;
+      if (!state.searches.some((tab) => tab.id === id)) return state;
+      return {
+        ...state,
+        searches: state.searches.map((tab) =>
+          tab.id === id ? { ...tab, results: [...tab.results, ...results] } : tab,
+        ),
+      };
+    }
+    case "TransferUpdated":
+      return { ...state, transfers: { ...state.transfers, [event.data.id]: event.data } };
+    case "TransferRemoved": {
+      const transfers = { ...state.transfers };
+      delete transfers[event.data];
+      return { ...state, transfers };
+    }
+    case "BrowseResult":
+      return {
+        ...state,
+        browses: { ...state.browses, [event.data.username]: { type: "Loaded", data: event.data.folders } },
+      };
+    case "BrowseFailed":
+      return {
+        ...state,
+        browses: { ...state.browses, [event.data.username]: { type: "Failed", data: event.data.reason } },
+      };
+    case "UserInfo":
+      return { ...state, user_infos: { ...state.user_infos, [event.data.username]: event.data.info } };
+    case "UserStatus": {
+      const { username, status, privileged } = event.data;
+      const previous = state.users[username];
+      return {
+        ...state,
+        users: { ...state.users, [username]: { stats: previous?.stats ?? null, status, privileged } },
+      };
+    }
+    case "UserStats": {
+      const { username, stats } = event.data;
+      const previous = state.users[username] ?? { status: "Online" as const, privileged: false, stats: null };
+      return { ...state, users: { ...state.users, [username]: { ...previous, stats } } };
+    }
+    case "PrivateMessage": {
+      const { username, line } = event.data;
+      const chat = state.private_chats[username] ?? { messages: [], unread: 0 };
+      return { ...state, private_chats: { ...state.private_chats, [username]: addLine(chat, line) } };
+    }
+    case "RoomList":
+      return { ...state, room_list: event.data };
+    case "RoomJoined": {
+      const { room, members } = event.data;
+      const current = state.rooms[room] ?? emptyRoom();
+      return { ...state, rooms: { ...state.rooms, [room]: { ...current, members } } };
+    }
+    case "RoomLeft":
+      return { ...state, rooms: without(state.rooms, event.data) };
+    case "RoomMessage": {
+      const { room, line } = event.data;
+      const current = state.rooms[room] ?? emptyRoom();
+      return { ...state, rooms: { ...state.rooms, [room]: addLine(current, line) } };
+    }
+    case "UserJoinedRoom": {
+      const { room, member } = event.data;
+      const current = state.rooms[room] ?? emptyRoom();
+      const members = [...current.members.filter((m) => m.username !== member.username), member];
+      return { ...state, rooms: { ...state.rooms, [room]: { ...current, members } } };
+    }
+    case "UserLeftRoom": {
+      const { room, username } = event.data;
+      const current = state.rooms[room];
+      if (!current) return state;
+      const members = current.members.filter((m) => m.username !== username);
+      return { ...state, rooms: { ...state.rooms, [room]: { ...current, members } } };
+    }
+    case "SharesScanned":
+      return { ...state, shared: [event.data.folders, event.data.files] };
+    case "SettingsChanged":
+      return { ...state, settings: event.data };
+    case "StateReplaced":
+      return replaceShared(state, event.data);
+    case "Notice":
+      return {
+        ...state,
+        notices: pushCapped(state.notices, { level: event.data.level, text: event.data.text }, MAX_NOTICES),
+      };
+  }
+}

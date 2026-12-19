@@ -1,0 +1,182 @@
+import { useState } from "react";
+import type { Settings } from "../api/types";
+import { useSeek, useSocket } from "../store";
+
+function optionalNumber(text: string): number | null {
+  const value = Number.parseInt(text, 10);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function Editor({ initial }: { initial: Settings }) {
+  const socket = useSocket();
+  const [draft, setDraft] = useState<Settings>(initial);
+  const changed = JSON.stringify(draft) !== JSON.stringify(initial);
+  const set = <K extends keyof Settings>(section: K, values: Partial<Settings[K]>) =>
+    setDraft({ ...draft, [section]: { ...draft[section], ...values } });
+
+  return (
+    <form
+      className="settings"
+      onSubmit={(event) => {
+        event.preventDefault();
+        socket.send({ type: "UpdateSettings", data: draft });
+      }}
+    >
+      <fieldset>
+        <legend>Network</legend>
+        <label>
+          Server
+          <input value={draft.network.server_host} onChange={(e) => set("network", { server_host: e.target.value })} />
+        </label>
+        <label>
+          Server port
+          <input
+            type="number"
+            value={draft.network.server_port}
+            onChange={(e) => set("network", { server_port: Number(e.target.value) })}
+          />
+        </label>
+        <label>
+          Listening port
+          <input
+            type="number"
+            value={draft.network.listen_port}
+            onChange={(e) => set("network", { listen_port: Number(e.target.value) })}
+          />
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={draft.network.port_mapping}
+            onChange={(e) => set("network", { port_mapping: e.target.checked })}
+          />
+          Ask the router to forward the port (UPnP)
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Transfers</legend>
+        <label>
+          Upload slots
+          <input
+            type="number"
+            min={0}
+            value={draft.limits.upload_slots}
+            onChange={(e) => set("limits", { upload_slots: Number(e.target.value) })}
+          />
+        </label>
+        <label>
+          Upload limit (KiB/s, empty for none)
+          <input
+            type="number"
+            min={0}
+            value={draft.limits.max_upload_kib_s ?? ""}
+            onChange={(e) => set("limits", { max_upload_kib_s: optionalNumber(e.target.value) })}
+          />
+        </label>
+        <label>
+          Download limit (KiB/s, empty for none)
+          <input
+            type="number"
+            min={0}
+            value={draft.limits.max_download_kib_s ?? ""}
+            onChange={(e) => set("limits", { max_download_kib_s: optionalNumber(e.target.value) })}
+          />
+        </label>
+        <label>
+          Queued files per user
+          <input
+            type="number"
+            min={0}
+            value={draft.limits.max_queued_files_per_user}
+            onChange={(e) => set("limits", { max_queued_files_per_user: Number(e.target.value) })}
+          />
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={draft.downloads.per_user_folders}
+            onChange={(e) => set("downloads", { per_user_folders: e.target.checked })}
+          />
+          Put downloads in a folder per user
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Shares</legend>
+        <p className="muted">These folders are on the machine seekd runs on, so they can't be changed from here.</p>
+        <dl className="paths">
+          <dt>Downloads</dt>
+          <dd>{draft.downloads.folder || "—"}</dd>
+          <dt>Unfinished downloads</dt>
+          <dd>{draft.downloads.incomplete_folder || "—"}</dd>
+          <dt>Shared folders</dt>
+          <dd>{draft.shares.folders.length ? draft.shares.folders.join("\n") : "None"}</dd>
+        </dl>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={draft.shares.rescan_on_start}
+            onChange={(e) => set("shares", { rescan_on_start: e.target.checked })}
+          />
+          Rescan shares when seekd starts
+        </label>
+        <button type="button" onClick={() => socket.send({ type: "RescanShares" })}>
+          Rescan now
+        </button>
+      </fieldset>
+
+      <fieldset>
+        <legend>Chat and profile</legend>
+        <label>
+          Rooms to join on login (one per line)
+          <textarea
+            rows={3}
+            value={draft.chat.auto_join_rooms.join("\n")}
+            onChange={(e) =>
+              set("chat", { auto_join_rooms: e.target.value.split("\n").map((r) => r.trim()).filter(Boolean) })
+            }
+          />
+        </label>
+        <label>
+          Profile description
+          <textarea
+            rows={4}
+            value={draft.profile.description}
+            onChange={(e) => set("profile", { description: e.target.value })}
+          />
+        </label>
+      </fieldset>
+
+      <div className="toolbar sticky">
+        <button className="primary" type="submit" disabled={!changed}>
+          Save
+        </button>
+        <button type="button" disabled={!changed} onClick={() => setDraft(initial)}>
+          Undo changes
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function SettingsScreen({ onForgetToken }: { onForgetToken: () => void }) {
+  const socket = useSocket();
+  const { state } = useSeek();
+  return (
+    <section className="screen scroll">
+      <div className="toolbar">
+        <span className="grow muted">
+          {state.connection.type === "LoggedIn" ? `Logged in as ${state.connection.data.username}` : ""}
+        </span>
+        <button onClick={() => socket.send({ type: "Disconnect" })}>Log out of Soulseek</button>
+        <button onClick={onForgetToken}>Disconnect from seekd</button>
+      </div>
+      {state.settings ? (
+        <Editor key={JSON.stringify(state.settings)} initial={state.settings} />
+      ) : (
+        <p className="empty">Waiting for settings…</p>
+      )}
+    </section>
+  );
+}

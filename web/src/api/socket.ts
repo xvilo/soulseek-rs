@@ -1,0 +1,200 @@
+import {
+  applyEvent,
+  closeBrowse,
+  closePrivateChat,
+  closeSearch,
+  emptyState,
+  markPrivateChatRead,
+  markRoomRead,
+  startBrowse,
+  startSearch,
+} from "./reducer";
+import type { AppState, ClientMessage, Command, NoticeLevel, ServerMessage } from "./types";
+
+export const SEARCH_IDS_PER_RANGE = 2 ** 20;
+const RECONNECT_DELAYS_MS = [1000, 2000, 5000, 10000];
+const TOKEN_KEY = "seek.token";
+
+export type LinkStatus = "connecting" | "open" | "retrying" | "rejected";
+
+export interface Notification {
+  id: number;
+  level: NoticeLevel;
+  text: string;
+}
+
+export interface Snapshot {
+  state: AppState;
+  link: LinkStatus;
+}
+
+type Listener = () => void;
+type NoticeListener = (notification: Notification) => void;
+
+export function savedToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function saveToken(token: string | null) {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+function socketUrl(): string {
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  return `${scheme}://${location.host}/api/ws`;
+}
+
+export class SeekSocket {
+  private socket: WebSocket | null = null;
+  private snapshot: Snapshot = { state: emptyState(), link: "connecting" };
+  private listeners = new Set<Listener>();
+  private noticeListeners = new Set<NoticeListener>();
+  private nextSearchId = 1;
+  private everHello = false;
+  private attempt = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private closed = false;
+  private noticeCounter = 0;
+
+  constructor(private readonly token: string) {}
+
+  start() {
+    this.closed = false;
+    this.open();
+  }
+
+  getSnapshot = (): Snapshot => this.snapshot;
+
+  subscribe = (listener: Listener): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  onNotice(listener: NoticeListener): () => void {
+    this.noticeListeners.add(listener);
+    return () => this.noticeListeners.delete(listener);
+  }
+
+  close() {
+    this.closed = true;
+    clearTimeout(this.retryTimer);
+    this.socket?.close();
+    this.socket = null;
+  }
+
+  send(command: Command) {
+    if (this.socket?.readyState !== WebSocket.OPEN || this.snapshot.link !== "open") {
+      this.notify("Warning", "Not connected to seekd, so that didn't go through.");
+      return;
+    }
+    const message: ClientMessage = { type: "Command", data: command };
+    this.socket.send(JSON.stringify(message));
+  }
+
+  search(query: string): number {
+    const id = this.nextSearchId++;
+    this.update((state) => startSearch(state, id, query));
+    this.send({ type: "Search", data: { id, query } });
+    return id;
+  }
+
+  closeSearch(id: number) {
+    this.update((state) => closeSearch(state, id));
+    this.send({ type: "CancelSearch", data: id });
+  }
+
+  browse(username: string) {
+    this.update((state) => startBrowse(state, username));
+    this.send({ type: "BrowseUser", data: username });
+  }
+
+  closeBrowse(username: string) {
+    this.update((state) => closeBrowse(state, username));
+  }
+
+  closePrivateChat(username: string) {
+    this.update((state) => closePrivateChat(state, username));
+  }
+
+  markRoomRead(room: string) {
+    this.update((state) => markRoomRead(state, room));
+  }
+
+  markPrivateChatRead(username: string) {
+    this.update((state) => markPrivateChatRead(state, username));
+  }
+
+  notify(level: NoticeLevel, text: string) {
+    const notification = { id: ++this.noticeCounter, level, text };
+    for (const listener of this.noticeListeners) listener(notification);
+  }
+
+  private open() {
+    this.setLink(this.everHello ? "retrying" : "connecting");
+    const socket = new WebSocket(socketUrl(), ["seek.v1", `seek.token.${this.token}`]);
+    this.socket = socket;
+    socket.onmessage = (message) => this.receive(message.data);
+    socket.onclose = () => {
+      if (this.socket !== socket || this.closed) return;
+      this.socket = null;
+      if (!this.everHello) {
+        this.setLink("rejected");
+        return;
+      }
+      if (this.snapshot.link === "open") {
+        this.notify("Warning", "Lost the connection to seekd. Trying again…");
+      }
+      this.setLink("retrying");
+      const delay = RECONNECT_DELAYS_MS[Math.min(this.attempt, RECONNECT_DELAYS_MS.length - 1)];
+      this.attempt += 1;
+      this.retryTimer = setTimeout(() => this.open(), delay);
+    };
+  }
+
+  private receive(data: unknown) {
+    if (typeof data !== "string") return;
+    let message: ServerMessage;
+    try {
+      message = JSON.parse(data) as ServerMessage;
+    } catch {
+      return;
+    }
+    if (message.type === "Hello") {
+      const { search_range, state } = message.data;
+      if (this.everHello && this.attempt > 0) this.notify("Info", "Connected to seekd again.");
+      this.everHello = true;
+      this.attempt = 0;
+      this.nextSearchId = search_range * SEARCH_IDS_PER_RANGE + 1;
+      this.snapshot = {
+        link: "open",
+        state: applyEvent(applyEvent(this.snapshot.state, { type: "StateReplaced", data: state }), {
+          type: "Connection",
+          data: state.connection,
+        }),
+      };
+      this.emit();
+      return;
+    }
+    const event = message.data;
+    this.update((state) => applyEvent(state, event));
+    if (event.type === "Notice") this.notify(event.data.level, event.data.text);
+  }
+
+  private update(change: (state: AppState) => AppState) {
+    const state = change(this.snapshot.state);
+    if (state === this.snapshot.state) return;
+    this.snapshot = { ...this.snapshot, state };
+    this.emit();
+  }
+
+  private setLink(link: LinkStatus) {
+    if (this.snapshot.link === link) return;
+    this.snapshot = { ...this.snapshot, link };
+    this.emit();
+  }
+
+  private emit() {
+    for (const listener of this.listeners) listener();
+  }
+}

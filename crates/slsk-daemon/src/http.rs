@@ -35,7 +35,7 @@ const SUBPROTOCOL: &str = "seek.v1";
 const TOKEN_SUBPROTOCOL_PREFIX: &str = "seek.token.";
 
 #[derive(rust_embed::Embed)]
-#[folder = "$CARGO_MANIFEST_DIR/../../web/dist"]
+#[folder = "../../web/dist"]
 #[allow_missing = true]
 struct WebUi;
 

@@ -7128,6 +7128,7 @@ dependencies = [
  "futures-util",
  "igd-next",
  "rlimit",
+ "rustls",
  "serde",
  "serde_json",
  "slsk-config",

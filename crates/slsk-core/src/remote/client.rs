@@ -67,6 +67,12 @@ impl Client {
         token: Option<&str>,
     ) -> Result<(Self, EventReceiver), RemoteError> {
         let request = build_request(url, token)?;
+        // rustls needs a crypto provider for `wss://`; installing fails
+        // harmlessly when one is set already. ring is deprecated in favour of
+        // aws-lc-rs for post-quantum key exchange, but aws-lc-rs needs CMake
+        // (and NASM on Windows) in every build of the apps.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
