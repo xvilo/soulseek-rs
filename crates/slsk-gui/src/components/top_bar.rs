@@ -61,10 +61,18 @@ pub fn top_bar(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
         if section == Section::Settings {
             continue;
         }
-        // Search, Transfers and Browse are the daily work; the social
-        // sections sit apart from them.
+        // Search, Transfers and Browse are the daily work; a hairline sets
+        // the social sections apart. Its negative margins cancel one gap and
+        // centre it, so the spacing stays what it is between the other tabs.
         if section == Section::Chat {
-            tabs = tabs.child(div().w(theme.unit * 2.0));
+            tabs = tabs.child(
+                div()
+                    .flex_none()
+                    .w(px(1.0))
+                    .h(theme.text.large)
+                    .mx(-(theme.unit * 2.0))
+                    .bg(c.border),
+            );
         }
         tabs = tabs.child(tab(app, section, cx));
     }

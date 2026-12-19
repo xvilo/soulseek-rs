@@ -325,7 +325,7 @@ impl Settings {
     /// A relative folder, e.g. typed into the file by hand, would be
     /// resolved against wherever the app happened to start, so it is
     /// replaced like a missing one.
-    fn fill_path_defaults(&mut self, paths: &Paths) {
+    pub fn fill_path_defaults(&mut self, paths: &Paths) {
         if !self.downloads.folder.is_absolute() {
             self.downloads.folder = UserDirs::new()
                 .and_then(|dirs| dirs.download_dir().map(|dir| dir.join("Seek")))

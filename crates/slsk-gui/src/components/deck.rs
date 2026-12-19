@@ -4,8 +4,8 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Context, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
-    StatefulInteractiveElement, Styled, div, px, relative,
+    Bounds, Context, Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels,
+    StatefulInteractiveElement, Styled, Window, canvas, div, point, px, relative,
 };
 use slsk_core::api::{Direction, NoticeLevel};
 use slsk_core::throughput::Speeds;
@@ -14,15 +14,17 @@ use crate::app::{Section, SeekApp};
 use crate::components::badge::dot;
 use crate::model::format;
 use crate::model::status::{connection_label, connection_tone, port_label};
-use crate::model::transfers::{Tone, leading_transfer, progress, trace_heights};
+use crate::model::transfers::{Tone, leading_transfer, progress, sparkline};
 use crate::theme::SeekTheme;
 
 pub const HEIGHT: f32 = 32.0;
-/// One bar a second, the last minute.
-const TRACE_BARS: usize = 60;
+/// One sample a second, the last minute.
+const TRACE_SAMPLES: usize = 60;
 const TRACE_HEIGHT: f32 = 14.0;
+const TRACE_WIDTH: f32 = 140.0;
+const NARROW_TRACE_WIDTH: f32 = 96.0;
 /// Below this window width the deck leaves out the share count and draws
-/// thinner traces, so the speeds and the transfer keep their room.
+/// narrower traces, so the speeds and the transfer keep their room.
 const WIDE: f32 = 1100.0;
 
 pub fn tone_color(tone: Tone, theme: &SeekTheme) -> Hsla {
@@ -44,7 +46,6 @@ pub fn deck(app: &SeekApp, width: Pixels, cx: &mut Context<SeekApp>) -> impl Int
     let speeds = Speeds::of(&state.transfers);
     let downloads = app.throughput.downloads();
     let uploads = app.throughput.uploads();
-    let peak = downloads.iter().chain(&uploads).copied().max().unwrap_or(0);
     let shares = match state.shared {
         Some((_, files)) => format!("{files} files shared"),
         None => "Shares not scanned".to_owned(),
@@ -118,7 +119,6 @@ pub fn deck(app: &SeekApp, width: Pixels, cx: &mut Context<SeekApp>) -> impl Int
             "↓",
             speeds.download,
             &downloads,
-            peak,
             c.accent,
             "trace-down",
             wide,
@@ -128,7 +128,6 @@ pub fn deck(app: &SeekApp, width: Pixels, cx: &mut Context<SeekApp>) -> impl Int
             "↑",
             speeds.upload,
             &uploads,
-            peak,
             c.upload,
             "trace-up",
             wide,
@@ -142,7 +141,6 @@ fn speed(
     arrow: &str,
     bytes_per_sec: u64,
     samples: &[u64],
-    peak: u64,
     color: Hsla,
     selector: &'static str,
     wide: bool,
@@ -159,37 +157,70 @@ fn speed(
                 .text_color(theme.colors.text)
                 .child(format!("{arrow} {}", format::speed(bytes_per_sec))),
         )
-        .child(trace(samples, peak, color, selector, wide, theme))
+        .child(trace(samples, color, selector, wide))
 }
 
-/// One thin bar per second. Idle seconds still draw a hairline, so the
-/// trace keeps its shape and reads as a timeline.
-fn trace(
-    samples: &[u64],
-    peak: u64,
-    color: Hsla,
-    selector: &'static str,
-    wide: bool,
-    theme: &SeekTheme,
-) -> impl IntoElement {
-    let bar_width = if wide { px(2.0) } else { px(1.0) };
-    let bars = trace_heights(samples, peak, TRACE_BARS)
-        .into_iter()
-        .map(|height| {
-            let (bar_height, bar_color) = if height > 0.0 {
-                (relative(height.max(0.12)), color)
-            } else {
-                (relative(0.08), theme.colors.border)
-            };
-            div().w(bar_width).h(bar_height).bg(bar_color)
-        });
+/// The last minute as a filled sparkline, scaled to its own peak. It is
+/// drawn once per frame from the samples, so nothing in it animates.
+fn trace(samples: &[u64], color: Hsla, selector: &'static str, wide: bool) -> impl IntoElement {
+    let heights = sparkline(samples, TRACE_SAMPLES);
+    let width = if wide {
+        TRACE_WIDTH
+    } else {
+        NARROW_TRACE_WIDTH
+    };
     div()
         .debug_selector(move || selector.into())
-        .flex()
-        .items_end()
-        .gap(px(1.0))
+        .flex_none()
+        .w(px(width))
         .h(px(TRACE_HEIGHT))
-        .children(bars)
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, (), window, _| paint_sparkline(&heights, bounds, color, window),
+            )
+            .size_full(),
+        )
+}
+
+#[allow(clippy::cast_precision_loss, reason = "at most sixty points")]
+fn paint_sparkline(heights: &[f32], bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
+    if heights.len() < 2 {
+        return;
+    }
+    let step = bounds.size.width / (heights.len() - 1) as f32;
+    // A hairline stays visible when the speed is zero.
+    let line_room = bounds.size.height - px(1.0);
+    let points: Vec<_> = heights
+        .iter()
+        .enumerate()
+        .map(|(index, height)| {
+            point(
+                bounds.left() + step * index as f32,
+                bounds.bottom() - px(0.5) - line_room * *height,
+            )
+        })
+        .collect();
+
+    let mut area = PathBuilder::fill();
+    area.move_to(point(bounds.left(), bounds.bottom()));
+    for &corner in &points {
+        area.line_to(corner);
+    }
+    area.line_to(point(bounds.right(), bounds.bottom()));
+    area.close();
+    if let Ok(path) = area.build() {
+        window.paint_path(path, color.opacity(0.3));
+    }
+
+    let mut line = PathBuilder::stroke(px(1.0));
+    line.move_to(points[0]);
+    for &corner in &points[1..] {
+        line.line_to(corner);
+    }
+    if let Ok(path) = line.build() {
+        window.paint_path(path, color);
+    }
 }
 
 fn now_moving(app: &SeekApp, wide: bool, cx: &mut Context<SeekApp>) -> impl IntoElement {

@@ -641,3 +641,184 @@ fn command_k_still_works_after_the_focused_field_goes_away(cx: &mut TestAppConte
     h.cx.simulate_keystrokes("cmd-k");
     assert!(h.search_is_focused());
 }
+
+impl Harness<'_> {
+    fn bounds(&mut self, selector: &str) -> gpui::Bounds<gpui::Pixels> {
+        self.cx.update(|window, _| window.refresh());
+        self.cx.run_until_parked();
+        let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
+        self.cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is not on screen"))
+    }
+}
+
+fn download(id: u64, path: &str, state: slsk_core::api::TransferState) -> Event {
+    use slsk_core::api::{Direction, Transfer, TransferId};
+    Event::TransferUpdated(Transfer {
+        id: TransferId(id),
+        direction: Direction::Download,
+        username: if id.is_multiple_of(2) { "bob" } else { "amy" }.into(),
+        file: RemoteFile {
+            path: path.into(),
+            size: 38_000_000,
+            attributes: FileAttributes::default(),
+        },
+        local_path: "/tmp/x".into(),
+        bytes_done: 12_000_000,
+        state,
+    })
+}
+
+#[gpui::test]
+fn transfer_columns_line_up_across_the_full_width(cx: &mut TestAppContext) {
+    use crate::app::Section;
+    use slsk_core::api::TransferState;
+    let mut h = open(cx);
+    h.cx.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    h.send(logged_in());
+    h.send(download(
+        1,
+        "Music\\A\\05 - Time.mp3",
+        TransferState::Failed {
+            reason: "User went offline".into(),
+        },
+    ));
+    h.send(download(
+        2,
+        "Music\\B\\02 - A much longer track title than the other.flac",
+        TransferState::InProgress {
+            bytes_per_sec: 1_000_000,
+        },
+    ));
+    h.app
+        .update(h.cx, |app, cx| app.select_section(Section::Transfers, cx));
+    let (size_1, size_2) = (h.bounds("transfer-size-1"), h.bounds("transfer-size-2"));
+    assert_eq!(size_1.left(), size_2.left(), "size column");
+    let (actions_1, actions_2) = (
+        h.bounds("transfer-actions-1"),
+        h.bounds("transfer-actions-2"),
+    );
+    assert_eq!(actions_1.right(), actions_2.right(), "actions column");
+    let row = h.bounds("transfer-row-1");
+    assert!(
+        row.right() >= px(1280.0 - 2.0),
+        "rows span the window, but end at {:?}",
+        row.right()
+    );
+}
+
+#[gpui::test]
+fn the_social_tabs_follow_at_the_usual_spacing(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    h.cx.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    h.send(logged_in());
+    let search = h.bounds("section-tab-Search");
+    let transfers = h.bounds("section-tab-Transfers");
+    let browse = h.bounds("section-tab-Browse");
+    let chat = h.bounds("section-tab-Chat");
+    let usual = transfers.left() - search.right();
+    let between = chat.left() - browse.right();
+    assert!(
+        between <= usual + px(2.0),
+        "{between:?} between Browse and Messages, {usual:?} elsewhere"
+    );
+}
+
+#[gpui::test]
+fn the_speed_traces_are_compact(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    h.cx.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    h.send(logged_in());
+    for selector in ["trace-down", "trace-up"] {
+        let width = h.bounds(selector).size.width;
+        assert!(
+            (px(120.0)..=px(160.0)).contains(&width),
+            "{selector} is {width:?} wide"
+        );
+    }
+}
+
+#[gpui::test]
+fn settings_inputs_are_sized_to_what_they_hold(cx: &mut TestAppContext) {
+    use crate::app::{Section, SettingsPage};
+    let mut h = open(cx);
+    h.cx.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    h.send(Event::SettingsChanged(Box::default()));
+    h.send(logged_in());
+    h.app.update(h.cx, |app, cx| {
+        app.select_section(Section::Settings, cx);
+        app.ui.settings_page = SettingsPage::Network;
+    });
+    let port = h.bounds("settings-field-ServerPort");
+    assert!(
+        port.size.width <= px(140.0),
+        "port is {:?}",
+        port.size.width
+    );
+    let host = h.bounds("settings-field-ServerHost");
+    assert!(
+        (px(300.0)..=px(400.0)).contains(&host.size.width),
+        "address is {:?}",
+        host.size.width
+    );
+}
+
+#[gpui::test]
+fn search_result_cells_sit_under_their_headers(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    h.cx.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    h.send(logged_in());
+    let id = h.app.update_in(h.cx, |app, window, cx| {
+        Inputs::set(&app.inputs.search_query, "ambient", window, cx);
+        app.start_search(window, cx);
+        app.ui.active_search.unwrap()
+    });
+    h.send(Event::SearchResults {
+        id,
+        results: crate::demo::fake_results("ambient"),
+    });
+    let header = h.bounds("search-header-Size");
+    for index in [2, 3] {
+        let cell = h.bounds(&format!("result-size-{index}"));
+        assert_eq!(cell.left(), header.left(), "row {index}");
+    }
+    let speed = h.bounds("search-header-Speed");
+    assert_eq!(h.bounds("result-speed-0").left(), speed.left(), "user row");
+    assert!(
+        speed.right() >= px(1280.0 - 120.0),
+        "the table spans the window"
+    );
+}
+
+#[gpui::test]
+fn browsed_files_keep_their_columns_beside_long_names(cx: &mut TestAppContext) {
+    use crate::app::Section;
+    use slsk_proto::types::{FileEntry, SharedFolder};
+    let mut h = open(cx);
+    h.cx.simulate_resize(gpui::size(px(900.0), px(600.0)));
+    h.send(logged_in());
+    let entry = |name: &str| FileEntry {
+        name: name.into(),
+        size: 9_000_000,
+        attributes: FileAttributes::default(),
+    };
+    h.send(Event::BrowseResult {
+        username: "bob".into(),
+        folders: vec![SharedFolder {
+            path: "Music\\Album".into(),
+            files: vec![
+                entry("01 - Short.flac"),
+                entry(&format!("02 - {}.flac", "A very long title ".repeat(8))),
+            ],
+        }],
+    });
+    h.app.update(h.cx, |app, cx| {
+        app.select_section(Section::Browse, cx);
+        app.ui.browse_user = Some("bob".into());
+        app.ui.browse_folder = Some("Music\\Album".into());
+    });
+    let (short, long) = (h.bounds("browse-size-0"), h.bounds("browse-size-1"));
+    assert_eq!(short.left(), long.left());
+    assert_eq!(long.size.width, px(80.0));
+}

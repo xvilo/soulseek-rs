@@ -27,7 +27,11 @@ const COLUMNS: [(SortKey, &str, f32); 6] = [
     (SortKey::Queue, "Queue", 60.0),
     (SortKey::Speed, "Speed", 90.0),
 ];
-const ACTIONS_WIDTH: f32 = 40.0;
+
+/// Room for two row buttons: browse and message on a user's row.
+fn actions_width(theme: &SeekTheme) -> gpui::Pixels {
+    theme.row_height * 0.75 * 2.0 + px(4.0)
+}
 
 /// The open searches as tabs, each with its live result count, and the
 /// filter toggle at the right end.
@@ -185,8 +189,8 @@ pub fn content(app: &mut SeekApp, _window: &mut Window, cx: &mut Context<SeekApp
         .size_full()
         .child(tabs_row(app, cx))
         .children(filter_bar)
-        .child(column_headers(view.sort, id, &theme, cx))
         .child(summary)
+        .child(column_headers(view.sort, id, &theme, cx))
         .child(body)
         .into_any_element()
 }
@@ -304,12 +308,14 @@ fn column_headers(
     for (key, label, width) in COLUMNS {
         row = row.child(
             div()
+                .debug_selector(move || format!("search-header-{label}"))
                 .w(px(width))
                 .flex_none()
                 .child(header_cell(key, label)),
         );
     }
-    row.child(div().w(px(ACTIONS_WIDTH))).into_any_element()
+    row.child(div().w(actions_width(theme)).flex_none())
+        .into_any_element()
 }
 
 fn result_row(
@@ -362,8 +368,10 @@ fn result_row(
 
 fn base_row(index: usize, theme: &SeekTheme) -> gpui::Stateful<gpui::Div> {
     let c = theme.colors;
+    // A uniform list sizes its items to their content unless told to fill.
     div()
         .id(("result", index))
+        .w_full()
         .font_family(theme.table_font.clone())
         .font_features(SeekTheme::tabular_figures())
         .flex()
@@ -419,36 +427,73 @@ fn user_row(
         )
         .child(
             div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.name_color(username))
-                .child(username.to_owned()),
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(theme.unit * 2.0)
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.name_color(username))
+                        .child(username.to_owned()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(theme.text.small)
+                        .text_color(c.text_muted)
+                        .child(format!("{file_count} files")),
+                ),
+        )
+        .child(column(COLUMNS[0].2))
+        .child(column(COLUMNS[1].2))
+        .child(column(COLUMNS[2].2))
+        .child(column(COLUMNS[3].2).child(slot_dot(slot_free, theme)))
+        .child(muted_cell(COLUMNS[4].2, queue_length.to_string(), theme))
+        .child(
+            muted_cell(COLUMNS[5].2, format::speed(u64::from(avg_speed)), theme)
+                .debug_selector(move || format!("result-speed-{index}")),
         )
         .child(
-            div()
-                .text_size(theme.text.small)
-                .text_color(c.text_muted)
-                .child(format!("{file_count} files")),
-        )
-        .child(div().flex_1())
-        .child(dot(if slot_free { c.success } else { c.warning }, px(8.0)))
-        .child(
-            div()
-                .text_size(theme.text.small)
-                .text_color(c.text_muted)
-                .child(format!(
-                    "{}   queue {queue_length}",
-                    format::speed(u64::from(avg_speed))
-                )),
-        )
-        .child(
-            icon_button(("browse-user", index), IconName::FolderOpen, theme)
-                .on_click(cx.listener(move |app, _, _, cx| app.browse_user(&browse_name, cx))),
-        )
-        .child(
-            icon_button(("message-user", index), IconName::MessageCircle, theme)
-                .on_click(cx.listener(move |app, _, _, cx| app.open_chat(&message_name, cx))),
+            column_of(actions_width(theme))
+                .flex()
+                .justify_end()
+                .gap(px(4.0))
+                .child(
+                    icon_button(("browse-user", index), IconName::FolderOpen, theme).on_click(
+                        cx.listener(move |app, _, _, cx| app.browse_user(&browse_name, cx)),
+                    ),
+                )
+                .child(
+                    icon_button(("message-user", index), IconName::MessageCircle, theme).on_click(
+                        cx.listener(move |app, _, _, cx| app.open_chat(&message_name, cx)),
+                    ),
+                ),
         )
         .into_any_element()
+}
+
+fn column_of(width: gpui::Pixels) -> gpui::Div {
+    div().w(width).flex_none()
+}
+
+fn column(width: f32) -> gpui::Div {
+    column_of(px(width))
+}
+
+fn muted_cell(width: f32, text: String, theme: &SeekTheme) -> gpui::Div {
+    column(width)
+        .truncate()
+        .text_size(theme.text.small)
+        .text_color(theme.colors.text_muted)
+        .child(text)
+}
+
+fn slot_dot(slot_free: bool, theme: &SeekTheme) -> impl IntoElement {
+    let c = theme.colors;
+    dot(if slot_free { c.success } else { c.warning }, px(8.0))
 }
 
 fn folder_row(
@@ -520,15 +565,6 @@ fn file_row(
         },
     ];
     actions.extend(user_actions(&result.username));
-    let cell = |width: f32, text: String| {
-        div()
-            .w(px(width))
-            .flex_none()
-            .truncate()
-            .text_size(theme.text.small)
-            .text_color(c.text_muted)
-            .child(text)
-    };
     let name = result.username.clone();
     base_row(index, theme)
         .pl(theme.unit * 9.0)
@@ -545,28 +581,24 @@ fn file_row(
                 .truncate()
                 .child(result.file.file_name().to_owned()),
         )
-        .child(cell(COLUMNS[0].2, format::size(result.file.size)))
         .child(
-            div()
-                .w(px(COLUMNS[1].2))
-                .flex_none()
-                .child(quality_chip(&result.file, theme)),
+            muted_cell(COLUMNS[0].2, format::size(result.file.size), theme)
+                .debug_selector(move || format!("result-size-{index}")),
         )
-        .child(cell(COLUMNS[2].2, name.clone()).text_color(theme.name_color(&name)))
-        .child(div().w(px(COLUMNS[3].2)).flex_none().child(dot(
-            if result.slot_free {
-                c.success
-            } else {
-                c.warning
-            },
-            px(8.0),
-        )))
-        .child(cell(COLUMNS[4].2, result.queue_length.to_string()))
-        .child(cell(
+        .child(column(COLUMNS[1].2).child(quality_chip(&result.file, theme)))
+        .child(muted_cell(COLUMNS[2].2, name.clone(), theme).text_color(theme.name_color(&name)))
+        .child(column(COLUMNS[3].2).child(slot_dot(result.slot_free, theme)))
+        .child(muted_cell(
+            COLUMNS[4].2,
+            result.queue_length.to_string(),
+            theme,
+        ))
+        .child(muted_cell(
             COLUMNS[5].2,
             format::speed(u64::from(result.avg_speed)),
+            theme,
         ))
-        .child(div().w(px(ACTIONS_WIDTH)).flex_none().child(
+        .child(column_of(actions_width(theme)).flex().justify_end().child(
             icon_button(("download-file", index), IconName::Download, theme).on_click(
                 cx.listener(move |app, _, _, cx| app.run_menu_action(download.clone(), cx)),
             ),

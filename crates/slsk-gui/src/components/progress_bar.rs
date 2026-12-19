@@ -5,7 +5,7 @@ use crate::theme::SeekTheme;
 pub fn progress_bar(fraction: f32, color: Hsla, theme: &SeekTheme) -> impl IntoElement {
     div()
         .w_full()
-        .h(px(4.0))
+        .h(px(3.0))
         .rounded_full()
         .bg(theme.colors.surface_hover)
         .child(

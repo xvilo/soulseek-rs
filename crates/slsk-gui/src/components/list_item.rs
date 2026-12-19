@@ -1,4 +1,4 @@
-use gpui::{Div, ElementId, InteractiveElement, ParentElement, Stateful, Styled, div};
+use gpui::{Div, ElementId, InteractiveElement, ParentElement, Stateful, Styled, div, px};
 
 use crate::theme::SeekTheme;
 
@@ -18,9 +18,9 @@ pub fn sidebar_item(id: impl Into<ElementId>, selected: bool, theme: &SeekTheme)
         .text_size(theme.text.body)
         .cursor_pointer();
     if selected {
-        row.bg(c.selection)
+        row.bg(c.selected_row)
             .text_color(c.text)
-            .border_l_2()
+            .border_l(px(3.0))
             .border_color(c.accent)
     } else {
         row.text_color(c.text_muted)

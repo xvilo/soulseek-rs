@@ -1,3 +1,4 @@
+use gpui::prelude::FluentBuilder;
 use gpui::{
     Div, ElementId, FontWeight, InteractiveElement, ParentElement, Stateful,
     StatefulInteractiveElement, Styled, div,
@@ -25,9 +26,12 @@ pub fn button(
     let (background, hover, text) = match variant {
         Variant::Primary => (c.accent, c.accent.opacity(0.85), c.accent_text),
         Variant::Secondary => (c.surface, c.surface_hover, c.text),
-        Variant::Danger => (c.danger, c.danger.opacity(0.85), gpui::white()),
+        Variant::Danger => (gpui::transparent_black(), c.danger.opacity(0.12), c.text),
         Variant::Ghost => (gpui::transparent_black(), c.surface_hover, c.text_muted),
     };
+    // Destructive actions stay quiet until pointed at. Only the outline and
+    // fill take the danger colour: as text it misses 4.5:1 on some grounds.
+    let danger = variant == Variant::Danger;
     div()
         .id(id)
         .flex()
@@ -42,7 +46,15 @@ pub fn button(
         .text_size(theme.text.body)
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .hover(move |style| style.bg(hover))
+        .when(danger, |button| button.border_1().border_color(c.border))
+        .hover(move |style| {
+            let style = style.bg(hover);
+            if danger {
+                style.border_color(c.danger)
+            } else {
+                style
+            }
+        })
         .active(|style| style.opacity(0.8))
         .child(label.into())
 }

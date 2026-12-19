@@ -16,6 +16,19 @@ The Rust version is pinned in `rust-toolchain.toml`. `rustup` installs it on the
 - Sign your commits.
 - Write the subject line in the imperative: "Add peer message codec", not "Added" or "Adds".
 
+## Releases
+
+CI builds both apps for macOS, Windows and Linux on every push to `main`, and replaces the [Latest build](https://github.com/xvilo/soulseek-rs/releases/tag/latest) release with them. The workflow is `.github/workflows/release.yml`.
+
+To publish a version, tag a commit on `main` with `v` and the version, and push the tag:
+
+```sh
+git tag v0.1.0-rc.1
+git push origin v0.1.0-rc.1
+```
+
+The same workflow builds the tag and creates a GitHub release for it with every build and a `SHA256SUMS` file. A version with a hyphen, like `0.1.0-rc.1`, becomes a prerelease.
+
 ## Code comments
 
 Write a comment only when it explains *why* the code does something that the code itself can't say: a protocol quirk, a workaround, a limit chosen on purpose. Don't describe what the code does. If the code needs that, rename things or split the function until it doesn't.

@@ -13,6 +13,7 @@ use slsk_proto::types::SharedFolder;
 
 use super::{empty_state, header, sidebar_body};
 use crate::app::{MenuAction, SeekApp};
+use crate::components::badge::quality_chip;
 use crate::components::button::{Variant, button, icon_button};
 use crate::components::list_item::{section_label, sidebar_item};
 use crate::components::text_field::text_field;
@@ -172,7 +173,13 @@ fn folder_tree(app: &SeekApp, folders: &[SharedFolder], cx: &mut Context<SeekApp
                     .size(theme.text.body),
                 )
                 .child(div().truncate().child(row.name));
-            if selected { item.bg(c.selection) } else { item }
+            if selected {
+                item.bg(c.selected_row)
+                    .border_l(px(3.0))
+                    .border_color(c.accent)
+            } else {
+                item
+            }
         });
     div()
         .id("folder-tree")
@@ -280,14 +287,27 @@ fn file_list(
             )
             .child(
                 div()
-                    .w(px(160.0))
-                    .text_size(theme.text.small)
-                    .text_color(c.text_muted)
-                    .child(format::quality(&file.attributes)),
+                    .w(px(130.0))
+                    .flex_none()
+                    .child(quality_chip(&file, theme)),
             )
             .child(
                 div()
+                    .w(px(56.0))
+                    .flex_none()
+                    .text_size(theme.text.small)
+                    .text_color(c.text_muted)
+                    .child(
+                        file.attributes
+                            .duration_secs
+                            .map_or_default(format::duration),
+                    ),
+            )
+            .child(
+                div()
+                    .debug_selector(move || format!("browse-size-{index}"))
                     .w(px(80.0))
+                    .flex_none()
                     .text_size(theme.text.small)
                     .text_color(c.text_muted)
                     .child(format::size(file.size)),
