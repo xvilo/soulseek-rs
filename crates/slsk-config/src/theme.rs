@@ -653,6 +653,6 @@ mod tests {
             .unwrap();
         let no_parents = [];
         parse_theme(file, complete, &no_parents, false)
-            .expect("the complete example must set all 13 tokens");
+            .expect("the complete example must set all 14 tokens");
     }
 }
