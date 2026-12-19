@@ -229,7 +229,7 @@ fn release_files_may_take_longer_than_the_check() {
         "seek-tui-0.3.0-linux-x86_64.tar.gz",
         &archive,
     );
-    server.delay("/download/SHA256SUMS", Duration::from_millis(500));
+    server.delay("/download/SHA256SUMS", Duration::from_secs(2));
     let dir = tempfile::tempdir().unwrap();
     let exe = installed_tui(dir.path());
     let mut updater = updater(
@@ -238,7 +238,7 @@ fn release_files_may_take_longer_than_the_check() {
         "linux",
         Target::Executable(exe.clone()),
     );
-    updater.check_timeout = Duration::from_millis(200);
+    updater.check_timeout = Duration::from_secs(1);
 
     let outcome = updater.run();
 
@@ -247,6 +247,37 @@ fn release_files_may_take_longer_than_the_check() {
         "{outcome:?}"
     );
     assert_eq!(fs::read(&exe).unwrap(), b"new tui");
+}
+
+#[test]
+fn leftovers_of_an_interrupted_update_are_cleared() {
+    let server = Server::start();
+    let archive = tar_gz(&[("./slsk-tui", b"new tui")]);
+    server.release(
+        STABLE,
+        "v0.3.0",
+        "bbb",
+        "seek-tui-0.3.0-linux-x86_64.tar.gz",
+        &archive,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let exe = installed_tui(dir.path());
+    fs::write(dir.path().join(".seek-update-abc123"), b"half a download").unwrap();
+    fs::create_dir_all(dir.path().join(".seek-update-def456/Seek.app")).unwrap();
+
+    let outcome = updater(
+        build("stable", "0.2.0", &server.base),
+        Variant::Tui,
+        "linux",
+        Target::Executable(exe),
+    )
+    .run();
+
+    assert!(
+        matches!(outcome, Ok(Outcome::Installed { .. })),
+        "{outcome:?}"
+    );
+    assert_eq!(names_in(dir.path()), ["slsk-tui"]);
 }
 
 #[test]

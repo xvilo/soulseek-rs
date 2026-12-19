@@ -162,6 +162,7 @@ impl Updater {
         // Created first, so a folder Seek can't write to fails before
         // anything is downloaded.
         let folder = self.staging_folder()?;
+        remove_leftovers(folder);
         let mut archive = NamedTempFile::with_prefix_in(STAGING_PREFIX, folder)
             .map_err(|error| cannot_write(folder, &error))?;
 
@@ -234,6 +235,25 @@ fn install_bundle(archive: &Path, bundle: &Path) -> io::Result<()> {
     install::swap_bundle(&new_bundle, bundle)?;
     install::strip_quarantine(bundle);
     Ok(())
+}
+
+/// Quitting Seek mid-download stops the update thread before it can clean
+/// up, which would otherwise leave a partial download behind each time.
+fn remove_leftovers(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        if !entry.file_name().to_string_lossy().starts_with(STAGING_PREFIX) {
+            continue;
+        }
+        let path = entry.path();
+        let _ = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+    }
 }
 
 fn not_found(message: String) -> io::Error {
