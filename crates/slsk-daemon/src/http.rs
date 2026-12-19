@@ -1,0 +1,365 @@
+//! The HTTP side of `seekd`: the WebSocket front-ends attach through, the
+//! health checks and the embedded web UI.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::State;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use futures_util::{SinkExt, StreamExt};
+use slsk_core::api::{Command, Event, NoticeLevel};
+use slsk_core::remote::{
+    ClientMessage, PROTOCOL_VERSION, ServerMessage, WEBSOCKET_PATH, search_range,
+};
+use subtle::ConstantTimeEq;
+use tokio::sync::broadcast::error::RecvError;
+use tokio::time::Instant;
+
+use crate::hub::{Hub, Subscription};
+
+/// How often an idle WebSocket is pinged. Proxies such as an ingress close
+/// connections that are quiet for a minute or so.
+const PING_INTERVAL: Duration = Duration::from_secs(30);
+/// A front-end that sends nothing, not even a pong, for this long is gone.
+const SILENCE_LIMIT: Duration = Duration::from_secs(90);
+
+/// The subprotocol the web UI asks for. Browsers can't set headers on a
+/// WebSocket, so it sends the token as a second subprotocol,
+/// `seek.token.<token>`.
+const SUBPROTOCOL: &str = "seek.v1";
+const TOKEN_SUBPROTOCOL_PREFIX: &str = "seek.token.";
+
+#[derive(rust_embed::Embed)]
+#[folder = "$CARGO_MANIFEST_DIR/../../web/dist"]
+#[allow_missing = true]
+struct WebUi;
+
+#[derive(Clone)]
+struct AppContext {
+    hub: Arc<Hub>,
+    token: Arc<str>,
+}
+
+pub fn router(hub: Arc<Hub>, token: &str) -> Router {
+    let context = AppContext {
+        hub,
+        token: token.into(),
+    };
+    Router::new()
+        .route(WEBSOCKET_PATH, get(websocket))
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/readyz", get(readyz))
+        .fallback(web_ui)
+        .with_state(context)
+}
+
+async fn readyz(State(context): State<AppContext>) -> Response {
+    if context.hub.is_ready() {
+        "ready".into_response()
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "starting").into_response()
+    }
+}
+
+fn offered_token(headers: &HeaderMap) -> Option<String> {
+    if let Some(value) = headers.get(header::AUTHORIZATION)
+        && let Ok(value) = value.to_str()
+        && let Some(token) = value.strip_prefix("Bearer ")
+    {
+        return Some(token.trim().to_owned());
+    }
+    headers
+        .get_all(header::SEC_WEBSOCKET_PROTOCOL)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .find_map(|protocol| protocol.trim().strip_prefix(TOKEN_SUBPROTOCOL_PREFIX))
+        .map(str::to_owned)
+}
+
+fn token_matches(offered: Option<&str>, expected: &str) -> bool {
+    offered.is_some_and(|offered| bool::from(offered.as_bytes().ct_eq(expected.as_bytes())))
+}
+
+async fn websocket(
+    State(context): State<AppContext>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    if !token_matches(offered_token(&headers).as_deref(), &context.token) {
+        return (StatusCode::UNAUTHORIZED, "wrong or missing token").into_response();
+    }
+    let Some(range) = context.hub.take_range() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "too many front-ends attached",
+        )
+            .into_response();
+    };
+    // Released when the session ends, or when the upgrade never happens and
+    // the closure is dropped unused.
+    let range = RangeGuard {
+        hub: context.hub.clone(),
+        range,
+    };
+    upgrade
+        .protocols([SUBPROTOCOL])
+        .on_upgrade(move |socket| async move {
+            Session::new(range.hub.clone(), range.range)
+                .run(socket)
+                .await;
+            drop(range);
+        })
+}
+
+struct RangeGuard {
+    hub: Arc<Hub>,
+    range: u32,
+}
+
+impl Drop for RangeGuard {
+    fn drop(&mut self) {
+        self.hub.release_range(self.range);
+    }
+}
+
+/// One attached front-end.
+struct Session {
+    hub: Arc<Hub>,
+    range: u32,
+    /// Users this front-end asked to browse or to see the info of. Their
+    /// answers go to it alone, so other front-ends don't get tabs they
+    /// never opened.
+    browses: HashSet<String>,
+    user_infos: HashSet<String>,
+}
+
+impl Session {
+    fn new(hub: Arc<Hub>, range: u32) -> Self {
+        Self {
+            hub,
+            range,
+            browses: HashSet::new(),
+            user_infos: HashSet::new(),
+        }
+    }
+
+    async fn run(mut self, socket: WebSocket) {
+        tracing::info!(range = self.range, "a front-end attached");
+        let (mut sink, mut stream) = socket.split();
+        let Subscription { state, mut events } = self.hub.subscribe();
+        if send(&mut sink, &self.hello(state)).await.is_err() {
+            return;
+        }
+        let mut ping = tokio::time::interval(PING_INTERVAL);
+        let mut last_heard = Instant::now();
+        let mut closing = self.hub.closing();
+        loop {
+            tokio::select! {
+                _ = closing.changed() => {
+                    let _ = sink.send(Message::Close(None)).await;
+                    break;
+                }
+                message = stream.next() => {
+                    let Some(Ok(message)) = message else { break };
+                    last_heard = Instant::now();
+                    match message {
+                        Message::Text(text) => {
+                            let reply = match serde_json::from_str::<ClientMessage>(&text) {
+                                Ok(ClientMessage::Command(command)) => self.command(command),
+                                Err(err) => Some(format!("seekd couldn't read that message: {err}")),
+                            };
+                            if let Some(text) = reply {
+                                let notice = ServerMessage::Event(Event::Notice { level: NoticeLevel::Warning, text });
+                                if send(&mut sink, &notice).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        Message::Close(_) => break,
+                        _ => {}
+                    }
+                }
+                event = events.recv() => {
+                    let message = match event {
+                        Ok(event) => {
+                            if !self.wants(&event) {
+                                continue;
+                            }
+                            ServerMessage::Event((*event).clone())
+                        }
+                        Err(RecvError::Lagged(missed)) => {
+                            tracing::warn!(range = self.range, missed, "a front-end fell behind; sending the whole state again");
+                            let subscription = self.hub.subscribe();
+                            events = subscription.events;
+                            self.hello(subscription.state)
+                        }
+                        Err(RecvError::Closed) => break,
+                    };
+                    if send(&mut sink, &message).await.is_err() {
+                        break;
+                    }
+                }
+                _ = ping.tick() => {
+                    if last_heard.elapsed() > SILENCE_LIMIT {
+                        tracing::info!(range = self.range, "a front-end went quiet");
+                        break;
+                    }
+                    if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        tracing::info!(range = self.range, "a front-end detached");
+    }
+
+    fn hello(&self, state: slsk_core::state::AppState) -> ServerMessage {
+        ServerMessage::Hello {
+            version: PROTOCOL_VERSION,
+            search_range: self.range,
+            state: Box::new(state),
+        }
+    }
+
+    /// Passes a command to the engine, or returns why it was refused.
+    fn command(&mut self, command: Command) -> Option<String> {
+        match &command {
+            Command::Shutdown => {
+                return Some(
+                    "seekd keeps running for other front-ends; stop its process to stop it.".into(),
+                );
+            }
+            Command::Search { id, .. } if search_range(*id) != self.range => {
+                return Some("That search id belongs to another front-end.".into());
+            }
+            Command::BrowseUser(username) => {
+                self.browses.insert(username.clone());
+            }
+            Command::GetUserInfo(username) => {
+                self.user_infos.insert(username.clone());
+            }
+            _ => {}
+        }
+        self.hub.send(command);
+        None
+    }
+
+    fn wants(&mut self, event: &Event) -> bool {
+        match event {
+            Event::SearchResults { id, .. } => search_range(*id) == self.range,
+            Event::BrowseResult { username, .. } | Event::BrowseFailed { username, .. } => {
+                self.browses.remove(username)
+            }
+            Event::UserInfo { username, .. } => self.user_infos.remove(username),
+            _ => true,
+        }
+    }
+}
+
+async fn send<S>(sink: &mut S, message: &ServerMessage) -> Result<(), ()>
+where
+    S: SinkExt<Message> + Unpin,
+{
+    let text = serde_json::to_string(message).map_err(|err| {
+        tracing::error!("could not encode a message: {err}");
+    })?;
+    sink.send(Message::Text(text.into())).await.map_err(|_| ())
+}
+
+async fn web_ui(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    if let Some(file) = WebUi::get(path).filter(|_| !path.is_empty()) {
+        let mime = mime_guess::from_path(path).first_or_octet_stream();
+        // Vite puts a content hash in every file name under assets/.
+        let cache = if path.starts_with("assets/") {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-cache"
+        };
+        return (
+            [
+                (header::CONTENT_TYPE, mime.as_ref().to_owned()),
+                (header::CACHE_CONTROL, cache.to_owned()),
+            ],
+            file.data,
+        )
+            .into_response();
+    }
+    match WebUi::get("index.html") {
+        Some(index) => (
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8".to_owned()),
+                (header::CACHE_CONTROL, "no-cache".to_owned()),
+            ],
+            index.data,
+        )
+            .into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            "This seekd was built without the web UI. Build it with `npm run build` in web/ and build seekd again.",
+        )
+            .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderValue;
+
+    use super::*;
+
+    #[test]
+    fn the_token_comes_from_the_header_or_a_subprotocol() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(offered_token(&headers), None);
+        headers.insert(
+            header::SEC_WEBSOCKET_PROTOCOL,
+            HeaderValue::from_static("seek.v1, seek.token.abc"),
+        );
+        assert_eq!(offered_token(&headers).as_deref(), Some("abc"));
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer xyz"),
+        );
+        assert_eq!(offered_token(&headers).as_deref(), Some("xyz"));
+    }
+
+    #[test]
+    fn answers_go_to_the_front_end_that_asked() {
+        use slsk_core::api::{SearchId, SharedFolder};
+        use slsk_core::remote::SEARCH_IDS_PER_RANGE;
+
+        let hub = Hub::new(slsk_core::Client::detached().client);
+        let mut session = Session::new(hub, 2);
+        let results = |id| Event::SearchResults {
+            id: SearchId(id),
+            results: Vec::new(),
+        };
+        assert!(session.wants(&results(2 * SEARCH_IDS_PER_RANGE + 5)));
+        assert!(!session.wants(&results(3 * SEARCH_IDS_PER_RANGE + 5)));
+
+        let browse = Event::BrowseResult {
+            username: "bob".into(),
+            folders: Vec::<SharedFolder>::new(),
+        };
+        assert!(!session.wants(&browse));
+        assert_eq!(session.command(Command::BrowseUser("bob".into())), None);
+        assert!(session.wants(&browse));
+        assert!(!session.wants(&browse), "only the answer to one request");
+        assert!(session.command(Command::Shutdown).is_some());
+    }
+
+    #[test]
+    fn tokens_must_match_exactly() {
+        assert!(token_matches(Some("abc"), "abc"));
+        assert!(!token_matches(Some("abd"), "abc"));
+        assert!(!token_matches(Some("ab"), "abc"));
+        assert!(!token_matches(None, "abc"));
+    }
+}

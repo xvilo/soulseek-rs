@@ -1,0 +1,39 @@
+[package]
+name = "slsk-daemon"
+description = "seekd: runs the Seek engine without a window and serves it to the web UI, the terminal app and the desktop app."
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "seekd"
+path = "src/main.rs"
+
+[dependencies]
+slsk-core = { path = "../slsk-core" }
+slsk-config = { path = "../slsk-config" }
+axum.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+mime_guess.workspace = true
+rand.workspace = true
+rust-embed.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+slsk-core = { path = "../slsk-core", features = ["remote"] }
+slsk-proto = { path = "../slsk-proto" }
+tempfile.workspace = true
+tokio-tungstenite.workspace = true
+bytes.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
