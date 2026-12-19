@@ -3,6 +3,7 @@
 | Page | What it covers | Status |
 |---|---|---|
 | [Getting started](getting-started.md) | Downloading a build, installing Rust, building, logging in, sharing a folder, the terminal app's keys | written |
+| [Hosting](hosting.md) | Running `seekd` on your machine, in Docker and on Kubernetes, and attaching the apps to it | written |
 | [Architecture](architecture.md) | The crates, how the engine talks to the apps, and the path of a search, a download and an answered search | written |
 | [Protocol notes](protocol.md) | How `slsk-proto` encodes messages, and where we chose between readings of the spec | written |
 | [Theming](theming.md) | Theme tokens and how to write your own theme | written |
