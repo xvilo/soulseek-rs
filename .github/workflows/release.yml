@@ -63,7 +63,7 @@ jobs:
       - name: Bundle Seek.app
         if: matrix.name == 'macos-aarch64'
         run: |
-          cargo install cargo-bundle --locked
+          command -v cargo-bundle || cargo install cargo-bundle --locked
           cargo bundle --release -p slsk-gui --target ${{ matrix.target }}
       - name: Collect the macOS binaries
         if: runner.os == 'macOS'
@@ -134,7 +134,8 @@ jobs:
           # Apple silicon refuses to run arm64 code without a valid one.
           codesign --force --deep --sign - "$app"
           codesign --force --sign - tui/slsk-tui
-          lipo -archs tui/slsk-tui "$app/Contents/MacOS/$exe"
+          lipo -archs tui/slsk-tui
+          lipo -archs "$app/Contents/MacOS/$exe"
 
           cp -R "$app" dmg/
           ln -s /Applications dmg/Applications
