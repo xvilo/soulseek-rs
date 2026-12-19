@@ -738,3 +738,28 @@ fn the_speed_traces_are_compact(cx: &mut TestAppContext) {
         );
     }
 }
+
+#[gpui::test]
+fn settings_inputs_are_sized_to_what_they_hold(cx: &mut TestAppContext) {
+    use crate::app::{Section, SettingsPage};
+    let mut h = open(cx);
+    h.cx.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    h.send(Event::SettingsChanged(Box::default()));
+    h.send(logged_in());
+    h.app.update(h.cx, |app, cx| {
+        app.select_section(Section::Settings, cx);
+        app.ui.settings_page = SettingsPage::Network;
+    });
+    let port = h.bounds("settings-field-ServerPort");
+    assert!(
+        port.size.width <= px(140.0),
+        "port is {:?}",
+        port.size.width
+    );
+    let host = h.bounds("settings-field-ServerHost");
+    assert!(
+        (px(300.0)..=px(400.0)).contains(&host.size.width),
+        "address is {:?}",
+        host.size.width
+    );
+}
