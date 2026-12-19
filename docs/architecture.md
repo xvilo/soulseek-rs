@@ -1,6 +1,6 @@
 # Architecture
 
-This page describes the six crates in the workspace, how the engine talks to the two front-ends, and the path three common actions take through the code. The wire format itself is in [Protocol notes](protocol.md). File paths that start with `engine/` are under `crates/slsk-core/src/`.
+This page describes the seven crates in the workspace, how the engine talks to the two front-ends, and the path three common actions take through the code. The wire format itself is in [Protocol notes](protocol.md). File paths that start with `engine/` are under `crates/slsk-core/src/`.
 
 ## The crates
 
@@ -17,7 +17,7 @@ This page describes the six crates in the workspace, how the engine talks to the
   slsk-proto                    message types and their encoding, no I/O
 ```
 
-An arrow means "depends on". Dependencies only point down. The diagram leaves out a few edges to keep it readable: `slsk-core` also uses `slsk-proto` directly, and both front-ends use `slsk-config` (themes, the keychain, the instance lock) and `slsk-proto` (the types inside events).
+An arrow means "depends on". Dependencies only point down. The diagram leaves out a few edges to keep it readable: `slsk-core` also uses `slsk-proto` directly, and both front-ends use `slsk-config` (themes, the keychain, the instance lock) and `slsk-proto` (the types inside events). Both front-ends also use `slsk-update`, which depends on none of the other crates.
 
 | Crate | What it owns |
 |---|---|
@@ -27,6 +27,7 @@ An arrow means "depends on". Dependencies only point down. The diagram leaves ou
 | `slsk-core` | Server and peer connections, the listening port, port mapping, searches, transfers, the distributed network |
 | `slsk-tui` | The terminal app (ratatui, crossterm) |
 | `slsk-gui` | The desktop app (GPUI, gpui-component) |
+| `slsk-update` | Checking GitHub for a newer release and installing it for the next start |
 
 `slsk-proto` and `slsk-shares` do no networking, and `slsk-shares` is synchronous, so the engine calls it from blocking tasks. The public API of `slsk-core` is `Client`, `Command`, `Event` and `AppState`.
 
