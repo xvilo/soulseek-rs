@@ -45,6 +45,7 @@ pub enum Item {
     Colors,
     Borders,
     Glyphs,
+    CheckForUpdates,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +77,7 @@ impl Item {
             | Self::ReduceMotion
             | Self::FontScale => "Appearance",
             Self::Colors | Self::Borders | Self::Glyphs => "Terminal",
+            Self::CheckForUpdates => "Updates",
         }
     }
 
@@ -110,6 +112,7 @@ impl Item {
             Self::Colors => "Colours",
             Self::Borders => "Borders",
             Self::Glyphs => "Characters",
+            Self::CheckForUpdates => "Check for updates at start",
         };
         label.to_owned()
     }
@@ -117,7 +120,10 @@ impl Item {
     #[must_use]
     pub fn kind(self) -> Kind {
         match self {
-            Self::PortMapping | Self::PerUserFolders | Self::ReduceMotion => Kind::Switch,
+            Self::PortMapping
+            | Self::PerUserFolders
+            | Self::ReduceMotion
+            | Self::CheckForUpdates => Kind::Switch,
             Self::Theme
             | Self::Contrast
             | Self::Density
@@ -150,6 +156,7 @@ impl Item {
             Self::Username => settings.account.username.clone(),
             Self::ListenPort => settings.network.listen_port.to_string(),
             Self::PortMapping => switch(settings.network.port_mapping),
+            Self::CheckForUpdates => switch(settings.updates.check_on_start),
             Self::SharedFolder(_) => "x to remove".into(),
             Self::AddShare | Self::Rescan => String::new(),
             Self::DownloadFolder => settings.downloads.folder.display().to_string(),
@@ -235,7 +242,8 @@ impl Item {
             | Self::FontScale
             | Self::Colors
             | Self::Borders
-            | Self::Glyphs => String::new(),
+            | Self::Glyphs
+            | Self::CheckForUpdates => String::new(),
         }
     }
 
@@ -306,7 +314,8 @@ impl Item {
             | Self::FontScale
             | Self::Colors
             | Self::Borders
-            | Self::Glyphs => {}
+            | Self::Glyphs
+            | Self::CheckForUpdates => {}
         }
         Ok(())
     }
@@ -355,6 +364,7 @@ pub fn items(settings: &Settings) -> Vec<Item> {
         Item::Colors,
         Item::Borders,
         Item::Glyphs,
+        Item::CheckForUpdates,
     ]);
     items
 }
@@ -445,6 +455,7 @@ fn toggle(item: Item, settings: &mut Settings) {
         Item::PortMapping => &mut settings.network.port_mapping,
         Item::PerUserFolders => &mut settings.downloads.per_user_folders,
         Item::ReduceMotion => &mut settings.appearance.reduce_motion,
+        Item::CheckForUpdates => &mut settings.updates.check_on_start,
         _ => return,
     };
     *switch = !*switch;

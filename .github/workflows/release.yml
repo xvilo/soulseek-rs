@@ -39,9 +39,19 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+            echo "SEEK_CHANNEL=stable" >> "$GITHUB_ENV"
           else
             echo "VERSION=latest" >> "$GITHUB_ENV"
+            echo "SEEK_CHANNEL=latest" >> "$GITHUB_ENV"
           fi
+      - name: Tell the updater where it came from
+        run: |
+          {
+            echo "SEEK_VERSION=$VERSION"
+            echo "SEEK_COMMIT=$GITHUB_SHA"
+            echo "SEEK_UPDATE_REPO=$GITHUB_REPOSITORY"
+            echo "SEEK_UPDATE_API=$GITHUB_API_URL"
+          } >> "$GITHUB_ENV"
       - name: Install GPUI's Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -139,7 +149,11 @@ jobs:
 
           cp -R "$app" dmg/
           ln -s /Applications dmg/Applications
-          hdiutil create -volname Seek -srcfolder dmg -format UDZO "dist/seek-gui-$VERSION-macos-universal.dmg"
+          # hdiutil's own size guess for -srcfolder is sometimes too small.
+          size_mb=$(( $(du -sm dmg | cut -f1) + 20 ))
+          hdiutil create -volname Seek -srcfolder dmg -size "${size_mb}m" -format UDZO "dist/seek-gui-$VERSION-macos-universal.dmg"
+          # The updater replaces Seek.app from this; it can't open a disk image.
+          tar -czf "dist/seek-gui-$VERSION-macos-universal.tar.gz" -C "$(dirname "$app")" Seek.app
           tar -czf "dist/seek-tui-$VERSION-macos-universal.tar.gz" -C tui .
       - uses: actions/upload-artifact@v7
         with:

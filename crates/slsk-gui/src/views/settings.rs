@@ -188,12 +188,22 @@ fn account(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
                 })),
             ),
         );
+    let updates = group("Updates", &theme).child(switch_row(
+        "check-for-updates",
+        "Check for updates at start",
+        "Installs a newer release in the background; it runs the next time Seek starts.",
+        app.settings().updates.check_on_start,
+        &theme,
+        cx,
+        |settings, on| settings.updates.check_on_start = on,
+    ));
     div()
         .flex()
         .flex_col()
         .gap(theme.gap * 2.0)
         .child(card)
         .child(forget)
+        .child(updates)
         .into_any_element()
 }
 

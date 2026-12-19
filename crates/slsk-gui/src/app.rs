@@ -23,6 +23,7 @@ use slsk_core::api::{
 use slsk_core::state::AppState;
 use slsk_core::throughput::{Speeds, ThroughputHistory};
 use slsk_core::{Client, EventReceiver};
+use slsk_update::Updater;
 
 use crate::inputs::Inputs;
 use crate::model::search::{ResultRow, SearchFilters, Sort, result_rows};
@@ -376,6 +377,33 @@ impl SeekApp {
             self.theme = theme;
         }
         cx.notify();
+    }
+
+    /// Runs on its own thread, so a slow network or a long download never
+    /// holds up the window.
+    pub fn check_for_update(&mut self, updater: Updater, cx: &mut Context<Self>) {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(updater.run());
+        });
+        cx.spawn(async move |this, cx| {
+            let notice = match receiver.await {
+                Ok(Ok(outcome)) => outcome.notice().map(|text| (NoticeLevel::Info, text)),
+                Ok(Err(error)) if error.is_quiet() => {
+                    eprintln!("{error}");
+                    None
+                }
+                Ok(Err(error)) => Some((NoticeLevel::Warning, error.to_string())),
+                Err(_) => None,
+            };
+            if let Some((level, text)) = notice {
+                let _ = this.update(cx, |app, cx| {
+                    app.notice(level, text);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn notice(&mut self, level: NoticeLevel, text: String) {

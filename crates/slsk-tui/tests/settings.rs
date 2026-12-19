@@ -61,6 +61,14 @@ fn space_toggles_port_mapping() {
 }
 
 #[test]
+fn space_turns_the_update_check_off() {
+    let mut harness = on_settings();
+    select(&mut harness, "Check for updates at start");
+    harness.char(' ');
+    assert!(!saved(&mut harness).updates.check_on_start);
+}
+
+#[test]
 fn listen_port_is_edited_and_validated() {
     let mut harness = on_settings();
     select(&mut harness, "Listen port");

@@ -13,6 +13,7 @@ use ratatui::DefaultTerminal;
 use slsk_config::credentials::KeychainStore;
 use slsk_config::instance::{InstanceLock, LockError};
 use slsk_config::paths::Paths;
+use slsk_config::settings::Settings;
 use slsk_config::theme::ThemeLibrary;
 use slsk_config::watch::watch_themes;
 use slsk_core::api::NoticeLevel;
@@ -20,6 +21,8 @@ use slsk_core::{Client, EventReceiver};
 use slsk_tui::app::App;
 use slsk_tui::theme::ColorMode;
 use slsk_tui::{platform, ui};
+use slsk_update::asset::Variant;
+use slsk_update::{Outcome, Updater};
 
 /// How long to wait for input before checking the engine again. Short
 /// enough that incoming chat and progress feel live.
@@ -32,6 +35,9 @@ const IDLE_REDRAW: Duration = Duration::from_millis(500);
 const ENGINE_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn main() -> ExitCode {
+    if std::env::args().any(|arg| arg == "--check-update") {
+        return check_update_now();
+    }
     let Some(paths) = Paths::platform() else {
         eprintln!("Seek could not find your home folder.");
         return ExitCode::FAILURE;
@@ -52,6 +58,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    let updates = check_for_update(&paths);
     let themes_dir = paths.themes_dir();
     let (themes, theme_errors) = ThemeLibrary::load(&themes_dir);
     let (client, events) = Client::start(paths);
@@ -85,7 +92,14 @@ fn main() -> ExitCode {
     let mut terminal = ratatui::init();
     let _ = execute!(stdout(), EnableMouseCapture);
     release_mouse_on_panic();
-    let result = run(&mut terminal, &mut app, events, &theme_changes, &themes_dir);
+    let result = run(
+        &mut terminal,
+        &mut app,
+        events,
+        &theme_changes,
+        &updates,
+        &themes_dir,
+    );
     let _ = execute!(stdout(), DisableMouseCapture);
     ratatui::restore();
     if !client.shutdown(ENGINE_STOP_TIMEOUT) {
@@ -96,6 +110,51 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("Seek stopped because of a terminal error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Runs in the background, so a slow or missing network never holds up
+/// the app. The receiver stays empty when there is nothing worth saying.
+fn check_for_update(paths: &Paths) -> Receiver<(NoticeLevel, String)> {
+    let (sender, receiver) = mpsc::channel();
+    if !Settings::load(paths).settings.updates.check_on_start {
+        return receiver;
+    }
+    if let Some(updater) = Updater::for_running_app(Variant::Tui) {
+        std::thread::spawn(move || {
+            let notice = match updater.run() {
+                Ok(outcome) => outcome.notice().map(|text| (NoticeLevel::Info, text)),
+                Err(error) if error.is_quiet() => None,
+                Err(error) => Some((NoticeLevel::Warning, error.to_string())),
+            };
+            if let Some(notice) = notice {
+                let _ = sender.send(notice);
+            }
+        });
+    }
+    receiver
+}
+
+/// `slsk-tui --check-update` checks and installs without starting the app,
+/// so the updater can be tried from a shell.
+fn check_update_now() -> ExitCode {
+    let Some(updater) = Updater::for_running_app(Variant::Tui) else {
+        println!("This build of Seek doesn't update itself.");
+        return ExitCode::SUCCESS;
+    };
+    match updater.run() {
+        Ok(Outcome::UpToDate) => {
+            println!("Seek is up to date.");
+            ExitCode::SUCCESS
+        }
+        Ok(outcome) => {
+            println!("{}", outcome.notice().unwrap_or_default());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
             ExitCode::FAILURE
         }
     }
@@ -116,6 +175,7 @@ fn run(
     app: &mut App,
     mut events: EventReceiver,
     theme_changes: &Receiver<()>,
+    updates: &Receiver<(NoticeLevel, String)>,
     themes_dir: &std::path::Path,
 ) -> io::Result<()> {
     let mut last_draw: Option<Instant> = None;
@@ -141,6 +201,10 @@ fn run(
             for error in errors {
                 app.notify(NoticeLevel::Warning, &error.to_string());
             }
+            changed = true;
+        }
+        if let Ok((level, text)) = updates.try_recv() {
+            app.notify(level, &text);
             changed = true;
         }
         for folder in app.take_open_folder_requests() {
