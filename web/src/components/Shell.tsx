@@ -50,6 +50,16 @@ export function Shell({ onForgetToken }: { onForgetToken: () => void }) {
   if (link === "connecting") {
     return <div className="splash">Connecting to seekd…</div>;
   }
+  if (link === "retrying" && state.settings === null) {
+    return (
+      <div className="splash">
+        <p>seekd isn't answering. Trying again…</p>
+        <button type="button" onClick={onForgetToken}>
+          Use another token
+        </button>
+      </div>
+    );
+  }
 
   const offline = state.connection.type === "Disconnected" || state.connection.type === "Connecting";
   if (offline && link === "open") {

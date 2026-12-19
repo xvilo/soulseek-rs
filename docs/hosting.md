@@ -6,7 +6,7 @@ This page covers `seekd`, which runs the Seek engine without a window: on your o
 
 `seekd` starts the same engine the apps start, and serves it over a WebSocket at `/api/ws` on its HTTP port. Every attached app, including the web UI in a browser, sees the same connection, transfers, rooms, private chats and settings. Search tabs and browsed shares belong to the app that opened them. Quitting an app leaves `seekd` and its downloads running. The [architecture page](architecture.md#seekd-and-attached-apps) describes the protocol.
 
-Every app has to send the **access token** `seekd` was started with. Anyone with it can do anything the account can, so treat it like a password, and put `seekd` behind TLS (an ingress, or a reverse proxy) when it's reachable from outside your network.
+Every app has to send the **access token** `seekd` was started with. Use letters, digits, `-`, `_` and `.` only, since the browser sends it in a header that allows nothing else; `openssl rand -hex 24` makes a good one. Anyone with it can do anything the account can, so treat it like a password, and put `seekd` behind TLS (an ingress, or a reverse proxy) when it's reachable from outside your network.
 
 ## Run seekd on your own machine
 
@@ -85,10 +85,12 @@ docker run -d --name seek \
   -e SEEK_TOKEN=YOUR_TOKEN \
   -e SEEK_SHARES=/shares/music \
   -v seek-data:/data \
-  -v "$PWD/downloads:/downloads" \
+  -v seek-downloads:/downloads \
   -v "$HOME/Music:/shares/music:ro" \
   ghcr.io/xvilo/seek:latest
 ```
+
+`seekd` runs as user 65532, so to download into a folder of your own instead of a volume, create the folder and give it to that user first (`sudo chown 65532:65532 downloads`), then mount it with `-v "$PWD/downloads:/downloads"`.
 
 `compose.yaml` in the repo does the same with Docker Compose or Podman; it reads the token and account from `seek.env`.
 

@@ -51,6 +51,8 @@ export class SeekSocket {
   private listeners = new Set<Listener>();
   private noticeListeners = new Set<NoticeListener>();
   private nextSearchId = 1;
+  private searchRange: number | null = null;
+  private stoppedAt = new Map<number, number>();
   private everHello = false;
   private attempt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -132,24 +134,51 @@ export class SeekSocket {
 
   private open() {
     this.setLink(this.everHello ? "retrying" : "connecting");
-    const socket = new WebSocket(socketUrl(), ["seek.v1", `seek.token.${this.token}`]);
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(socketUrl(), ["seek.v1", `seek.token.${this.token}`]);
+    } catch {
+      // A token with characters a subprotocol can't hold, such as "/" or "=".
+      this.setLink("rejected");
+      return;
+    }
     this.socket = socket;
     socket.onmessage = (message) => this.receive(message.data);
     socket.onclose = () => {
       if (this.socket !== socket || this.closed) return;
       this.socket = null;
       if (!this.everHello) {
-        this.setLink("rejected");
+        void this.checkToken().then((accepted) => {
+          if (this.closed) return;
+          if (accepted === false) this.setLink("rejected");
+          else this.retry();
+        });
         return;
       }
       if (this.snapshot.link === "open") {
         this.notify("Warning", "Lost the connection to seekd. Trying again…");
       }
-      this.setLink("retrying");
-      const delay = RECONNECT_DELAYS_MS[Math.min(this.attempt, RECONNECT_DELAYS_MS.length - 1)];
-      this.attempt += 1;
-      this.retryTimer = setTimeout(() => this.open(), delay);
+      this.retry();
     };
+  }
+
+  private retry() {
+    this.setLink("retrying");
+    const delay = RECONNECT_DELAYS_MS[Math.min(this.attempt, RECONNECT_DELAYS_MS.length - 1)];
+    this.attempt += 1;
+    this.retryTimer = setTimeout(() => this.open(), delay);
+  }
+
+  // A browser can't see why a WebSocket closed, so a failed first attempt
+  // asks seekd whether the token is right. `null` means seekd didn't say.
+  private async checkToken(): Promise<boolean | null> {
+    try {
+      const response = await fetch("/api/auth", { headers: { Authorization: `Bearer ${this.token}` } });
+      if (response.status === 401) return false;
+      return response.ok ? true : null;
+    } catch {
+      return null;
+    }
   }
 
   private receive(data: unknown) {
@@ -165,7 +194,7 @@ export class SeekSocket {
       if (this.everHello && this.attempt > 0) this.notify("Info", "Connected to seekd again.");
       this.everHello = true;
       this.attempt = 0;
-      this.nextSearchId = search_range * SEARCH_IDS_PER_RANGE + 1;
+      this.useSearchRange(search_range);
       this.snapshot = {
         link: "open",
         state: applyEvent(applyEvent(this.snapshot.state, { type: "StateReplaced", data: state }), {
@@ -179,6 +208,14 @@ export class SeekSocket {
     const event = message.data;
     this.update((state) => applyEvent(state, event));
     if (event.type === "Notice") this.notify(event.data.level, event.data.text);
+  }
+
+  // Search tabs outlive a reconnect, so a range given again continues where
+  // it stopped instead of repeating the ids of tabs still open.
+  private useSearchRange(range: number) {
+    if (this.searchRange !== null) this.stoppedAt.set(this.searchRange, this.nextSearchId);
+    this.nextSearchId = this.stoppedAt.get(range) ?? range * SEARCH_IDS_PER_RANGE + 1;
+    this.searchRange = range;
   }
 
   private update(change: (state: AppState) => AppState) {

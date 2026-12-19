@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures_util::{SinkExt, StreamExt};
-use slsk_core::api::{Command, Event, NoticeLevel};
+use slsk_core::api::{Command, Event, NoticeLevel, SearchId};
 use slsk_core::remote::{
     ClientMessage, PROTOCOL_VERSION, ServerMessage, WEBSOCKET_PATH, search_range,
 };
@@ -52,6 +52,7 @@ pub fn router(hub: Arc<Hub>, token: &str) -> Router {
     };
     Router::new()
         .route(WEBSOCKET_PATH, get(websocket))
+        .route("/api/auth", get(check_token))
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(readyz))
         .fallback(web_ui)
@@ -84,6 +85,16 @@ fn offered_token(headers: &HeaderMap) -> Option<String> {
 
 fn token_matches(offered: Option<&str>, expected: &str) -> bool {
     offered.is_some_and(|offered| bool::from(offered.as_bytes().ct_eq(expected.as_bytes())))
+}
+
+/// Lets the web UI tell a wrong token from a daemon that's down, which a
+/// failed WebSocket can't show a browser.
+async fn check_token(State(context): State<AppContext>, headers: HeaderMap) -> StatusCode {
+    if token_matches(offered_token(&headers).as_deref(), &context.token) {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::UNAUTHORIZED
+    }
 }
 
 async fn websocket(
@@ -137,6 +148,10 @@ struct Session {
     /// never opened.
     browses: HashSet<String>,
     user_infos: HashSet<String>,
+    /// Searches this front-end started and hasn't cancelled. They are
+    /// cancelled when it leaves, so their late results can't reach the next
+    /// front-end given the same range.
+    searches: HashSet<SearchId>,
 }
 
 impl Session {
@@ -146,10 +161,17 @@ impl Session {
             range,
             browses: HashSet::new(),
             user_infos: HashSet::new(),
+            searches: HashSet::new(),
         }
     }
 
     async fn run(mut self, socket: WebSocket) {
+        // Subscribed before anything else, and checked once: a receiver made
+        // after `close` counts the change as seen and would never wake.
+        let mut closing = self.hub.closing();
+        if *closing.borrow_and_update() {
+            return;
+        }
         tracing::info!(range = self.range, "a front-end attached");
         let (mut sink, mut stream) = socket.split();
         let Subscription { state, mut events } = self.hub.subscribe();
@@ -158,7 +180,6 @@ impl Session {
         }
         let mut ping = tokio::time::interval(PING_INTERVAL);
         let mut last_heard = Instant::now();
-        let mut closing = self.hub.closing();
         loop {
             tokio::select! {
                 _ = closing.changed() => {
@@ -216,7 +237,14 @@ impl Session {
                 }
             }
         }
+        self.cancel_searches();
         tracing::info!(range = self.range, "a front-end detached");
+    }
+
+    fn cancel_searches(&mut self) {
+        for id in self.searches.drain() {
+            self.hub.send(Command::CancelSearch(id));
+        }
     }
 
     fn hello(&self, state: slsk_core::state::AppState) -> ServerMessage {
@@ -237,6 +265,14 @@ impl Session {
             }
             Command::Search { id, .. } if search_range(*id) != self.range => {
                 return Some("That search id belongs to another front-end.".into());
+            }
+            Command::Search { id, .. } => {
+                self.searches.insert(*id);
+            }
+            Command::CancelSearch(id) => {
+                if !self.searches.remove(id) {
+                    return Some("That search isn't one of yours.".into());
+                }
             }
             Command::BrowseUser(username) => {
                 self.browses.insert(username.clone());
@@ -332,7 +368,7 @@ mod tests {
 
     #[test]
     fn answers_go_to_the_front_end_that_asked() {
-        use slsk_core::api::{SearchId, SharedFolder};
+        use slsk_core::api::SharedFolder;
         use slsk_core::remote::SEARCH_IDS_PER_RANGE;
 
         let hub = Hub::new(slsk_core::Client::detached().client);
@@ -353,6 +389,44 @@ mod tests {
         assert!(session.wants(&browse));
         assert!(!session.wants(&browse), "only the answer to one request");
         assert!(session.command(Command::Shutdown).is_some());
+    }
+
+    #[test]
+    fn a_front_end_that_leaves_has_its_searches_cancelled() {
+        use slsk_core::remote::SEARCH_IDS_PER_RANGE;
+
+        let detached = slsk_core::Client::detached();
+        let mut commands = detached.commands;
+        let mut session = Session::new(Hub::new(detached.client), 1);
+        let kept = SearchId(SEARCH_IDS_PER_RANGE + 1);
+        let cancelled = SearchId(SEARCH_IDS_PER_RANGE + 2);
+        for id in [kept, cancelled] {
+            assert_eq!(
+                session.command(Command::Search {
+                    id,
+                    query: "air".into()
+                }),
+                None
+            );
+        }
+        assert_eq!(session.command(Command::CancelSearch(cancelled)), None);
+        assert!(
+            session
+                .command(Command::CancelSearch(SearchId(1)))
+                .is_some()
+        );
+        session.cancel_searches();
+        let mut sent = Vec::new();
+        while let Ok(command) = commands.try_recv() {
+            sent.push(command);
+        }
+        assert_eq!(sent.last(), Some(&Command::CancelSearch(kept)));
+        assert_eq!(
+            sent.iter()
+                .filter(|command| matches!(command, Command::CancelSearch(_)))
+                .count(),
+            2
+        );
     }
 
     #[test]

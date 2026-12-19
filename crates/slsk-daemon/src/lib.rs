@@ -45,6 +45,10 @@ pub enum DaemonError {
     TokenRequired(SocketAddr),
     #[error("the token is empty")]
     EmptyToken,
+    #[error(
+        "the token may only hold letters, digits and !#$%&'*+-.^_`|~, since the web UI sends it in a WebSocket header"
+    )]
+    TokenCharacters,
     #[error("SEEK_USERNAME and a password (SEEK_PASSWORD or SEEK_PASSWORD_FILE) go together")]
     HalfCredentials,
     #[error("could not listen on {0}: {1}")]
@@ -187,10 +191,19 @@ fn resolve_token(options: &Options) -> Result<String, DaemonError> {
     };
     match token {
         Some(token) if token.is_empty() => Err(DaemonError::EmptyToken),
+        Some(token) if !token.chars().all(is_header_token_char) => {
+            Err(DaemonError::TokenCharacters)
+        }
         Some(token) => Ok(token),
         None if options.listen.ip().is_loopback() => Ok(random_token()),
         None => Err(DaemonError::TokenRequired(options.listen)),
     }
+}
+
+/// The characters RFC 9110 allows in a header token, which is what a
+/// WebSocket subprotocol must be.
+fn is_header_token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
 }
 
 fn random_token() -> String {
@@ -261,6 +274,10 @@ mod tests {
         assert!(matches!(
             resolve_token(&parse(&["--token", " "])),
             Err(DaemonError::EmptyToken)
+        ));
+        assert!(matches!(
+            resolve_token(&parse(&["--token", "base64/with=="])),
+            Err(DaemonError::TokenCharacters)
         ));
     }
 

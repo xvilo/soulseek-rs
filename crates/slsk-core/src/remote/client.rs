@@ -3,6 +3,7 @@
 //! into the same events a local engine sends, so a front-end can't tell the
 //! two apart.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -22,6 +23,12 @@ use crate::client::{Client, EventReceiver};
 use crate::state::AppState;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// How long reaching the daemon and getting its hello may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// The daemon pings every 30 s; this long without hearing anything means
+/// the connection is gone even if the network never said so.
+const SILENCE_LIMIT: Duration = Duration::from_secs(90);
 
 /// Waits between attempts to reach the daemon again. The last one repeats.
 const RECONNECT_DELAYS: [Duration; 4] = [
@@ -77,7 +84,11 @@ impl Client {
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let next_search_id = Arc::new(AtomicU32::new(1));
-        let search_ids = next_search_id.clone();
+        let mut search_ids = SearchIds {
+            next: next_search_id.clone(),
+            range: None,
+            stopped_at: HashMap::new(),
+        };
         let (stopped_tx, stopped_rx) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("slsk-remote".into())
@@ -90,7 +101,7 @@ impl Client {
                         let first = connect(request.clone()).await;
                         let socket = match first {
                             Ok((socket, hello)) => {
-                                start_session(&hello, &search_ids, &event_tx);
+                                start_session(&hello, &mut search_ids, &event_tx);
                                 let _ = ready_tx.send(Ok(()));
                                 socket
                             }
@@ -144,6 +155,18 @@ fn build_request(
 async fn connect(
     request: tungstenite::handshake::client::Request,
 ) -> Result<(Socket, Hello), RemoteError> {
+    tokio::time::timeout(CONNECT_TIMEOUT, connect_now(request))
+        .await
+        .unwrap_or_else(|_| {
+            Err(RemoteError::Unreachable(
+                "no answer within 10 seconds".into(),
+            ))
+        })
+}
+
+async fn connect_now(
+    request: tungstenite::handshake::client::Request,
+) -> Result<(Socket, Hello), RemoteError> {
     let (mut socket, _) =
         tokio_tungstenite::connect_async(request)
             .await
@@ -188,14 +211,36 @@ async fn connect(
     }
 }
 
+/// Hands out search ids from the range the daemon gave this connection.
+/// Search tabs outlive a reconnect, so a range given again continues where
+/// it stopped instead of repeating the ids of tabs still open.
+struct SearchIds {
+    next: Arc<AtomicU32>,
+    range: Option<u32>,
+    stopped_at: HashMap<u32, u32>,
+}
+
+impl SearchIds {
+    fn use_range(&mut self, range: u32) {
+        if let Some(previous) = self.range {
+            self.stopped_at
+                .insert(previous, self.next.load(Ordering::Relaxed));
+        }
+        let next = self
+            .stopped_at
+            .get(&range)
+            .copied()
+            .unwrap_or(range * SEARCH_IDS_PER_RANGE + 1);
+        self.next.store(next, Ordering::Relaxed);
+        self.range = Some(range);
+    }
+}
+
 /// Points the search ids at this connection's range and hands the state to
 /// the front-end. The trailing events let it react the way it would to a
 /// local engine: show the settings, switch to the main screen when logged in.
-fn start_session(hello: &Hello, search_ids: &AtomicU32, events: &mpsc::UnboundedSender<Event>) {
-    search_ids.store(
-        hello.search_range * SEARCH_IDS_PER_RANGE + 1,
-        Ordering::Relaxed,
-    );
+fn start_session(hello: &Hello, search_ids: &mut SearchIds, events: &mpsc::UnboundedSender<Event>) {
+    search_ids.use_range(hello.search_range);
     let _ = events.send(Event::StateReplaced(Box::new(hello.state.clone())));
     if let Some(settings) = &hello.state.settings {
         let _ = events.send(Event::SettingsChanged(Box::new(settings.clone())));
@@ -207,7 +252,7 @@ struct Bridge {
     request: tungstenite::handshake::client::Request,
     command_rx: mpsc::UnboundedReceiver<Command>,
     event_tx: mpsc::UnboundedSender<Event>,
-    search_ids: Arc<AtomicU32>,
+    search_ids: SearchIds,
 }
 
 enum Ended {
@@ -236,8 +281,15 @@ impl Bridge {
     }
 
     async fn pump(&mut self, socket: &mut Socket) -> Ended {
+        let mut last_heard = tokio::time::Instant::now();
+        let mut check = tokio::time::interval(SILENCE_LIMIT / 3);
         loop {
             tokio::select! {
+                _ = check.tick() => {
+                    if last_heard.elapsed() > SILENCE_LIMIT {
+                        return Ended::Lost("seekd stopped answering".into());
+                    }
+                }
                 command = self.command_rx.recv() => {
                     let Some(command) = command else { return Ended::Quit };
                     if command == Command::Shutdown {
@@ -252,6 +304,7 @@ impl Bridge {
                     }
                 }
                 message = socket.next() => {
+                    last_heard = tokio::time::Instant::now();
                     let message = match message {
                         Some(Ok(message)) => message,
                         Some(Err(err)) => return Ended::Lost(err.to_string()),
@@ -267,7 +320,7 @@ impl Bridge {
                             Ok(ServerMessage::Hello { search_range, state, .. }) => {
                                 // The daemon starts over when we fell behind.
                                 let hello = Hello { search_range, state: *state };
-                                start_session(&hello, &self.search_ids, &self.event_tx);
+                                start_session(&hello, &mut self.search_ids, &self.event_tx);
                             }
                             Err(err) => tracing::warn!("unreadable message from seekd: {err}"),
                         },
@@ -291,6 +344,27 @@ impl Bridge {
         });
     }
 
+    /// Drops the commands sent while there was no connection, with a notice
+    /// for each. Returns false if the front-end quit meanwhile.
+    fn refuse_queued_commands(&mut self) -> bool {
+        loop {
+            match self.command_rx.try_recv() {
+                Ok(Command::Shutdown) | Err(mpsc::error::TryRecvError::Disconnected) => {
+                    return false;
+                }
+                Ok(_) => self.refuse_command(),
+                Err(mpsc::error::TryRecvError::Empty) => return true,
+            }
+        }
+    }
+
+    fn refuse_command(&self) {
+        let _ = self.event_tx.send(Event::Notice {
+            level: NoticeLevel::Warning,
+            text: "Not connected to seekd, so that didn't go through.".into(),
+        });
+    }
+
     /// Commands sent while the daemon is away are dropped with a notice:
     /// replaying them later could repeat a download the user gave up on.
     async fn reconnect(&mut self) -> Option<Socket> {
@@ -305,18 +379,17 @@ impl Bridge {
                     () = &mut wait => break,
                     command = self.command_rx.recv() => match command {
                         None | Some(Command::Shutdown) => return None,
-                        Some(_) => {
-                            let _ = self.event_tx.send(Event::Notice {
-                                level: NoticeLevel::Warning,
-                                text: "Not connected to seekd, so that didn't go through.".into(),
-                            });
-                        }
+                        Some(_) => self.refuse_command(),
                     },
                 }
             }
-            match connect(self.request.clone()).await {
+            let connected = connect(self.request.clone()).await;
+            if !self.refuse_queued_commands() {
+                return None;
+            }
+            match connected {
                 Ok((socket, hello)) => {
-                    start_session(&hello, &self.search_ids, &self.event_tx);
+                    start_session(&hello, &mut self.search_ids, &self.event_tx);
                     let _ = self.event_tx.send(Event::Notice {
                         level: NoticeLevel::Info,
                         text: "Connected to seekd again.".into(),
@@ -352,6 +425,25 @@ mod tests {
             request.headers()[header::AUTHORIZATION],
             HeaderValue::from_static("Bearer secret")
         );
+    }
+
+    #[test]
+    fn a_range_given_again_continues_its_ids() {
+        let next = Arc::new(AtomicU32::new(1));
+        let mut ids = SearchIds {
+            next: next.clone(),
+            range: None,
+            stopped_at: HashMap::new(),
+        };
+        ids.use_range(1);
+        assert_eq!(next.load(Ordering::Relaxed), SEARCH_IDS_PER_RANGE + 1);
+        next.fetch_add(2, Ordering::Relaxed);
+        ids.use_range(1);
+        assert_eq!(next.load(Ordering::Relaxed), SEARCH_IDS_PER_RANGE + 3);
+        ids.use_range(2);
+        assert_eq!(next.load(Ordering::Relaxed), 2 * SEARCH_IDS_PER_RANGE + 1);
+        ids.use_range(1);
+        assert_eq!(next.load(Ordering::Relaxed), SEARCH_IDS_PER_RANGE + 3);
     }
 
     #[test]

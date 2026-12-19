@@ -41,8 +41,13 @@ impl RemoteTarget {
                 .ok_or_else(|| format!("{name} needs a value"))?;
             *slot = Some(value);
         }
-        match (url, token.or(env_token)) {
-            (Some(url), token) => Ok(Some(Self { url, token })),
+        // SEEK_TOKEN alone is fine: seekd reads it too, and the app then
+        // finds a local seekd through daemon.json.
+        match (url, token) {
+            (Some(url), token) => Ok(Some(Self {
+                url,
+                token: token.or(env_token),
+            })),
             (None, Some(_)) => Err("--token only makes sense with --remote".into()),
             (None, None) => Ok(None),
         }
@@ -140,6 +145,7 @@ mod tests {
             }))
         );
         assert!(parse(&["--remote"], None).is_err());
+        assert_eq!(parse(&[], Some("env")), Ok(None));
         assert!(parse(&["--token", "t"], None).is_err());
     }
 

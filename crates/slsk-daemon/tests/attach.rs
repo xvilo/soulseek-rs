@@ -208,6 +208,18 @@ async fn two_front_ends_share_one_session() {
     assert_eq!(LocalDaemon::read(&setup.paths), None);
 }
 
+async fn auth_status(daemon: &Running, token: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(daemon.addr).await.unwrap();
+    let request = format!(
+        "GET /api/auth HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    response.lines().next().unwrap().to_owned()
+}
+
 #[tokio::test]
 async fn a_wrong_token_is_refused() {
     let setup = logged_in_daemon().await;
@@ -215,6 +227,14 @@ async fn a_wrong_token_is_refused() {
         attach(&setup.daemon, "guess").await,
         Err(RemoteError::Unauthorized)
     ));
+    assert_eq!(
+        auth_status(&setup.daemon, "guess").await,
+        "HTTP/1.1 401 Unauthorized"
+    );
+    assert_eq!(
+        auth_status(&setup.daemon, TOKEN).await,
+        "HTTP/1.1 204 No Content"
+    );
     setup.daemon.stop().await;
 }
 

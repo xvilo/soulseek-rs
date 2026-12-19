@@ -7,9 +7,17 @@ function optionalNumber(text: string): number | null {
   return Number.isFinite(value) && value > 0 ? value : null;
 }
 
+function parseRooms(text: string): string[] {
+  return text
+    .split("\n")
+    .map((room) => room.trim())
+    .filter(Boolean);
+}
+
 function Editor({ initial }: { initial: Settings }) {
   const socket = useSocket();
   const [draft, setDraft] = useState<Settings>(initial);
+  const [roomsText, setRoomsText] = useState(initial.chat.auto_join_rooms.join("\n"));
   const changed = JSON.stringify(draft) !== JSON.stringify(initial);
   const set = <K extends keyof Settings>(section: K, values: Partial<Settings[K]>) =>
     setDraft({ ...draft, [section]: { ...draft[section], ...values } });
@@ -132,10 +140,11 @@ function Editor({ initial }: { initial: Settings }) {
           Rooms to join on login (one per line)
           <textarea
             rows={3}
-            value={draft.chat.auto_join_rooms.join("\n")}
-            onChange={(e) =>
-              set("chat", { auto_join_rooms: e.target.value.split("\n").map((r) => r.trim()).filter(Boolean) })
-            }
+            value={roomsText}
+            onChange={(e) => {
+              setRoomsText(e.target.value);
+              set("chat", { auto_join_rooms: parseRooms(e.target.value) });
+            }}
           />
         </label>
         <label>
@@ -152,7 +161,14 @@ function Editor({ initial }: { initial: Settings }) {
         <button className="primary" type="submit" disabled={!changed}>
           Save
         </button>
-        <button type="button" disabled={!changed} onClick={() => setDraft(initial)}>
+        <button
+          type="button"
+          disabled={!changed}
+          onClick={() => {
+            setDraft(initial);
+            setRoomsText(initial.chat.auto_join_rooms.join("\n"));
+          }}
+        >
           Undo changes
         </button>
       </div>
