@@ -76,11 +76,11 @@ export function Deck() {
   const { go } = useNavigation();
   const { downloads, uploads } = useThroughput(state);
   const speeds = speedsOf(state);
-  const [dismissed, setDismissed] = useState(0);
-  const problem = state.notices
-    .map((notice, index) => ({ notice, index }))
-    .filter(({ notice, index }) => index >= dismissed && notice.level !== "Info")
-    .at(-1);
+  // The list is capped, so positions shift; the reducer keeps each notice's
+  // object, which identifies it until a resync.
+  const [dismissed, setDismissed] = useState<object | null>(null);
+  const latest = state.notices.filter((notice) => notice.level !== "Info").at(-1);
+  const problem = latest && latest !== dismissed ? latest : undefined;
   const moving = leading(state);
   const tone = link === "open" ? connectionTone(state.connection) : "danger";
 
@@ -95,8 +95,8 @@ export function Deck() {
         <span>{portText(state.port)}</span>
         <span className="wide-only">{state.shared ? `${state.shared[1].toLocaleString()} files shared` : "Shares not scanned"}</span>
         {problem && (
-          <button type="button" className="deck-notice" onClick={() => setDismissed(state.notices.length)}>
-            {problem.notice.text}  ✕
+          <button type="button" className="deck-notice" onClick={() => setDismissed(problem)}>
+            {problem.text}  ✕
           </button>
         )}
       </div>

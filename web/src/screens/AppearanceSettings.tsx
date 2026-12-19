@@ -14,6 +14,8 @@ const ACCENT_PRESETS: [string, string][] = [
   ["Lime", "#a5cf5a"],
 ];
 
+const SLIDER_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+
 function Segmented<T extends string>({
   options,
   value,
@@ -182,7 +184,9 @@ export function AppearanceSettings({ settings }: { settings: Settings }) {
             onChange={(event) => setScale(Number(event.target.value))}
             // Saved when the slider is let go, not on every step of a drag.
             onPointerUp={() => save({ font_scale: scale })}
-            onKeyUp={() => save({ font_scale: scale })}
+            onKeyUp={(event) => {
+              if (SLIDER_KEYS.has(event.key)) save({ font_scale: scale });
+            }}
           />
           <span className="large">A</span>
           <span className="muted">{Math.round(scale * 100)}%</span>
