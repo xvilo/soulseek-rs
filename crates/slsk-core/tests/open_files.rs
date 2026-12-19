@@ -1,6 +1,9 @@
 //! In its own test binary because it changes the limits of the whole
 //! process.
 
+// Windows has no RLIMIT_NOFILE; the engine's raise is a no-op there.
+#![cfg(unix)]
+
 mod support;
 
 use rlimit::Resource;
