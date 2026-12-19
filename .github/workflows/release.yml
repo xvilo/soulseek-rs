@@ -59,6 +59,9 @@ jobs:
           key: ${{ matrix.target }}
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }} -p slsk-tui -p slsk-gui
+        env:
+          # Links the C runtime in, so Windows needs no Visual C++ redistributable.
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
 
       - name: Bundle Seek.app
         if: matrix.name == 'macos-aarch64'
