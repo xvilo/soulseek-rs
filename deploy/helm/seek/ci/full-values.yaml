@@ -1,0 +1,21 @@
+# Used by CI to render every optional part of the chart.
+auth:
+  token: test
+  username: me
+  password: pw
+ingress:
+  enabled: true
+  className: nginx
+  tls:
+    - secretName: seek-tls
+      hosts: [seek.example.com]
+shares:
+  - name: music
+    existingClaim: music
+  - name: archive
+    hostPath: /srv/archive
+env:
+  SEEK_LOG_FORMAT: json
+resources:
+  limits:
+    memory: 1Gi

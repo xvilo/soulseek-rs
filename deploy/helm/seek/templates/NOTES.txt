@@ -1,0 +1,26 @@
+seekd is starting.
+
+Web UI:
+{{- if .Values.ingress.enabled }}
+{{- range .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ .host }}
+{{- end }}
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "seek.fullname" . }} {{ .Values.http.port }}
+  then open http://localhost:{{ .Values.http.port }}
+{{- end }}
+
+The token is in the secret {{ include "seek.secretName" . }}:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "seek.secretName" . }} -o jsonpath='{.data.{{ .Values.auth.keys.token }}}' | base64 -d
+
+Other Soulseek users connect to port {{ .Values.peer.port }}.
+{{- if .Values.hostNetwork }} The pod uses the node's network.
+{{- else if .Values.peer.hostPort }} It is open on the node the pod runs on.
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} get svc {{ include "seek.fullname" . }}-peer
+The server sends peers to the address our traffic leaves from, not the
+service's. If the two differ, use peer.hostPort or hostNetwork instead.
+{{- end }}
+
+Attach the terminal app:
+  slsk-tui --remote wss://<host>/api/ws --token <token>

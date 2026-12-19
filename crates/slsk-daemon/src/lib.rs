@@ -208,7 +208,11 @@ fn resolve_credentials(options: &Options) -> Result<Option<(String, String)>, Da
         (None, Some(path)) => Some(read_secret(path)?),
         (None, None) => None,
     };
-    match (&options.username, password) {
+    // An empty variable, as compose files and charts tend to leave, means
+    // "not set".
+    let password = password.filter(|password| !password.is_empty());
+    let username = options.username.as_ref().filter(|name| !name.is_empty());
+    match (username, password) {
         (Some(username), Some(password)) => Ok(Some((username.clone(), password))),
         (None, None) => Ok(None),
         _ => Err(DaemonError::HalfCredentials),
@@ -279,6 +283,10 @@ mod tests {
             resolve_credentials(&parse(&["--username", "me"])),
             Err(DaemonError::HalfCredentials)
         ));
+        assert_eq!(
+            resolve_credentials(&parse(&["--username", "", "--password", ""])).unwrap(),
+            None
+        );
     }
 
     #[test]

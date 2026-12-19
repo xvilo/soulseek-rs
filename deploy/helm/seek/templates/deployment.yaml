@@ -1,0 +1,163 @@
+{{- $secret := include "seek.secretName" . -}}
+{{- $withAccount := ternary .Values.auth.existingSecretHasAccount (not (empty .Values.auth.username)) (not (empty .Values.auth.existingSecret)) -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "seek.fullname" . }}
+  labels:
+    {{- include "seek.labels" . | nindent 4 }}
+spec:
+  # One Soulseek account can only be logged in once, and seekd locks its data
+  # folder, so there is never more than one pod.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "seek.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- if not .Values.auth.existingSecret }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "seek.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      hostNetwork: {{ .Values.hostNetwork }}
+      {{- if .Values.hostNetwork }}
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      containers:
+        - name: seekd
+          image: {{ include "seek.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: SEEK_HTTP_LISTEN
+              value: "0.0.0.0:{{ .Values.http.port }}"
+            - name: SEEK_LISTEN_PORT
+              value: {{ .Values.peer.port | quote }}
+            - name: SEEK_PORT_MAPPING
+              value: "false"
+            - name: SEEK_TOKEN_FILE
+              value: /run/secrets/seek/{{ .Values.auth.keys.token }}
+            {{- if $withAccount }}
+            - name: SEEK_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ .Values.auth.keys.username }}
+            - name: SEEK_PASSWORD_FILE
+              value: /run/secrets/seek/{{ .Values.auth.keys.password }}
+            {{- end }}
+            {{- if .Values.shares }}
+            - name: SEEK_SHARES
+              value: {{ include "seek.sharePaths" . | quote }}
+            {{- end }}
+            {{- range $name, $value := .Values.env }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.http.port }}
+              protocol: TCP
+            - name: peer
+              containerPort: {{ .Values.peer.port }}
+              protocol: TCP
+              {{- if .Values.peer.hostPort }}
+              hostPort: {{ .Values.peer.port }}
+              {{- end }}
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: secrets
+              mountPath: /run/secrets/seek
+              readOnly: true
+            - name: data
+              mountPath: /data
+            - name: downloads
+              mountPath: /downloads
+            - name: tmp
+              mountPath: /tmp
+            {{- range .Values.shares }}
+            - name: share-{{ .name }}
+              mountPath: /shares/{{ .name }}
+              readOnly: true
+              {{- with .subPath }}
+              subPath: {{ . }}
+              {{- end }}
+            {{- end }}
+      volumes:
+        - name: secrets
+          secret:
+            secretName: {{ $secret }}
+        {{- range $name := list "data" "downloads" }}
+        {{- $volume := index $.Values.persistence $name }}
+        - name: {{ $name }}
+          {{- if $volume.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-%s" (include "seek.fullname" $) $name) $volume.existingClaim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- end }}
+        - name: tmp
+          emptyDir: {}
+        {{- range .Values.shares }}
+        - name: share-{{ .name }}
+          {{- if .existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .existingClaim }}
+            readOnly: true
+          {{- else if .hostPath }}
+          hostPath:
+            path: {{ .hostPath }}
+            type: Directory
+          {{- else }}
+          {{- fail (printf "share %s needs existingClaim or hostPath" .name) }}
+          {{- end }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

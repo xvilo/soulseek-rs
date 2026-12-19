@@ -1,0 +1,8 @@
+target
+.git
+.claude
+.playwright-mcp
+web/node_modules
+web/dist
+**/*.md
+!README.md

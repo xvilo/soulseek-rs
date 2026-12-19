@@ -1,0 +1,126 @@
+image:
+  repository: ghcr.io/xvilo/seek
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# The token front-ends send, and optionally the Soulseek account seekd logs in
+# with at start. Leave the account empty to log in from the web UI instead.
+# With existingSecret set, the chart reads the keys below from that secret
+# and creates none; set existingSecretHasAccount when it holds the username
+# and password too.
+auth:
+  token: ""
+  username: ""
+  password: ""
+  existingSecret: ""
+  existingSecretHasAccount: false
+  keys:
+    token: token
+    username: username
+    password: password
+
+# The port other Soulseek users connect to. Soulseek only tells the server a
+# port number; the server pairs it with the address our connection to it
+# comes from. So peers reach us only if traffic to that address and port
+# arrives here. See docs/hosting.md.
+peer:
+  port: 2234
+  service:
+    # LoadBalancer works when the load balancer's address is also the
+    # address the pod's traffic leaves from (one public IP at home, MetalLB on
+    # the node IP, an egress gateway). Otherwise use hostPort or hostNetwork.
+    type: LoadBalancer
+    annotations: {}
+    loadBalancerIP: ""
+    externalTrafficPolicy: Local
+    # Only for type NodePort; then set peer.port to the same number so the
+    # advertised port matches.
+    nodePort: null
+  # Opens peer.port on the node the pod runs on.
+  hostPort: false
+
+# Use the node's network directly. Peers then reach the node's address.
+hostNetwork: false
+
+http:
+  port: 8080
+  service:
+    type: ClusterIP
+    annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # WebSockets stay open for hours; nginx closes idle ones after 60 s, and
+  # seekd pings every 30 s, so the defaults work. Raise timeouts here if your
+  # controller is stricter.
+  hosts:
+    - host: seek.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+persistence:
+  # Settings, the download queue and the share index cache.
+  data:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 1Gi
+  downloads:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 50Gi
+
+# Folders to share. Each is mounted read-only under /shares/<name>.
+# Give either existingClaim or hostPath.
+shares: []
+#  - name: music
+#    existingClaim: music
+#    subPath: ""
+#  - name: archive
+#    hostPath: /srv/archive
+
+# Extra SEEK_* variables, for example SEEK_LOG_FORMAT: json.
+env: {}
+
+resources: {}
+#  requests:
+#    cpu: 100m
+#    memory: 128Mi
+#  limits:
+#    memory: 1Gi
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+# seekd saves the download queue when it is stopped.
+terminationGracePeriodSeconds: 30
