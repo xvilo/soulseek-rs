@@ -1,5 +1,5 @@
 //! Starts Seek: takes the single-instance lock, starts the engine (or the
-//! demo with `--demo`), and opens the window.
+//! demo with `--demo`, or attaches to `seekd`), and opens the window.
 
 // Without this, Windows opens a console window next to the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -14,10 +14,10 @@ use gpui::{
 use gpui_component::Root;
 use gpui_kit_assets::AllAssets;
 use slsk_config::credentials::{CredentialStore, KeychainStore, MemoryStore};
-use slsk_config::instance::{InstanceLock, LockError};
 use slsk_config::paths::Paths;
 use slsk_config::settings::Settings;
 use slsk_core::Client;
+use slsk_core::remote::{AttachError, RemoteTarget, start_or_attach};
 use slsk_gui::app::{SeekApp, Startup};
 use slsk_gui::components::button::{Variant, button};
 use slsk_gui::demo;
@@ -33,30 +33,52 @@ fn main() {
         std::process::exit(1);
     };
 
-    // The demo never touches the real data folder, so it can run next to a
-    // real session.
-    let lock = if demo_mode {
-        None
-    } else {
-        match InstanceLock::acquire(&paths) {
-            Ok(lock) => Some(lock),
-            Err(LockError::AlreadyRunning) => {
-                show_already_running();
+    let target =
+        match RemoteTarget::from_args(std::env::args().skip(1), std::env::var("SEEK_TOKEN").ok()) {
+            Ok(target) => target,
+            Err(error) => {
+                show_message("Seek could not start", error);
                 return;
             }
-            Err(error) => {
+        };
+
+    // The demo never touches the real data folder, so it can run next to a
+    // real session.
+    let (client, events, credentials, lock): (_, _, Arc<dyn CredentialStore>, _) = if demo_mode {
+        let (client, events) = demo::start();
+        (client, events, Arc::new(MemoryStore::default()), None)
+    } else {
+        match start_or_attach(&paths, target) {
+            // Attached to a daemon, the password belongs to the daemon's machine.
+            Ok(session) if session.remote.is_some() => (
+                session.client,
+                session.events,
+                Arc::new(MemoryStore::default()),
+                None,
+            ),
+            Ok(session) => (
+                session.client,
+                session.events,
+                Arc::new(KeychainStore),
+                session.lock,
+            ),
+            Err(AttachError::AlreadyRunning) => {
+                show_message(
+                    "Seek is already running",
+                    "Switch to the open window, or quit it before starting another.".into(),
+                );
+                return;
+            }
+            Err(AttachError::Lock(error)) => {
                 eprintln!("Seek could not create its lock file, continuing without it: {error}");
-                None
+                let (client, events) = Client::start(paths.clone());
+                (client, events, Arc::new(KeychainStore), None)
+            }
+            Err(error) => {
+                show_message("Seek could not start", error.to_string());
+                return;
             }
         }
-    };
-
-    let (client, events, credentials): (_, _, Arc<dyn CredentialStore>) = if demo_mode {
-        let (client, events) = demo::start();
-        (client, events, Arc::new(MemoryStore::default()))
-    } else {
-        let (client, events) = Client::start(paths.clone());
-        (client, events, Arc::new(KeychainStore))
     };
     let updater = (!demo_mode && Settings::load(&paths).settings.updates.check_on_start)
         .then(|| Updater::for_running_app(slsk_update::asset::Variant::Gui))
@@ -114,11 +136,13 @@ fn main() {
     drop(lock);
 }
 
-struct AlreadyRunning {
+struct Message {
     theme: SeekTheme,
+    title: &'static str,
+    body: String,
 }
 
-impl Render for AlreadyRunning {
+impl Render for Message {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let c = self.theme.colors;
         div()
@@ -130,15 +154,13 @@ impl Render for AlreadyRunning {
             .gap(px(16.0))
             .bg(c.background)
             .text_color(c.text)
+            .child(div().text_size(self.theme.text.title).child(self.title))
             .child(
                 div()
-                    .text_size(self.theme.text.title)
-                    .child("Seek is already running"),
-            )
-            .child(
-                div()
+                    .px(px(24.0))
+                    .text_center()
                     .text_color(c.text_muted)
-                    .child("Switch to the open window, or quit it before starting another."),
+                    .child(self.body.clone()),
             )
             .child(
                 button("quit", "OK", Variant::Primary, &self.theme).on_click(|_, _, cx| cx.quit()),
@@ -146,10 +168,10 @@ impl Render for AlreadyRunning {
     }
 }
 
-fn show_already_running() {
-    gpui_platform::application().run(|cx: &mut App| {
+fn show_message(title: &'static str, body: String) {
+    gpui_platform::application().run(move |cx: &mut App| {
         let theme = SeekTheme::default_dark();
-        let bounds = Bounds::centered(None, size(px(420.0), px(200.0)), cx);
+        let bounds = Bounds::centered(None, size(px(480.0), px(220.0)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -160,7 +182,7 @@ fn show_already_running() {
                 is_resizable: false,
                 ..WindowOptions::default()
             },
-            |_, cx| cx.new(|_| AlreadyRunning { theme }),
+            move |_, cx| cx.new(|_| Message { theme, title, body }),
         )
         .detach_and_log_err(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();

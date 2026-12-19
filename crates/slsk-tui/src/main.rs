@@ -1,5 +1,6 @@
-//! Starts Seek in the terminal: takes the single-instance lock, starts the
-//! engine, and runs the draw/input loop until the user quits.
+//! Starts Seek in the terminal: takes the single-instance lock and starts the
+//! engine (or attaches to `seekd`, see `slsk_core::remote::start_or_attach`),
+//! and runs the draw/input loop until the user quits.
 
 use std::io::{self, stdout};
 use std::process::ExitCode;
@@ -10,14 +11,14 @@ use std::time::{Duration, Instant};
 use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event as TermEvent};
 use crossterm::execute;
 use ratatui::DefaultTerminal;
-use slsk_config::credentials::KeychainStore;
-use slsk_config::instance::{InstanceLock, LockError};
+use slsk_config::credentials::{CredentialStore, KeychainStore, MemoryStore};
 use slsk_config::paths::Paths;
 use slsk_config::settings::Settings;
 use slsk_config::theme::ThemeLibrary;
 use slsk_config::watch::watch_themes;
+use slsk_core::EventReceiver;
 use slsk_core::api::NoticeLevel;
-use slsk_core::{Client, EventReceiver};
+use slsk_core::remote::{AttachError, RemoteTarget, Session, start_or_attach};
 use slsk_tui::app::App;
 use slsk_tui::theme::ColorMode;
 use slsk_tui::{platform, ui};
@@ -38,13 +39,25 @@ fn main() -> ExitCode {
     if std::env::args().any(|arg| arg == "--check-update") {
         return check_update_now();
     }
+    let target =
+        match RemoteTarget::from_args(std::env::args().skip(1), std::env::var("SEEK_TOKEN").ok()) {
+            Ok(target) => target,
+            Err(err) => {
+                eprintln!("{err}");
+                return ExitCode::FAILURE;
+            }
+        };
     let Some(paths) = Paths::platform() else {
         eprintln!("Seek could not find your home folder.");
         return ExitCode::FAILURE;
     };
-    let _lock = match InstanceLock::acquire(&paths) {
-        Ok(lock) => lock,
-        Err(LockError::AlreadyRunning) => {
+    if let Err(err) = paths.ensure_dirs() {
+        eprintln!("Seek could not create its folders: {err}");
+        return ExitCode::FAILURE;
+    }
+    let session = match start_or_attach(&paths, target) {
+        Ok(session) => session,
+        Err(AttachError::AlreadyRunning) => {
             eprintln!("Seek is already running. Switch to the open window, or quit it first.");
             return ExitCode::FAILURE;
         }
@@ -53,24 +66,25 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Err(err) = paths.ensure_dirs() {
-        eprintln!("Seek could not create its folders: {err}");
-        return ExitCode::FAILURE;
-    }
+    let Session {
+        client,
+        events,
+        lock: _lock,
+        remote,
+    } = session;
+    // Attached to a daemon, the password belongs to the daemon's machine.
+    let credentials: Arc<dyn CredentialStore> = if remote.is_some() {
+        Arc::new(MemoryStore::default())
+    } else {
+        Arc::new(KeychainStore)
+    };
 
     let updates = check_for_update(&paths);
     let themes_dir = paths.themes_dir();
     let (themes, theme_errors) = ThemeLibrary::load(&themes_dir);
-    let (client, events) = Client::start(paths);
     let color_mode = ColorMode::detect(std::env::var("COLORTERM").ok().as_deref());
     let utc_offset = *chrono::Local::now().offset();
-    let mut app = App::new(
-        client.clone(),
-        Arc::new(KeychainStore),
-        themes,
-        color_mode,
-        utc_offset,
-    );
+    let mut app = App::new(client.clone(), credentials, themes, color_mode, utc_offset);
     for error in theme_errors {
         app.notify(NoticeLevel::Warning, &error.to_string());
     }
@@ -99,6 +113,7 @@ fn main() -> ExitCode {
         &theme_changes,
         &updates,
         &themes_dir,
+        remote.is_some(),
     );
     let _ = execute!(stdout(), DisableMouseCapture);
     ratatui::restore();
@@ -177,6 +192,7 @@ fn run(
     theme_changes: &Receiver<()>,
     updates: &Receiver<(NoticeLevel, String)>,
     themes_dir: &std::path::Path,
+    remote: bool,
 ) -> io::Result<()> {
     let mut last_draw: Option<Instant> = None;
     let mut engine_stopped = false;
@@ -208,7 +224,12 @@ fn run(
             changed = true;
         }
         for folder in app.take_open_folder_requests() {
-            if let Err(err) = platform::open_folder(&folder) {
+            if remote {
+                app.notify(
+                    NoticeLevel::Info,
+                    &format!("{} is on the machine seekd runs on.", folder.display()),
+                );
+            } else if let Err(err) = platform::open_folder(&folder) {
                 app.notify(
                     NoticeLevel::Error,
                     &format!("Could not open {}: {err}", folder.display()),

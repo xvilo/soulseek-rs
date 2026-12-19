@@ -7,6 +7,8 @@
 //! [`ClientMessage::Command`]s.
 
 #[cfg(feature = "remote")]
+mod attach;
+#[cfg(feature = "remote")]
 mod client;
 
 use std::io;
@@ -18,6 +20,8 @@ use slsk_config::paths::Paths;
 use crate::api::{Command, Event, SearchId};
 use crate::state::AppState;
 
+#[cfg(feature = "remote")]
+pub use attach::{AttachError, RemoteTarget, Session, start_or_attach};
 #[cfg(feature = "remote")]
 pub use client::RemoteError;
 
