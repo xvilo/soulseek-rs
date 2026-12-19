@@ -273,8 +273,8 @@ impl Item {
                 }
                 settings.shares.folders.push(expand_home(text));
             }
-            Self::DownloadFolder => settings.downloads.folder = expand_home(text),
-            Self::IncompleteFolder => settings.downloads.incomplete_folder = expand_home(text),
+            Self::DownloadFolder => settings.downloads.folder = full_path(text)?,
+            Self::IncompleteFolder => settings.downloads.incomplete_folder = full_path(text)?,
             Self::UploadSlots => {
                 let slots = number(text)?;
                 if !(1..=50).contains(&slots) {
@@ -317,6 +317,17 @@ fn expand_home(text: &str) -> PathBuf {
     match (text.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
         _ => PathBuf::from(text),
+    }
+}
+
+/// A relative folder would be resolved against wherever the terminal
+/// happened to be when Seek started.
+fn full_path(text: &str) -> Result<PathBuf, String> {
+    let path = expand_home(text);
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Err("Use a full path, such as ~/Downloads/Seek.".into())
     }
 }
 

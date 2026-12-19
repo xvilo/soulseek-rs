@@ -390,6 +390,89 @@ async fn a_flood_of_browse_requests_gets_one_answer() {
 }
 
 #[tokio::test]
+async fn a_flood_of_folder_requests_gets_one_answer() {
+    let (_share_root, music) = support::music_share();
+    let (_server, client) = support::logged_in(|settings| {
+        settings.shares.folders = vec![music];
+    })
+    .await;
+    let mut mallory =
+        PeerStream::connect_as(client.listen_port, "mallory", ConnectionType::Peer).await;
+
+    let request = PeerMessage::FolderContentsRequest {
+        token: 5,
+        folder: "Music".into(),
+    };
+    mallory.send_raw(&request.to_frame().repeat(1000)).await;
+
+    let answers = mallory.count_until_quiet(Duration::from_millis(500)).await;
+    // A request that arrives after the answer went out is answered again,
+    // so allow for the flood being split across reads.
+    assert!((1..=2).contains(&answers), "{answers} answers");
+
+    mallory.send(request).await;
+    assert!(matches!(
+        mallory.recv().await,
+        PeerMessage::FolderContentsResponse { .. }
+    ));
+}
+
+#[tokio::test]
+async fn a_flood_of_user_info_requests_gets_one_answer() {
+    let (_server, client) = support::logged_in(|_| {}).await;
+    let mut mallory =
+        PeerStream::connect_as(client.listen_port, "mallory", ConnectionType::Peer).await;
+
+    mallory
+        .send_raw(&PeerMessage::UserInfoRequest.to_frame().repeat(1000))
+        .await;
+
+    let answers = mallory.count_until_quiet(Duration::from_millis(500)).await;
+    assert!((1..=2).contains(&answers), "{answers} answers");
+
+    mallory.send(PeerMessage::UserInfoRequest).await;
+    assert!(matches!(
+        mallory.recv().await,
+        PeerMessage::UserInfoResponse { .. }
+    ));
+}
+
+#[tokio::test]
+async fn requests_ignored_while_banned_are_answered_after_an_unban() {
+    let (_share_root, music) = support::music_share();
+    let (_server, client) = support::logged_in(|settings| {
+        settings.shares.folders = vec![music];
+        settings.users.banned = vec!["mallory".into()];
+    })
+    .await;
+    let mut mallory =
+        PeerStream::connect_as(client.listen_port, "mallory", ConnectionType::Peer).await;
+    let folder_request = PeerMessage::FolderContentsRequest {
+        token: 5,
+        folder: "Music".into(),
+    };
+    mallory.send(folder_request.clone()).await;
+    mallory.send(PeerMessage::UserInfoRequest).await;
+    assert_eq!(
+        mallory.count_until_quiet(Duration::from_millis(300)).await,
+        0
+    );
+
+    client.send(Command::UnbanUser("mallory".into()));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    mallory.send(folder_request).await;
+    assert!(matches!(
+        mallory.recv().await,
+        PeerMessage::FolderContentsResponse { .. }
+    ));
+    mallory.send(PeerMessage::UserInfoRequest).await;
+    assert!(matches!(
+        mallory.recv().await,
+        PeerMessage::UserInfoResponse { .. }
+    ));
+}
+
+#[tokio::test]
 async fn browsing_us_after_a_rescan_shows_the_new_files() {
     let (_share_root, music) = support::music_share();
     let (_server, mut client) = support::logged_in(|settings| {

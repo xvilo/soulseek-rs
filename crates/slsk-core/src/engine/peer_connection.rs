@@ -87,11 +87,57 @@ pub(super) struct PeerConnection {
     task: JoinHandle<()>,
 }
 
+/// Requests that make us do expensive work, of which a connection lets
+/// one of each kind through at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Owed {
+    ShareList,
+    FolderContents,
+    UserInfo,
+}
+
+impl Owed {
+    fn of(code: u32) -> Option<Self> {
+        [Self::ShareList, Self::FolderContents, Self::UserInfo]
+            .into_iter()
+            .find(|owed| owed.request_code() == code)
+    }
+
+    fn request_code(self) -> u32 {
+        match self {
+            Self::ShareList => PeerMessage::GetSharedFileList.code(),
+            Self::FolderContents => PeerMessage::FolderContentsRequest {
+                token: 0,
+                folder: String::new(),
+            }
+            .code(),
+            Self::UserInfo => PeerMessage::UserInfoRequest.code(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct OwedAnswers {
+    share_list: bool,
+    folder_contents: bool,
+    user_info: bool,
+}
+
+impl OwedAnswers {
+    fn slot(&mut self, owed: Owed) -> &mut bool {
+        match owed {
+            Owed::ShareList => &mut self.share_list,
+            Owed::FolderContents => &mut self.folder_contents,
+            Owed::UserInfo => &mut self.user_info,
+        }
+    }
+}
+
 enum Outgoing {
     Frame(Bytes),
-    /// Our share list, answering the one request let through while none
-    /// was owed.
-    ShareList(Bytes),
+    /// Answers the one request of its kind let through while none was
+    /// owed; `None` when the request goes unanswered.
+    Answer(Owed, Option<Bytes>),
 }
 
 impl PeerConnection {
@@ -130,9 +176,15 @@ impl PeerConnection {
         let _ = self.outgoing.send(Outgoing::Frame(Bytes::from(frame)));
     }
 
-    pub fn send_share_list(&mut self, frame: Bytes) {
+    pub fn send_answer(&mut self, owed: Owed, frame: Bytes) {
         self.last_activity = Instant::now();
-        let _ = self.outgoing.send(Outgoing::ShareList(frame));
+        let _ = self.outgoing.send(Outgoing::Answer(owed, Some(frame)));
+    }
+
+    /// Lets further requests of this kind through without answering the
+    /// one owed.
+    pub fn leave_unanswered(&mut self, owed: Owed) {
+        let _ = self.outgoing.send(Outgoing::Answer(owed, None));
     }
 }
 
@@ -152,11 +204,11 @@ async fn run_connection(
     mut queued: mpsc::UnboundedReceiver<Outgoing>,
     events: &mpsc::UnboundedSender<Background>,
 ) -> String {
-    // Set from reading a request for our share list until the answer is
-    // written. Requests read meanwhile were sent before the peer could
-    // have seen our answer, so they are dropped: a peer can't make us
-    // build or queue many copies of a large list.
-    let mut share_list_owed = false;
+    // Set from reading an expensive request until its answer is written.
+    // Requests of the same kind read meanwhile were sent before the peer
+    // could have seen our answer, so they are dropped: a peer can't make us
+    // start or queue many copies of the same work.
+    let mut owed = OwedAnswers::default();
     let _ = stream.set_nodelay(true);
     let (mut reader, mut socket) = stream.into_split();
     let mut buffer = BytesMut::new();
@@ -171,7 +223,7 @@ async fn run_connection(
                     Ok(_) => {}
                     Err(err) => return format!("Lost the connection: {err}"),
                 }
-                match drain_messages(id, username, kind, &mut buffer, &limits, &mut share_list_owed) {
+                match drain_messages(id, username, kind, &mut buffer, &limits, &mut owed) {
                     Ok(messages) => {
                         for message in messages {
                             let _ = events.send(Background::Peer(message));
@@ -181,15 +233,19 @@ async fn run_connection(
                 }
             }
             outgoing = queued.recv() => {
-                let (frame, is_share_list) = match outgoing {
-                    Some(Outgoing::Frame(frame)) => (frame, false),
-                    Some(Outgoing::ShareList(frame)) => (frame, true),
+                let (frame, answered) = match outgoing {
+                    Some(Outgoing::Frame(frame)) => (Some(frame), None),
+                    Some(Outgoing::Answer(kind, frame)) => (frame, Some(kind)),
                     None => return "Closed".into(),
                 };
-                if let Err(reason) = write_frame(&mut socket, &frame, limits.idle_timeout).await {
+                if let Some(frame) = frame
+                    && let Err(reason) = write_frame(&mut socket, &frame, limits.idle_timeout).await
+                {
                     return reason;
                 }
-                share_list_owed &= !is_share_list;
+                if let Some(kind) = answered {
+                    *owed.slot(kind) = false;
+                }
             }
             () = idle => return "Closed after a quiet spell".into(),
         }
@@ -217,7 +273,7 @@ fn drain_messages(
     kind: ConnectionKind,
     buffer: &mut BytesMut,
     limits: &ConnectionLimits,
-    share_list_owed: &mut bool,
+    owed: &mut OwedAnswers,
 ) -> Result<Vec<PeerEvent>, String> {
     let mut messages = Vec::new();
     loop {
@@ -241,14 +297,11 @@ fn drain_messages(
                 tracing::debug!(%username, code = frame.code, "dropped a file list we did not ask for");
                 continue;
             }
-            ConnectionKind::Peer if frame.code == PeerMessage::GetSharedFileList.code() => {
-                if std::mem::replace(share_list_owed, true) {
-                    continue;
-                }
-                Ok(PeerEvent::Message {
-                    connection: id,
-                    message: PeerMessage::GetSharedFileList,
-                })
+            ConnectionKind::Peer
+                if Owed::of(frame.code)
+                    .is_some_and(|kind| std::mem::replace(owed.slot(kind), true)) =>
+            {
+                continue;
             }
             ConnectionKind::Peer => {
                 PeerMessage::decode(frame.code, &frame.payload).map(|message| PeerEvent::Message {
@@ -302,7 +355,7 @@ mod tests {
             ConnectionKind::Peer,
             &mut buffer,
             &limits(1024),
-            &mut false,
+            &mut OwedAnswers::default(),
         )
         .unwrap();
         assert!(matches!(
@@ -319,7 +372,7 @@ mod tests {
     fn share_list_requests_are_dropped_while_one_is_owed() {
         let request = PeerMessage::GetSharedFileList.to_frame();
         let mut buffer = BytesMut::from(&request.repeat(3)[..]);
-        let mut owed = false;
+        let mut owed = OwedAnswers::default();
 
         let messages = drain_messages(
             1,
@@ -331,7 +384,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(messages.len(), 1);
-        assert!(owed);
+        assert!(owed.share_list);
 
         buffer.extend_from_slice(&request);
         let messages = drain_messages(
@@ -356,7 +409,7 @@ mod tests {
                 ConnectionKind::Peer,
                 &mut buffer,
                 &limits(1024),
-                &mut false
+                &mut OwedAnswers::default()
             )
             .is_err()
         );
@@ -372,7 +425,7 @@ mod tests {
                 ConnectionKind::Peer,
                 &mut buffer,
                 &limits(1024),
-                &mut false
+                &mut OwedAnswers::default()
             )
             .is_err()
         );
@@ -387,7 +440,7 @@ mod tests {
             ConnectionKind::Distributed,
             &mut buffer,
             &limits(1024),
-            &mut false,
+            &mut OwedAnswers::default(),
         )
         .unwrap();
         assert!(matches!(

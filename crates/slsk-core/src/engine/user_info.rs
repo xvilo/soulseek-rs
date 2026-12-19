@@ -4,7 +4,7 @@
 use slsk_proto::Message;
 use slsk_proto::peer::PeerMessage;
 
-use super::peer_connection::ConnectionId;
+use super::peer_connection::{ConnectionId, Owed};
 use super::{Background, Engine, Timer};
 use crate::api::{Event, NoticeLevel, UserInfo};
 
@@ -62,6 +62,7 @@ impl Engine {
     /// sent when that finishes.
     pub(super) fn user_info_requested(&mut self, connection: ConnectionId, username: &str) {
         if self.is_banned(username) {
+            self.leave_unanswered_on(connection, Owed::UserInfo);
             return;
         }
         let description = self.settings.profile.description.clone();
@@ -80,6 +81,7 @@ impl Engine {
             };
             let _ = inbox.send(Background::Reply {
                 connection,
+                answering: Owed::UserInfo,
                 frame: info.to_frame(),
             });
         });

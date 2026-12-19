@@ -197,6 +197,33 @@ fn connecting_sends_credentials_and_remembers_the_password(cx: &mut TestAppConte
     assert!(sent.iter().any(
         |command| matches!(command, Command::UpdateSettings(s) if s.account.username == "me")
     ));
+    assert_eq!(h.credentials.password("me").unwrap(), None);
+
+    h.send(logged_in());
+    assert_eq!(
+        h.credentials.password("me").unwrap().as_deref(),
+        Some("secret")
+    );
+}
+
+#[gpui::test]
+fn a_refused_password_is_not_remembered(cx: &mut TestAppContext) {
+    fn log_in_with(h: &mut Harness<'_>, password: &str) {
+        h.app.update_in(h.cx, |app, window, cx| {
+            Inputs::set(&app.inputs.login_username, "me", window, cx);
+            Inputs::set(&app.inputs.login_password, password, window, cx);
+            app.connect(window, cx);
+        });
+    }
+    let mut h = open(cx);
+    log_in_with(&mut h, "tpyo");
+    h.send(Event::Connection(ConnectionState::Disconnected {
+        reason: Some("Wrong password".into()),
+    }));
+    assert_eq!(h.credentials.password("me").unwrap(), None);
+
+    log_in_with(&mut h, "secret");
+    h.send(logged_in());
     assert_eq!(
         h.credentials.password("me").unwrap().as_deref(),
         Some("secret")

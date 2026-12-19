@@ -2,11 +2,13 @@ mod support;
 
 use std::time::Duration;
 
+use slsk_config::paths::Paths;
+use slsk_config::settings::Settings;
 use slsk_core::Client;
 use slsk_core::api::{Command, Event, RemoteFile};
 use slsk_proto::types::FileAttributes;
 use support::fake_server::FakeServer;
-use support::{TestClient, fast_config, log_in};
+use support::{TestClient, fast_config, free_port, log_in};
 
 #[tokio::test]
 async fn shutdown_saves_the_download_queue_before_returning() {
@@ -48,4 +50,38 @@ fn shutdown_on_a_detached_client_sends_the_command() {
     let mut detached = Client::detached();
     assert!(detached.client.shutdown(Duration::from_millis(10)));
     assert_eq!(detached.commands.try_recv().unwrap(), Command::Shutdown);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shutdown_does_not_wait_for_share_work_that_is_stuck() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::under(root.path());
+    paths.ensure_dirs().unwrap();
+    let mut settings = Settings::default_for(&paths);
+    settings.network.listen_port = free_port();
+    settings.save(&paths).unwrap();
+    // Reading a FIFO blocks until something writes to it, like a share
+    // cache on a disk that stopped answering.
+    let cache = paths.cache_dir.join("shares.cache");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&cache)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let (client, mut events) = Client::start_with(paths, fast_config());
+    assert!(matches!(
+        events.recv().await,
+        Some(Event::SettingsChanged(_))
+    ));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let finished = tokio::task::spawn_blocking(move || client.shutdown(Duration::from_secs(2)))
+        .await
+        .unwrap();
+
+    // Opening the other end lets the stuck read finish. It is done on a
+    // thread of its own because it blocks if the read never started.
+    std::thread::spawn(move || drop(std::fs::OpenOptions::new().write(true).open(cache)));
+    assert!(finished, "shutdown waited for the stuck share work");
 }

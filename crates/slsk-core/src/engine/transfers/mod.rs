@@ -102,7 +102,7 @@ struct Entry {
     /// The token of the current attempt's `TransferRequest`.
     token: Option<u32>,
     attempt: u64,
-    /// Failed attempts in a row.
+    /// Failed attempts since data last arrived.
     failures: u32,
     /// Set when the partial data must not be kept: a new download, which
     /// may find an old file at its incomplete path, or an uploader who
@@ -129,6 +129,14 @@ impl Entry {
             self.transfer.state,
             TransferState::Connecting | TransferState::InProgress { .. }
         )
+    }
+
+    /// Only attempts that move no data count towards the retry limit, so a
+    /// large file on a flaky connection still finishes.
+    fn count_progress(&mut self, bytes_done: u64) {
+        if bytes_done > self.transfer.bytes_done {
+            self.failures = 0;
+        }
     }
 
     /// Ends the current attempt: its task stops and its news and timers no
@@ -318,6 +326,7 @@ impl Engine {
     /// next state change, or stopping the engine, saves it.
     fn progress_made(&mut self, id: TransferId, attempt: u64, bytes_done: u64, bytes_per_sec: u64) {
         if let Some(entry) = self.current_entry(id, attempt) {
+            entry.count_progress(bytes_done);
             entry.transfer.bytes_done = bytes_done;
             entry.transfer.state = TransferState::InProgress { bytes_per_sec };
             let update = Event::TransferUpdated(entry.transfer.clone());

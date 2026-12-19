@@ -16,7 +16,7 @@ use super::connect::Purpose;
 use super::files::FileConnection;
 use super::listener::IncomingConnection;
 use super::peer_connection::{
-    ConnectionId, ConnectionKind, ConnectionLimits, ExpectedLists, PeerConnection, PeerEvent,
+    ConnectionId, ConnectionKind, ConnectionLimits, ExpectedLists, Owed, PeerConnection, PeerEvent,
 };
 
 #[derive(Default)]
@@ -100,15 +100,15 @@ impl Engine {
         }
     }
 
-    pub(super) fn send_frame_on(&mut self, connection: ConnectionId, frame: Vec<u8>) {
+    pub(super) fn send_answer_on(&mut self, connection: ConnectionId, owed: Owed, frame: Bytes) {
         if let Some(connection) = self.peers.connections.get_mut(&connection) {
-            connection.send_frame(frame);
+            connection.send_answer(owed, frame);
         }
     }
 
-    pub(super) fn send_share_list_on(&mut self, connection: ConnectionId, frame: Bytes) {
+    pub(super) fn leave_unanswered_on(&mut self, connection: ConnectionId, owed: Owed) {
         if let Some(connection) = self.peers.connections.get_mut(&connection) {
-            connection.send_share_list(frame);
+            connection.leave_unanswered(owed);
         }
     }
 

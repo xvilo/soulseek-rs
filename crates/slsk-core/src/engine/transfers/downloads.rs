@@ -196,6 +196,7 @@ impl Engine {
                 self.transfer_changed(id);
             }
             Err(failure) => {
+                entry.count_progress(failure.bytes_done);
                 entry.transfer.bytes_done = failure.bytes_done;
                 self.retry_download_later(id, &failure.reason);
             }
