@@ -763,3 +763,62 @@ fn settings_inputs_are_sized_to_what_they_hold(cx: &mut TestAppContext) {
         host.size.width
     );
 }
+
+#[gpui::test]
+fn search_result_cells_sit_under_their_headers(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    h.cx.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    h.send(logged_in());
+    let id = h.app.update_in(h.cx, |app, window, cx| {
+        Inputs::set(&app.inputs.search_query, "ambient", window, cx);
+        app.start_search(window, cx);
+        app.ui.active_search.unwrap()
+    });
+    h.send(Event::SearchResults {
+        id,
+        results: crate::demo::fake_results("ambient"),
+    });
+    let header = h.bounds("search-header-Size");
+    for index in [2, 3] {
+        let cell = h.bounds(&format!("result-size-{index}"));
+        assert_eq!(cell.left(), header.left(), "row {index}");
+    }
+    let speed = h.bounds("search-header-Speed");
+    assert_eq!(h.bounds("result-speed-0").left(), speed.left(), "user row");
+    assert!(
+        speed.right() >= px(1280.0 - 120.0),
+        "the table spans the window"
+    );
+}
+
+#[gpui::test]
+fn browsed_files_keep_their_columns_beside_long_names(cx: &mut TestAppContext) {
+    use crate::app::Section;
+    use slsk_proto::types::{FileEntry, SharedFolder};
+    let mut h = open(cx);
+    h.cx.simulate_resize(gpui::size(px(900.0), px(600.0)));
+    h.send(logged_in());
+    let entry = |name: &str| FileEntry {
+        name: name.into(),
+        size: 9_000_000,
+        attributes: FileAttributes::default(),
+    };
+    h.send(Event::BrowseResult {
+        username: "bob".into(),
+        folders: vec![SharedFolder {
+            path: "Music\\Album".into(),
+            files: vec![
+                entry("01 - Short.flac"),
+                entry(&format!("02 - {}.flac", "A very long title ".repeat(8))),
+            ],
+        }],
+    });
+    h.app.update(h.cx, |app, cx| {
+        app.select_section(Section::Browse, cx);
+        app.ui.browse_user = Some("bob".into());
+        app.ui.browse_folder = Some("Music\\Album".into());
+    });
+    let (short, long) = (h.bounds("browse-size-0"), h.bounds("browse-size-1"));
+    assert_eq!(short.left(), long.left());
+    assert_eq!(long.size.width, px(80.0));
+}
