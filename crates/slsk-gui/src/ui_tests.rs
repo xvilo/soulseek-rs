@@ -707,3 +707,20 @@ fn transfer_columns_line_up_across_the_full_width(cx: &mut TestAppContext) {
         row.right()
     );
 }
+
+#[gpui::test]
+fn the_social_tabs_follow_at_the_usual_spacing(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    h.cx.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    h.send(logged_in());
+    let search = h.bounds("section-tab-Search");
+    let transfers = h.bounds("section-tab-Transfers");
+    let browse = h.bounds("section-tab-Browse");
+    let chat = h.bounds("section-tab-Chat");
+    let usual = transfers.left() - search.right();
+    let between = chat.left() - browse.right();
+    assert!(
+        between <= usual + px(2.0),
+        "{between:?} between Browse and Messages, {usual:?} elsewhere"
+    );
+}
