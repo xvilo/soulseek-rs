@@ -501,10 +501,21 @@ impl DemoEngine {
     }
 
     fn seed_transfers(&mut self) {
+        let flac = |bit_depth, sample_rate| FileAttributes {
+            bit_depth: Some(bit_depth),
+            sample_rate: Some(sample_rate),
+            ..FileAttributes::default()
+        };
+        let mp3 = |bitrate, vbr| FileAttributes {
+            bitrate: Some(bitrate),
+            vbr: Some(vbr),
+            ..FileAttributes::default()
+        };
         let examples = [
             (
                 "vinyl_junkie",
                 "Music\\Bonobo\\Migration (2017)\\01 - Migration.flac",
+                flac(16, 44_100),
                 TransferState::InProgress {
                     bytes_per_sec: 1_400_000,
                 },
@@ -512,16 +523,19 @@ impl DemoEngine {
             (
                 "vinyl_junkie",
                 "Music\\Bonobo\\Migration (2017)\\02 - Break Apart.flac",
+                flac(16, 44_100),
                 TransferState::Queued { place: Some(2) },
             ),
             (
                 "deep.crate",
                 "Shared\\Nujabes\\Modal Soul\\03 - Feather.mp3",
+                mp3(320, false),
                 TransferState::Completed,
             ),
             (
                 "bassline",
                 "Music\\Khruangbin\\Mordechai\\05 - Time.mp3",
+                mp3(245, true),
                 TransferState::Failed {
                     reason: "User went offline".into(),
                 },
@@ -529,16 +543,17 @@ impl DemoEngine {
             (
                 "nightowl",
                 "Music\\Floating Points\\Crush\\04 - Bias.flac",
+                flac(24, 96_000),
                 TransferState::Paused,
             ),
         ];
-        for (user, path, state) in examples {
+        for (user, path, attributes, state) in examples {
             let id = self.add_transfer(
                 user,
                 RemoteFile {
                     path: path.into(),
                     size: 38_000_000,
-                    attributes: FileAttributes::default(),
+                    attributes,
                 },
                 Direction::Download,
             );
@@ -558,7 +573,7 @@ impl DemoEngine {
             RemoteFile {
                 path: "Music\\Boards of Canada\\Geogaddi\\07 - Julie and Candy.flac".into(),
                 size: 41_000_000,
-                attributes: FileAttributes::default(),
+                attributes: flac(16, 44_100),
             },
             Direction::Upload,
         );
