@@ -159,6 +159,7 @@ The README is a short what/why/how with links into `docs/`.
 - **Real-server testing has started.** Seek logs in to the real server. Transfers with resume, folder downloads, upload slots and queue caps, speed limits, rejoining rooms after a login, and the limits that guard against hostile peers pass tests against the fakes, and are still being tried against real peers.
 - **The look moved away from Discord.** Both apps now have a top bar with the section tabs and a search field, full-width content, and a deck along the bottom with live speed traces in place of the status bar. The rail, avatars and `#` room names are gone. The themes were retuned (Deck and Sleeve), the old colours stay as the Classic theme, and appearance gained contrast, corner and font settings, plus colour, border and character settings for the terminal. See [Theming](../../theming.md).
 - **Windows and Linux are now built in CI** (x86_64 and arm64 each, next to a universal macOS build), and every push to `main` publishes them as the Latest build release. They were non-goals for v1; testing on them is still manual and hasn't been done yet.
+- **Release builds update themselves** (`slsk-update`). At start they ask GitHub for a newer release on their channel (tagged or Latest), verify the download against `SHA256SUMS` and install it for the next start. The release workflow bakes in the channel, version, commit and repository; local builds never check. A `.tar.gz` of `Seek.app` was added next to the disk image for this.
 
 ## Left to the builder
 

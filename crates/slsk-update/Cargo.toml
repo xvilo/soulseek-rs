@@ -1,0 +1,25 @@
+[package]
+name = "slsk-update"
+description = "Checks GitHub for a newer Seek release and installs it for the next start."
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tempfile.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+self-replace = "1.5.1"
+semver = "1.0.28"
+sha2 = "0.10"
+tar = "0.4.47"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
+
+[lints]
+workspace = true

@@ -22,6 +22,20 @@ xattr -dr com.apple.quarantine slsk-tui
 
 The same release has Windows and Linux builds. They come from CI and haven't been tried by hand. To build Seek yourself instead, read on.
 
+## Updates
+
+A downloaded Seek checks GitHub for a newer release each time it starts and installs it in the background. The app you have open keeps running; the new version runs the next time you start Seek, and a notice says so.
+
+- A build from a `v*` tag (such as `seek-tui-0.3.0-…`) moves to the next tagged release with a higher version, never to the Latest build.
+- A Latest build moves to the newest Latest build.
+- A build you made yourself with `cargo build` never checks.
+
+The release workflow writes the repository it built from into the app, so a fork or a GitHub Enterprise copy checks its own releases.
+
+The check waits at most three seconds. If GitHub or the network is down, Seek starts as usual and says nothing. Each download is checked against the release's `SHA256SUMS` before it replaces anything. On a Mac the whole `Seek.app` is replaced, so Seek needs to be able to write to the folder it's in; if it can't, a notice says so and the old version stays.
+
+To turn the check off, switch off **Check for updates at start** in Settings (Account in the desktop app, Updates in the terminal app), or set `SEEK_NO_UPDATE=1` before starting Seek.
+
 ## Install the tools
 
 Seek builds with the Xcode command line tools and Rust. Install the command line tools first. If they're already there, the command says so:
