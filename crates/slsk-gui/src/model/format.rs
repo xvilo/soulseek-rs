@@ -5,7 +5,6 @@ use std::time::SystemTime;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use slsk_core::api::{QualityTier, RemoteFile};
-use slsk_proto::types::FileAttributes;
 
 const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
 
@@ -59,29 +58,6 @@ pub fn duration(total_secs: u32) -> String {
     }
 }
 
-/// Lossy files are described by bitrate, lossless ones by sample rate and
-/// bit depth, because that is what people compare them by.
-pub fn quality(attributes: &FileAttributes) -> String {
-    let mut parts = Vec::new();
-    if let Some(sample_rate) = attributes.sample_rate {
-        let khz = f64::from(sample_rate) / 1000.0;
-        match attributes.bit_depth {
-            Some(depth) => parts.push(format!("{khz} kHz / {depth} bit")),
-            None => parts.push(format!("{khz} kHz")),
-        }
-    } else if let Some(bitrate) = attributes.bitrate {
-        if attributes.vbr == Some(true) {
-            parts.push(format!("{bitrate} kbps VBR"));
-        } else {
-            parts.push(format!("{bitrate} kbps"));
-        }
-    }
-    if let Some(secs) = attributes.duration_secs {
-        parts.push(duration(secs));
-    }
-    parts.join(" · ")
-}
-
 /// The short label in a quality chip: the format, then the bit depth and
 /// sample rate for lossless files or the bitrate for lossy ones. VBR files
 /// are named by the LAME preset their average bitrate points to.
@@ -129,6 +105,8 @@ pub fn clock(time: SystemTime, zone: &TimeZone) -> String {
 
 #[cfg(test)]
 mod tests {
+    use slsk_proto::types::FileAttributes;
+
     use super::*;
 
     #[test]
@@ -199,33 +177,6 @@ mod tests {
         assert_eq!(duration(0), "0:00");
         assert_eq!(duration(187), "3:07");
         assert_eq!(duration(3723), "1:02:03");
-    }
-
-    #[test]
-    fn quality_shows_bitrate_or_lossless_details_and_length() {
-        let mp3 = FileAttributes {
-            bitrate: Some(320),
-            duration_secs: Some(252),
-            ..FileAttributes::default()
-        };
-        assert_eq!(quality(&mp3), "320 kbps · 4:12");
-
-        let vbr = FileAttributes {
-            bitrate: Some(245),
-            vbr: Some(true),
-            ..FileAttributes::default()
-        };
-        assert_eq!(quality(&vbr), "245 kbps VBR");
-
-        let flac = FileAttributes {
-            sample_rate: Some(44_100),
-            bit_depth: Some(24),
-            duration_secs: Some(60),
-            ..FileAttributes::default()
-        };
-        assert_eq!(quality(&flac), "44.1 kHz / 24 bit · 1:00");
-
-        assert_eq!(quality(&FileAttributes::default()), "");
     }
 
     #[test]

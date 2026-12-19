@@ -20,7 +20,7 @@ use crate::components::progress_bar::progress_bar;
 use crate::model::format;
 use crate::model::transfers::{
     Tone, TransferFilter, can_pause, can_resume, can_retry, groups, progress, state_label,
-    state_tone, total_speeds,
+    state_tone,
 };
 use crate::platform::reveal_in_finder;
 use crate::theme::SeekTheme;
@@ -90,7 +90,7 @@ fn segment(
         .items_center()
         .gap(theme.unit * 1.5)
         .h_full()
-        .px(theme.unit * 3.0)
+        .px(theme.unit * 2.5)
         .rounded(theme.radius)
         .cursor_pointer()
         .when(selected, |segment| {
@@ -187,11 +187,6 @@ pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
     let theme = app.theme.clone();
     let direction = app.ui.transfer_direction;
     let rows = Rc::new(rows(app, direction));
-    let speeds = total_speeds(&app.state.transfers);
-    let speed = match direction {
-        Direction::Download => speeds.download,
-        Direction::Upload => speeds.upload,
-    };
     let top = div()
         .flex()
         .flex_none()
@@ -203,17 +198,6 @@ pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .border_color(theme.colors.border)
         .child(direction_switch(app, cx))
         .child(state_filter(app, cx))
-        .child(
-            div()
-                .text_size(theme.text.small)
-                .text_color(theme.colors.text_muted)
-                .font_features(SeekTheme::tabular_figures())
-                .child(if speed > 0 {
-                    format::speed(speed)
-                } else {
-                    String::new()
-                }),
-        )
         .child(div().flex_1())
         .child(
             button(
@@ -222,6 +206,7 @@ pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
                 Variant::Secondary,
                 &theme,
             )
+            .debug_selector(|| "clear-finished".into())
             .on_click(cx.listener(|app, _, _, cx| {
                 app.client.send(Command::ClearFinishedTransfers);
                 cx.notify();
