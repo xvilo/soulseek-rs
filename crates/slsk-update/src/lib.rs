@@ -168,7 +168,7 @@ impl Updater {
         let mut sums_text = Vec::new();
         http::download(
             &sums_asset.browser_download_url,
-            self.check_timeout,
+            self.download_timeout,
             &mut sums_text,
         )
         .map_err(io::Error::other)?;

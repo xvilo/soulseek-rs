@@ -17,10 +17,13 @@ use slsk_update::build::BuildInfo;
 use slsk_update::{Error, Outcome, Target, Updater};
 
 type Routes = Arc<Mutex<HashMap<String, (u16, Vec<u8>)>>>;
+/// Paths that answer only after a pause.
+type Delays = Arc<Mutex<HashMap<String, Duration>>>;
 
 struct Server {
     base: String,
     routes: Routes,
+    delays: Delays,
 }
 
 impl Server {
@@ -28,13 +31,23 @@ impl Server {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let routes = Routes::default();
-        let served = routes.clone();
+        let delays = Delays::default();
+        let (served, delayed) = (routes.clone(), delays.clone());
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                answer(stream, &served);
+                let (served, delayed) = (served.clone(), delayed.clone());
+                std::thread::spawn(move || answer(stream, &served, &delayed));
             }
         });
-        Self { base, routes }
+        Self {
+            base,
+            routes,
+            delays,
+        }
+    }
+
+    fn delay(&self, path: &str, delay: Duration) {
+        self.delays.lock().unwrap().insert(path.to_owned(), delay);
     }
 
     fn route(&self, path: &str, status: u16, body: impl Into<Vec<u8>>) {
@@ -83,7 +96,7 @@ impl Server {
     }
 }
 
-fn answer(stream: TcpStream, routes: &Routes) {
+fn answer(stream: TcpStream, routes: &Routes, delays: &Delays) {
     let mut reader = BufReader::new(stream);
     let mut request_line = String::new();
     if reader.read_line(&mut request_line).is_err() {
@@ -96,6 +109,10 @@ fn answer(stream: TcpStream, routes: &Routes) {
         }
     }
     let path = request_line.split_whitespace().nth(1).unwrap_or("/");
+    let delay = delays.lock().unwrap().get(path).copied();
+    if let Some(delay) = delay {
+        std::thread::sleep(delay);
+    }
     let (status, body) = routes
         .lock()
         .unwrap()
@@ -199,6 +216,37 @@ fn a_newer_stable_release_replaces_the_terminal_app() {
     );
     assert_eq!(fs::read(&exe).unwrap(), b"new tui");
     assert_eq!(names_in(dir.path()), ["slsk-tui"]);
+}
+
+#[test]
+fn release_files_may_take_longer_than_the_check() {
+    let server = Server::start();
+    let archive = tar_gz(&[("./slsk-tui", b"new tui")]);
+    server.release(
+        STABLE,
+        "v0.3.0",
+        "bbb",
+        "seek-tui-0.3.0-linux-x86_64.tar.gz",
+        &archive,
+    );
+    server.delay("/download/SHA256SUMS", Duration::from_millis(500));
+    let dir = tempfile::tempdir().unwrap();
+    let exe = installed_tui(dir.path());
+    let mut updater = updater(
+        build("stable", "0.2.0", &server.base),
+        Variant::Tui,
+        "linux",
+        Target::Executable(exe.clone()),
+    );
+    updater.check_timeout = Duration::from_millis(200);
+
+    let outcome = updater.run();
+
+    assert!(
+        matches!(outcome, Ok(Outcome::Installed { .. })),
+        "{outcome:?}"
+    );
+    assert_eq!(fs::read(&exe).unwrap(), b"new tui");
 }
 
 #[test]
