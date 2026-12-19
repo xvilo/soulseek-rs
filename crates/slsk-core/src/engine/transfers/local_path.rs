@@ -9,6 +9,13 @@ use slsk_config::settings::Downloads;
 /// Used for a name with nothing usable left in it.
 const EMPTY_NAME: &str = "_";
 
+/// The longest file or folder name macOS and Linux file systems accept.
+const MAX_NAME_BYTES: usize = 255;
+
+/// A longer "extension" is more likely part of the name, and keeping it
+/// whole could leave no room for the rest.
+const MAX_KEPT_EXTENSION_BYTES: usize = 16;
+
 /// macOS treats `/` and `:` as separators and hides names starting with a
 /// dot; Windows peers send backslashes. Control characters are dropped.
 pub(super) fn sanitize_component(name: &str) -> String {
@@ -27,8 +34,36 @@ pub(super) fn sanitize_component(name: &str) -> String {
     if cleaned.is_empty() {
         EMPTY_NAME.to_owned()
     } else {
-        cleaned.to_owned()
+        fit_name(cleaned, MAX_NAME_BYTES)
     }
+}
+
+/// Shortens `name` to at most `max_bytes`, cutting the end of the stem so
+/// the extension survives.
+fn fit_name(name: &str, max_bytes: usize) -> String {
+    if name.len() <= max_bytes {
+        return name.to_owned();
+    }
+    let (stem, extension) = split_extension(name);
+    let stem = cut_to(stem, max_bytes.saturating_sub(extension.len()));
+    format!("{stem}{extension}")
+}
+
+/// The extension comes with its dot, and is empty when there is none or it
+/// is too long to be one.
+fn split_extension(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 && name.len() - dot <= MAX_KEPT_EXTENSION_BYTES => name.split_at(dot),
+        _ => (name, ""),
+    }
+}
+
+fn cut_to(text: &str, max_bytes: usize) -> &str {
+    let mut end = max_bytes.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 /// `folders` are the remote folder names to recreate below the downloads
@@ -51,9 +86,12 @@ pub(super) fn download_destination(
 }
 
 pub(super) fn incomplete_path(downloads: &Downloads, id: u64, file_name: &str) -> PathBuf {
-    downloads
-        .incomplete_folder
-        .join(format!("{id}-{}", sanitize_component(file_name)))
+    let prefix = format!("{id}-");
+    let name = fit_name(
+        &sanitize_component(file_name),
+        MAX_NAME_BYTES - prefix.len(),
+    );
+    downloads.incomplete_folder.join(format!("{prefix}{name}"))
 }
 
 /// `target`, or the first of "name (1).ext", "name (2).ext", … that
@@ -62,15 +100,15 @@ pub(super) fn free_name(target: &Path, exists: impl Fn(&Path) -> bool) -> PathBu
     if !exists(target) {
         return target.to_path_buf();
     }
-    let stem = target
-        .file_stem()
-        .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
-    let extension = target.extension().map_or_else(String::new, |extension| {
-        format!(".{}", extension.to_string_lossy())
-    });
+    let name = target
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    let (stem, extension) = split_extension(&name);
     let mut number: u64 = 1;
     loop {
-        let candidate = target.with_file_name(format!("{stem} ({number}){extension}"));
+        let suffix = format!(" ({number}){extension}");
+        let stem = cut_to(stem, MAX_NAME_BYTES - suffix.len());
+        let candidate = target.with_file_name(format!("{stem}{suffix}"));
         if !exists(&candidate) {
             return candidate;
         }
@@ -135,6 +173,67 @@ mod tests {
     fn incomplete_files_are_named_after_the_transfer() {
         let path = incomplete_path(&downloads(), 7, "../a:b.mp3");
         assert_eq!(path, Path::new("/inc/7-_a_b.mp3"));
+    }
+
+    fn name_of(path: &Path) -> &str {
+        path.file_name().unwrap().to_str().unwrap()
+    }
+
+    #[test]
+    fn long_names_are_cut_to_fit_keeping_the_extension() {
+        let name = format!("{}.mp3", "a".repeat(300));
+        let path = download_destination(&downloads(), "bob", &[], &name);
+        assert_eq!(name_of(&path).len(), 255);
+        assert!(name_of(&path).ends_with("aaa.mp3"));
+    }
+
+    #[test]
+    fn long_folder_names_are_cut_to_fit() {
+        let folder = "b".repeat(300);
+        let path = download_destination(&downloads(), "bob", &[&folder], "a.mp3");
+        let folder = path.parent().unwrap();
+        assert_eq!(name_of(folder), "b".repeat(255));
+    }
+
+    #[test]
+    fn cjk_names_are_cut_on_a_character_boundary() {
+        let name = format!("{}.flac", "日".repeat(90));
+        let path = download_destination(&downloads(), "bob", &[], &name);
+        let fitted = name_of(&path);
+        assert!(fitted.len() <= 255, "{}", fitted.len());
+        assert_eq!(fitted, format!("{}.flac", "日".repeat(83)));
+    }
+
+    #[test]
+    fn incomplete_names_leave_room_for_the_id() {
+        let name = format!("{}.mp3", "日".repeat(83));
+        let path = incomplete_path(&downloads(), u64::MAX, &name);
+        let fitted = name_of(&path);
+        assert!(fitted.len() <= 255, "{}", fitted.len());
+        assert!(fitted.starts_with(&format!("{}-日", u64::MAX)), "{fitted}");
+        assert!(fitted.ends_with("日.mp3"), "{fitted}");
+    }
+
+    #[test]
+    fn a_long_extension_is_cut_like_the_rest_of_the_name() {
+        let name = format!("a.{}", "x".repeat(300));
+        let path = download_destination(&downloads(), "bob", &[], &name);
+        assert_eq!(name_of(&path), format!("a.{}", "x".repeat(253)));
+
+        let taken = free_name(&path, |candidate| candidate == path);
+        let fitted = name_of(&taken);
+        assert!(fitted.len() <= 255, "{}", fitted.len());
+        assert!(fitted.ends_with(" (1)"), "{fitted}");
+    }
+
+    #[test]
+    fn numbered_names_still_fit() {
+        let name = format!("{}.mp3", "日".repeat(84));
+        let target = download_destination(&downloads(), "bob", &[], &name);
+        let numbered = free_name(&target, |path| path == target);
+        let fitted = name_of(&numbered);
+        assert!(fitted.len() <= 255, "{}", fitted.len());
+        assert!(fitted.ends_with("日 (1).mp3"), "{fitted}");
     }
 
     #[test]
