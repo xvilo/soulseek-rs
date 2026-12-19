@@ -1,8 +1,8 @@
 //! User settings, stored as `settings.toml` in the config folder. Every
 //! field has a default, so an older or partly hand-written file still loads.
 
-use std::io;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use directories::UserDirs;
 use serde::{Deserialize, Serialize};
@@ -215,8 +215,10 @@ impl Settings {
         let file = paths.settings_file();
         let temp = file.with_extension("toml.tmp");
         let text = toml::to_string_pretty(self).map_err(io::Error::other)?;
-        std::fs::write(&temp, text)?;
-        std::fs::rename(&temp, &file)
+        write_synced(&temp, &text)?;
+        std::fs::rename(&temp, &file)?;
+        sync_folder_of(&file);
+        Ok(())
     }
 
     pub fn validate(&mut self) {
@@ -236,6 +238,25 @@ impl Settings {
         if self.downloads.incomplete_folder.as_os_str().is_empty() {
             self.downloads.incomplete_folder = paths.data_dir.join("incomplete");
         }
+    }
+}
+
+/// Without the syncs, a power loss soon after the rename can leave an
+/// empty file under the real name.
+fn write_synced(path: &Path, text: &str) -> io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
+}
+
+/// Makes the rename itself survive a power loss. Not every platform can
+/// open a folder, and the rename has happened either way, so failures are
+/// ignored.
+fn sync_folder_of(path: &Path) {
+    if let Some(folder) = path.parent()
+        && let Ok(folder) = std::fs::File::open(folder)
+    {
+        let _ = folder.sync_all();
     }
 }
 
