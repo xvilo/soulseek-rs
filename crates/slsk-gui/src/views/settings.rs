@@ -26,6 +26,9 @@ use crate::model::status::{connection_label, port_label};
 use crate::platform::{pick_folders, reveal_in_finder};
 use crate::theme::{SeekTheme, hsla};
 
+const REMOTE_FOLDERS: &str =
+    "These folders are on the machine seekd runs on, so they can't be picked from here.";
+
 const ACCENT_PRESETS: [(&str, &str); 8] = [
     ("Amber", "#f2b33d"),
     ("Tangerine", "#f08a4b"),
@@ -318,44 +321,43 @@ fn shares(app: &mut SeekApp, _window: &mut Window, cx: &mut Context<SeekApp>) ->
                 )),
             )
         });
-    let folders = group("Shared folders", &theme)
-        .child(note(summary, &theme))
-        .children(rows)
-        .child(
-            div()
-                .flex()
-                .gap(theme.unit * 2.0)
-                .child(
-                    button("add-share", "Add folders…", Variant::Primary, &theme).on_click(
-                        cx.listener(|_, _, window, cx| {
-                            let picked = pick_folders(cx, true, "Share");
-                            cx.spawn_in(window, async move |this, cx| {
-                                let Some(paths) = picked.await else { return };
-                                let _ = this.update_in(cx, |app, window, cx| {
-                                    app.update_settings(
-                                        |settings| {
-                                            for path in paths {
-                                                if !settings.shares.folders.contains(&path) {
-                                                    settings.shares.folders.push(path);
-                                                }
-                                            }
-                                        },
-                                        window,
-                                        cx,
-                                    );
-                                    app.client.send(Command::RescanShares);
-                                });
-                            })
-                            .detach();
-                        }),
-                    ),
-                )
-                .child(
-                    button("rescan", "Rescan now", Variant::Secondary, &theme).on_click(
-                        cx.listener(|app, _, _, _| app.client.send(Command::RescanShares)),
-                    ),
-                ),
+    let mut actions = div().flex().gap(theme.unit * 2.0);
+    if !app.remote {
+        actions = actions.child(
+            button("add-share", "Add folders…", Variant::Primary, &theme).on_click(cx.listener(
+                |_, _, window, cx| {
+                    let picked = pick_folders(cx, true, "Share");
+                    cx.spawn_in(window, async move |this, cx| {
+                        let Some(paths) = picked.await else { return };
+                        let _ = this.update_in(cx, |app, window, cx| {
+                            app.update_settings(
+                                |settings| {
+                                    for path in paths {
+                                        if !settings.shares.folders.contains(&path) {
+                                            settings.shares.folders.push(path);
+                                        }
+                                    }
+                                },
+                                window,
+                                cx,
+                            );
+                            app.client.send(Command::RescanShares);
+                        });
+                    })
+                    .detach();
+                },
+            )),
         );
+    }
+    actions = actions.child(
+        button("rescan", "Rescan now", Variant::Secondary, &theme)
+            .on_click(cx.listener(|app, _, _, _| app.client.send(Command::RescanShares))),
+    );
+    let mut folders = group("Shared folders", &theme).child(note(summary, &theme));
+    if app.remote {
+        folders = folders.child(note(REMOTE_FOLDERS.to_owned(), &theme));
+    }
+    let folders = folders.children(rows).child(actions);
     let scanning = group("Scanning", &theme).child(switch_row(
         "rescan-on-start",
         "Rescan when Seek starts",
@@ -378,44 +380,55 @@ fn choose_folder(
     id: &'static str,
     current: &Path,
     theme: &SeekTheme,
+    remote: bool,
     cx: &mut Context<SeekApp>,
     store: fn(&mut Settings, PathBuf),
-) -> impl IntoElement {
+) -> AnyElement {
+    let row = folder_row((id, 0), &current.display().to_string(), theme);
+    if remote {
+        return row.into_any_element();
+    }
     let reveal = current.to_path_buf();
-    folder_row((id, 0), &current.display().to_string(), theme)
-        .child(
-            button((id, 1_usize), "Show", Variant::Ghost, theme)
-                .on_click(move |_, _, cx| reveal_in_finder(&reveal, cx)),
-        )
-        .child(
-            button((id, 2_usize), "Change…", Variant::Secondary, theme).on_click(cx.listener(
-                move |_, _, window, cx| {
-                    let picked = pick_folders(cx, false, "Choose");
-                    cx.spawn_in(window, async move |this, cx| {
-                        let Some(path) = picked.await.and_then(|paths| paths.into_iter().next())
-                        else {
-                            return;
-                        };
-                        let _ = this.update_in(cx, |app, window, cx| {
-                            app.update_settings(|settings| store(settings, path), window, cx);
-                        });
-                    })
-                    .detach();
-                },
-            )),
-        )
+    row.child(
+        button((id, 1_usize), "Show", Variant::Ghost, theme)
+            .on_click(move |_, _, cx| reveal_in_finder(&reveal, cx)),
+    )
+    .child(
+        button((id, 2_usize), "Change…", Variant::Secondary, theme).on_click(cx.listener(
+            move |_, _, window, cx| {
+                let picked = pick_folders(cx, false, "Choose");
+                cx.spawn_in(window, async move |this, cx| {
+                    let Some(path) = picked.await.and_then(|paths| paths.into_iter().next()) else {
+                        return;
+                    };
+                    let _ = this.update_in(cx, |app, window, cx| {
+                        app.update_settings(|settings| store(settings, path), window, cx);
+                    });
+                })
+                .detach();
+            },
+        )),
+    )
+    .into_any_element()
 }
 
 fn downloads(app: &mut SeekApp, _window: &mut Window, cx: &mut Context<SeekApp>) -> AnyElement {
     let theme = app.theme.clone();
     let settings = app.settings();
-    let shown = effective_download_folders(&settings, Paths::platform().as_ref());
-    let folders = group("Folders", &theme)
+    // This machine's default folders mean nothing for a seekd elsewhere.
+    let local_paths = if app.remote { None } else { Paths::platform() };
+    let shown = effective_download_folders(&settings, local_paths.as_ref());
+    let mut folders = group("Folders", &theme);
+    if app.remote {
+        folders = folders.child(note(REMOTE_FOLDERS.to_owned(), &theme));
+    }
+    let folders = folders
         .child(note("Finished downloads", &theme))
         .child(choose_folder(
             "download-folder",
             &shown.folder,
             &theme,
+            app.remote,
             cx,
             |settings, path| settings.downloads.folder = path,
         ))
@@ -424,6 +437,7 @@ fn downloads(app: &mut SeekApp, _window: &mut Window, cx: &mut Context<SeekApp>)
             "incomplete-folder",
             &shown.incomplete_folder,
             &theme,
+            app.remote,
             cx,
             |settings, path| settings.downloads.incomplete_folder = path,
         ));
