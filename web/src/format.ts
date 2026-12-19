@@ -23,8 +23,11 @@ export function formatDuration(seconds: number | null): string {
 }
 
 export function formatBitrate(attributes: FileAttributes): string {
-  if (attributes.bitrate === null) return "";
-  return `${attributes.bitrate}${attributes.vbr ? " vbr" : ""}`;
+  if (attributes.bitrate !== null) return `${attributes.bitrate}${attributes.vbr ? " vbr" : ""}`;
+  if (attributes.bit_depth !== null && attributes.sample_rate !== null) {
+    return `${attributes.bit_depth}/${attributes.sample_rate / 1000}`;
+  }
+  return "";
 }
 
 export function formatTime(millis: number): string {
