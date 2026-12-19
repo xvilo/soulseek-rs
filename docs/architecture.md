@@ -80,11 +80,11 @@ Tests: `results_arrive_from_a_peer_that_connects_to_us` and `results_arrive_when
 4. An `F` connection opens between us. Usually the peer connects to our listening port with `PeerInit`. If it can't reach us, the server passes its request on and `Engine::connect_back` opens the connection to the peer with `PierceFirewall`. Either way, the uploader sends its transfer token first. `Engine::incoming_file_connection` reads the 4-byte transfer token from it on a separate task, then `Engine::download_connection_ready` matches the token to the transfer and starts `receive_file` (`engine/transfers/file_stream.rs`).
 5. `receive_file` opens the partial file in the incomplete folder and sends its length as the [file offset](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#fileoffset), so a download that stopped halfway continues from there. The peer sends the rest of the bytes. Progress goes back to the engine as `TransferNews`, which `Engine::handle_transfer_news` turns into `TransferUpdated` events.
 6. After the last byte, `move_into_place` renames the partial file into the downloads folder. If the folders are on different disks it copies the file and deletes the partial one instead. If the name is taken, `free_name` picks `name (1).ext`.
-7. `Engine::download_finished` marks the transfer completed. A failure puts the download back in the queue and asks the peer again after a pause, up to a retry limit.
+7. `Engine::download_finished` marks the transfer completed. A failure puts the download back in the queue and asks the peer again after a pause, up to a retry limit. A download whose uploader can't be reached stays queued: Seek watches the peer and asks again when the server reports them online.
 
 The download queue is written to `transfers.json` in the data folder (`engine/transfers/saving.rs`, `engine/transfers/persist.rs`), so downloads that were running come back queued after a restart.
 
-Tests: `a_download_lands_in_the_users_folder`, `a_dropped_upload_is_queued_again_and_resumes`, `a_download_arrives_when_we_connect_to_the_uploader` and `unfinished_downloads_resume_after_a_restart` in `crates/slsk-core/tests/downloads.rs`.
+Tests: `a_download_lands_in_the_users_folder`, `a_dropped_upload_is_queued_again_and_resumes`, `a_download_arrives_when_we_connect_to_the_uploader`, `an_unreachable_uploader_stays_queued_until_they_come_online` and `unfinished_downloads_resume_after_a_restart` in `crates/slsk-core/tests/downloads.rs`.
 
 ## Answering a search from another peer
 

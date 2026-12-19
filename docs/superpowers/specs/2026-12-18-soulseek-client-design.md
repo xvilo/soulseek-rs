@@ -156,6 +156,7 @@ The README is a short what/why/how with links into `docs/`.
 - **Events go to one front-end over an unbounded `mpsc` channel, not a broadcast channel.** Only one front-end runs at a time, so a broadcast channel would add lag handling for no reader.
 - **Transfer tests use a fake server and scripted fake peers** (`crates/slsk-core/tests/support/fake_peer.rs`) instead of two full in-process clients. A fake peer can send exactly the bytes a test needs, including broken ones. The real-network check under Verification covers two real clients.
 - **The repo has a GitHub remote** (`github.com/xvilo/soulseek-rs`), and `main` is pushed to it.
+- **Real-server testing has started.** Seek logs in to the real server. Transfers with resume, folder downloads, upload slots and queue caps, speed limits, rejoining rooms after a login, and the limits that guard against hostile peers pass tests against the fakes, and are still being tried against real peers.
 
 ## Left to the builder
 
