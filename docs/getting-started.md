@@ -1,6 +1,6 @@
 # Getting started
 
-This page covers building Seek on a Mac, logging in, letting other peers reach you, sharing a folder, and the terminal app's keys. Seek runs on macOS only for now.
+This page covers building Seek on a Mac, logging in, letting other peers reach you, sharing a folder, and the terminal app's keys. macOS is the platform Seek is used on day to day. Seek logs in to the real Soulseek network; transfers are still being tried against real peers.
 
 ## Install the tools
 
@@ -71,7 +71,7 @@ The app lands in `target/release/bundle/osx/Seek.app`, with a disk image next to
 
 To create an account, log in with the username and password you want. When the server doesn't know the name yet, it creates a user for it ([aioslsk's description of the server's login flow](https://aioslsk.readthedocs.io/en/stable/SOULSEEK.html#login)). If the name belongs to someone else, the login fails with "Wrong password": the protocol document's [Login Rejection Reasons](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#login-rejection-reasons) give `INVALIDPASS` as "Password for existing user is incorrect". Its [Login section](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#server-code-1) also notes that there is no way to reset a forgotten password, so write yours down.
 
-Both apps can keep the password in the macOS keychain, as one entry per username under the service `org.soulseek-rs.Seek`. In the terminal app, tick "Remember password" (it starts off). In the desktop app, the "Remember password in the keychain" switch starts on. Logging in with the option off deletes any saved password for that name. Seek never writes the password to its settings file.
+Both apps can keep the password in the macOS keychain, as one entry per username under the service `org.soulseek-rs.Seek`. In the terminal app, tick "Remember password". It starts off unless a password for that name is already saved. In the desktop app, the "Remember password in the keychain" switch starts on. Logging in with the option off deletes any saved password for that name. Seek never writes the password to its settings file.
 
 When Seek reads a saved password, macOS can ask whether the app may use that keychain item. A rebuilt binary counts as a different app to the keychain, so after you rebuild it can ask again.
 

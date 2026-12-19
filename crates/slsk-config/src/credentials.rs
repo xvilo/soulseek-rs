@@ -20,7 +20,8 @@ pub trait CredentialStore: Send + Sync {
 
 const KEYCHAIN_SERVICE: &str = "org.soulseek-rs.Seek";
 
-/// The OS keychain: Keychain Services on macOS. Each Soulseek username is
+/// The OS keychain: Keychain Services on macOS, Credential Manager on
+/// Windows and the Secret Service on Linux. Each Soulseek username is
 /// one entry under the service `org.soulseek-rs.Seek`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct KeychainStore;

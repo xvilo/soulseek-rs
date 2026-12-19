@@ -1,6 +1,9 @@
 //! Starts Seek: takes the single-instance lock, starts the engine (or the
 //! demo with `--demo`), and opens the window.
 
+// Without this, Windows opens a console window next to the app.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::sync::Arc;
 
 use gpui::{
