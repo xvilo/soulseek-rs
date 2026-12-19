@@ -23,6 +23,7 @@ const TRACE_SAMPLES: usize = 60;
 const TRACE_HEIGHT: f32 = 14.0;
 const TRACE_WIDTH: f32 = 140.0;
 const NARROW_TRACE_WIDTH: f32 = 96.0;
+const LINE_WIDTH: f32 = 1.5;
 /// Below this window width the deck leaves out the share count and draws
 /// narrower traces, so the speeds and the transfer keep their room.
 const WIDE: f32 = 1100.0;
@@ -160,7 +161,7 @@ fn speed(
         .child(trace(samples, color, selector, wide))
 }
 
-/// The last minute as a filled sparkline, scaled to its own peak. It is
+/// The last minute as a line over a faint fill. It is
 /// drawn once per frame from the samples, so nothing in it animates.
 fn trace(samples: &[u64], color: Hsla, selector: &'static str, wide: bool) -> impl IntoElement {
     let heights = sparkline(samples, TRACE_SAMPLES);
@@ -185,19 +186,24 @@ fn trace(samples: &[u64], color: Hsla, selector: &'static str, wide: bool) -> im
 
 #[allow(clippy::cast_precision_loss, reason = "at most sixty points")]
 fn paint_sparkline(heights: &[f32], bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    if heights.len() < 2 {
-        return;
-    }
+    // Until two samples exist there is no line to draw, so a short history
+    // shows as level at its only value, or idle.
+    let level = [heights.first().copied().unwrap_or(0.0); 2];
+    let heights = if heights.len() < 2 {
+        &level[..]
+    } else {
+        heights
+    };
     let step = bounds.size.width / (heights.len() - 1) as f32;
-    // A hairline stays visible when the speed is zero.
-    let line_room = bounds.size.height - px(1.0);
+    // Keeps the whole line inside the box, so it stays visible at zero.
+    let line_room = bounds.size.height - px(LINE_WIDTH);
     let points: Vec<_> = heights
         .iter()
         .enumerate()
         .map(|(index, height)| {
             point(
                 bounds.left() + step * index as f32,
-                bounds.bottom() - px(0.5) - line_room * *height,
+                bounds.bottom() - px(LINE_WIDTH / 2.0) - line_room * *height,
             )
         })
         .collect();
@@ -210,10 +216,10 @@ fn paint_sparkline(heights: &[f32], bounds: Bounds<Pixels>, color: Hsla, window:
     area.line_to(point(bounds.right(), bounds.bottom()));
     area.close();
     if let Ok(path) = area.build() {
-        window.paint_path(path, color.opacity(0.3));
+        window.paint_path(path, color.opacity(0.18));
     }
 
-    let mut line = PathBuilder::stroke(px(1.0));
+    let mut line = PathBuilder::stroke(px(LINE_WIDTH));
     line.move_to(points[0]);
     for &corner in &points[1..] {
         line.line_to(corner);
