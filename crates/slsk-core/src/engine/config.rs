@@ -50,7 +50,8 @@ pub struct EngineConfig {
     /// How long a download waits before asking the uploader again after a
     /// failed attempt.
     pub transfer_retry_delay: Duration,
-    /// Failed attempts in a row before a download is marked failed.
+    /// Failed attempts in a row, none of them receiving any data, before a
+    /// download is marked failed.
     pub max_transfer_retries: u32,
     /// Changes to the download list are written to disk at most this often.
     pub transfer_save_delay: Duration,
