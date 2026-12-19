@@ -16,11 +16,13 @@ use gpui_kit_assets::AllAssets;
 use slsk_config::credentials::{CredentialStore, KeychainStore, MemoryStore};
 use slsk_config::instance::{InstanceLock, LockError};
 use slsk_config::paths::Paths;
+use slsk_config::settings::Settings;
 use slsk_core::Client;
 use slsk_gui::app::{SeekApp, Startup};
 use slsk_gui::components::button::{Variant, button};
 use slsk_gui::demo;
 use slsk_gui::theme::SeekTheme;
+use slsk_update::Updater;
 
 const ENGINE_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -56,6 +58,9 @@ fn main() {
         let (client, events) = Client::start(paths.clone());
         (client, events, Arc::new(KeychainStore))
     };
+    let updater = (!demo_mode && Settings::load(&paths).settings.updates.check_on_start)
+        .then(|| Updater::for_running_app(slsk_update::asset::Variant::Gui))
+        .flatten();
     let engine = client.clone();
     let startup = Startup {
         client,
@@ -92,6 +97,9 @@ fn main() {
             };
             let opened = cx.open_window(options, |window, cx| {
                 let app = SeekApp::new_entity(startup, window, cx);
+                if let Some(updater) = updater {
+                    app.update(cx, |app, cx| app.check_for_update(updater, cx));
+                }
                 cx.new(|cx| Root::new(app, window, cx))
             });
             cx.spawn(async move |_| {
