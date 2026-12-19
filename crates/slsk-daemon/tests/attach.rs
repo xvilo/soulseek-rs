@@ -294,17 +294,15 @@ async fn front_ends_cannot_stop_the_daemon_or_borrow_search_ids() {
         "not json".to_owned(),
     ] {
         socket.send(Message::Text(command.into())).await.unwrap();
-        let reply = next_message(&mut socket).await;
-        assert!(
-            matches!(
-                reply,
-                ServerMessage::Event(Event::Notice {
-                    level: NoticeLevel::Warning,
-                    ..
-                })
-            ),
-            "{reply:?}"
-        );
+        // Engine events such as the share scan can arrive before the reply.
+        let reply = loop {
+            match next_message(&mut socket).await {
+                ServerMessage::Event(Event::Notice { level, text }) => break (level, text),
+                ServerMessage::Event(_) => {}
+                other @ ServerMessage::Hello { .. } => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(reply.0, NoticeLevel::Warning, "{}", reply.1);
     }
     setup
         .server
