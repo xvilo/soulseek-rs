@@ -210,6 +210,9 @@ pub struct SeekApp {
     /// Each keychain read can show a macOS prompt, so it is read once per
     /// username rather than on every settings change.
     keychain_read_for: Option<String>,
+    /// The password of the login under way and whether to remember it. It
+    /// is stored only once the server accepts it, so a typo is never kept.
+    pending_login: Option<(String, bool)>,
     pub state: AppState,
     pub library: ThemeLibrary,
     pub theme: SeekTheme,
@@ -242,6 +245,7 @@ impl SeekApp {
             client: startup.client,
             credentials: startup.credentials,
             keychain_read_for: None,
+            pending_login: None,
             state: AppState::default(),
             library,
             theme,
@@ -343,8 +347,9 @@ impl SeekApp {
                 self.fill_saved_password(&settings.account.username, window, cx);
                 self.refresh_theme(cx);
             }
-            Event::Connection(ConnectionState::LoggedIn { .. }) if !was_logged_in => {
+            Event::Connection(ConnectionState::LoggedIn { username, .. }) if !was_logged_in => {
                 self.ui.has_logged_in = true;
+                self.remember_login(username);
             }
             Event::PrivateMessage { username, .. } => {
                 if self.ui.section == Section::Chat
@@ -454,16 +459,7 @@ impl SeekApp {
         if username.is_empty() || password.is_empty() {
             return;
         }
-        // A remembered password is a convenience; failing to store it must
-        // not stop the login, so keychain errors are only reported.
-        let stored = if self.ui.remember_password {
-            self.credentials.set_password(&username, &password)
-        } else {
-            self.credentials.delete_password(&username)
-        };
-        if let Err(error) = stored {
-            self.notice(NoticeLevel::Warning, error.to_string());
-        }
+        self.pending_login = Some((password.clone(), self.ui.remember_password));
         if self.settings().account.username != username {
             let name = username.clone();
             self.update_settings(|settings| settings.account.username = name, window, cx);
@@ -471,6 +467,22 @@ impl SeekApp {
         self.state.logged_in_elsewhere = false;
         self.client.send(Command::Connect { username, password });
         cx.notify();
+    }
+
+    /// A remembered password is a convenience; failing to store it must not
+    /// stop the login, so keychain errors are only reported.
+    fn remember_login(&mut self, username: &str) {
+        let Some((password, remember)) = self.pending_login.take() else {
+            return;
+        };
+        let stored = if remember {
+            self.credentials.set_password(username, &password)
+        } else {
+            self.credentials.delete_password(username)
+        };
+        if let Err(error) = stored {
+            self.notice(NoticeLevel::Warning, error.to_string());
+        }
     }
 
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {
