@@ -189,7 +189,8 @@ impl AppState {
     /// way it does for a local engine.
     ///
     /// Unread counts belong to this front-end too: a count grows only by
-    /// the incoming lines after the last one it already had.
+    /// the incoming lines after the last one it already had, and a room or
+    /// chat it didn't have starts at zero.
     fn replace_shared(&mut self, other: &AppState) {
         let mut rooms = other.rooms.clone();
         for (name, room) in &mut rooms {
@@ -199,9 +200,9 @@ impl AppState {
         }
         let mut private_chats = other.private_chats.clone();
         for (username, chat) in &mut private_chats {
-            let own = self.private_chats.get(username);
-            chat.unread = own.map_or(0, |own| own.unread)
-                + unread_after(&chat.messages, own.and_then(|own| own.messages.back()));
+            chat.unread = self.private_chats.get(username).map_or(0, |own| {
+                own.unread + unread_after(&chat.messages, own.messages.back())
+            });
         }
         let searches = std::mem::take(&mut self.searches);
         let browses = std::mem::take(&mut self.browses);
@@ -637,7 +638,7 @@ mod tests {
             "only incoming lines count"
         );
         assert_eq!(state.private_chats["bob"].messages.len(), 4);
-        assert_eq!(state.private_chats["new"].unread, 1);
+        assert_eq!(state.private_chats["new"].unread, 0);
         assert_eq!(state.rooms["jazz"].unread, 2);
     }
 

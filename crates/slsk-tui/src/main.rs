@@ -72,6 +72,7 @@ fn main() -> ExitCode {
         events,
         lock: _lock,
         remote,
+        ..
     } = session;
     // Attached to a daemon, the password belongs to the daemon's machine.
     let credentials: Arc<dyn CredentialStore> = if remote.is_some() {

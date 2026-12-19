@@ -62,29 +62,19 @@ pub struct Session {
     pub lock: Option<InstanceLock>,
     /// The daemon's URL when attached to one.
     pub remote: Option<String>,
+    /// Attached to the daemon `daemon.json` named, on this machine.
+    pub found_locally: bool,
 }
 
 impl Session {
-    /// True when attached to a daemon on another machine, whose download
-    /// and share folders this machine can't open or pick.
+    /// True when attached with `--remote`, where the daemon's download and
+    /// share folders may be on another machine even behind a loopback
+    /// address (an SSH tunnel, a container port). A daemon found through
+    /// `daemon.json` shares this machine's folders.
     #[must_use]
     pub fn paths_are_elsewhere(&self) -> bool {
-        self.remote
-            .as_deref()
-            .is_some_and(|url| !is_loopback_url(url))
+        self.remote.is_some() && !self.found_locally
     }
-}
-
-fn is_loopback_url(url: &str) -> bool {
-    let Ok(uri) = url.parse::<tokio_tungstenite::tungstenite::http::Uri>() else {
-        return false;
-    };
-    let Some(host) = uri.host() else { return false };
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    host.eq_ignore_ascii_case("localhost")
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
 }
 
 #[derive(Debug, Error)]
@@ -104,7 +94,7 @@ pub fn start_or_attach(
     target: Option<RemoteTarget>,
 ) -> Result<Session, AttachError> {
     if let Some(target) = target {
-        return attach(target.url, target.token.as_deref());
+        return attach(target.url, target.token.as_deref(), false);
     }
     match InstanceLock::acquire(paths) {
         Ok(lock) => {
@@ -114,6 +104,7 @@ pub fn start_or_attach(
                 events,
                 lock: Some(lock),
                 remote: None,
+                found_locally: false,
             })
         }
         Err(LockError::AlreadyRunning) => {
@@ -121,19 +112,20 @@ pub fn start_or_attach(
             // daemon.json can outlive a daemon that crashed while another
             // app took the folder; then the attempt fails and the app is
             // simply already running.
-            attach(daemon.url, Some(&daemon.token)).map_err(|_| AttachError::AlreadyRunning)
+            attach(daemon.url, Some(&daemon.token), true).map_err(|_| AttachError::AlreadyRunning)
         }
         Err(LockError::Io(err)) => Err(AttachError::Lock(err)),
     }
 }
 
-fn attach(url: String, token: Option<&str>) -> Result<Session, AttachError> {
+fn attach(url: String, token: Option<&str>, found_locally: bool) -> Result<Session, AttachError> {
     match Client::connect_remote(&url, token) {
         Ok((client, events)) => Ok(Session {
             client,
             events,
             lock: None,
             remote: Some(url),
+            found_locally,
         }),
         Err(error) => Err(AttachError::Remote { url, error }),
     }
@@ -142,24 +134,6 @@ fn attach(url: String, token: Option<&str>) -> Result<Session, AttachError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_daemon_on_loopback_shares_this_machines_folders() {
-        for url in [
-            "ws://127.0.0.1:2280/api/ws",
-            "ws://localhost:2280/api/ws",
-            "ws://[::1]:2280/api/ws",
-        ] {
-            assert!(is_loopback_url(url), "{url}");
-        }
-        for url in [
-            "wss://seek.example.com/api/ws",
-            "ws://192.168.1.20:8080/api/ws",
-            "nonsense",
-        ] {
-            assert!(!is_loopback_url(url), "{url}");
-        }
-    }
 
     fn parse(args: &[&str], env: Option<&str>) -> Result<Option<RemoteTarget>, String> {
         RemoteTarget::from_args(
