@@ -24,6 +24,13 @@ function matches(filter: Filter, state: TransferState): boolean {
   }
 }
 
+function emptyMessage(direction: Direction, filter: Filter): [string, string] {
+  if (filter !== "All") return ["No transfers in this list", "Choose All to see every transfer."];
+  return direction === "Download"
+    ? ["Nothing downloading", "Download a file or folder from search results or a user's shares and it shows up here."]
+    : ["Nobody is downloading from you", "When other users download from your shares, their transfers show up here."];
+}
+
 function speedOf(transfer: Transfer): number {
   return transfer.state.type === "InProgress" ? transfer.state.data.bytes_per_sec : 0;
 }
@@ -119,12 +126,8 @@ export function TransfersScreen() {
       </div>
       {shown.length === 0 ? (
         <div className="empty-state">
-          <h2>{direction === "Download" ? "Nothing downloading" : "Nobody is downloading from you"}</h2>
-          <p>
-            {direction === "Download"
-              ? "Downloads you start from Search or Browse show up here."
-              : "Files other users take from your shares show up here."}
-          </p>
+          <h2>{emptyMessage(direction, filter)[0]}</h2>
+          <p>{emptyMessage(direction, filter)[1]}</p>
         </div>
       ) : (
         <div className="transfers">

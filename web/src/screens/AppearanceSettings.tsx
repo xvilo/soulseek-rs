@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import type { Appearance as AppearanceChoice } from "../api/generated/Appearance";
 import type { Settings } from "../api/types";
 import { AppearanceContext, useSocket } from "../store";
@@ -45,8 +45,16 @@ export function AppearanceSettings({ settings }: { settings: Settings }) {
   const [accentText, setAccentText] = useState(appearance.accent ?? "");
   const [scale, setScale] = useState(appearance.font_scale);
   const [customFont, setCustomFont] = useState(typeof appearance.font === "object" ? appearance.font.custom : "");
-  const save = (next: Partial<AppearanceChoice>) =>
-    socket.send({ type: "UpdateSettings", data: { ...settings, appearance: { ...appearance, ...next } } });
+  // Changes made before seekd echoes the last one build on each other, so a
+  // quick second click doesn't send the first option's old value.
+  const pending = useRef(appearance);
+  const save = (next: Partial<AppearanceChoice>) => {
+    pending.current = { ...pending.current, ...next };
+    socket.send({ type: "UpdateSettings", data: { ...settings, appearance: pending.current } });
+  };
+  const saveScale = () => {
+    if (scale !== pending.current.font_scale) save({ font_scale: scale });
+  };
   const fontKind = typeof appearance.font === "object" ? "custom" : appearance.font;
 
   return (
@@ -183,9 +191,11 @@ export function AppearanceSettings({ settings }: { settings: Settings }) {
             value={scale}
             onChange={(event) => setScale(Number(event.target.value))}
             // Saved when the slider is let go, not on every step of a drag.
-            onPointerUp={() => save({ font_scale: scale })}
+            onPointerUp={saveScale}
+            onPointerCancel={saveScale}
+            onBlur={saveScale}
             onKeyUp={(event) => {
-              if (SLIDER_KEYS.has(event.key)) save({ font_scale: scale });
+              if (SLIDER_KEYS.has(event.key)) saveScale();
             }}
           />
           <span className="large">A</span>

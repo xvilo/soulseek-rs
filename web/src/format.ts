@@ -53,8 +53,9 @@ export function folderOf(path: string): string {
 }
 
 export function extensionOf(path: string): string {
-  const dot = path.lastIndexOf(".");
-  return dot < 0 ? "" : path.slice(dot + 1).toLowerCase();
+  const name = fileName(path);
+  const dot = name.lastIndexOf(".");
+  return dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
 }
 
 export type QualityTier = "lossless" | "high" | "low" | "unknown";

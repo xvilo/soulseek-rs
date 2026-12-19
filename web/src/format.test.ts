@@ -26,6 +26,7 @@ describe("quality chips", () => {
     [file("a.mp3", lossy(128, false)), "MP3 128"],
     [file("noext", lossy(128, false)), "128"],
     [file("a.ogg", {}), "OGG"],
+    [file("Music\\Album Vol.2\\cover", lossy(128, false)), "128"],
   ])("%o reads %s", (input, label) => {
     expect(qualityChip(input)).toBe(label);
   });

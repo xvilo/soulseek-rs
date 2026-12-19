@@ -15,7 +15,9 @@ function parseRooms(text: string): string[] {
     .filter(Boolean);
 }
 
-function Editor({ initial }: { initial: Settings }) {
+/** Edits everything but the appearance, which its own page saves as it
+ * changes; a save keeps whatever appearance is current. */
+function Editor({ initial, current, hidden }: { initial: Settings; current: Settings; hidden: boolean }) {
   const socket = useSocket();
   const [draft, setDraft] = useState<Settings>(initial);
   const [roomsText, setRoomsText] = useState(initial.chat.auto_join_rooms.join("\n"));
@@ -25,10 +27,11 @@ function Editor({ initial }: { initial: Settings }) {
 
   return (
     <form
+      hidden={hidden}
       className="settings"
       onSubmit={(event) => {
         event.preventDefault();
-        socket.send({ type: "UpdateSettings", data: draft });
+        socket.send({ type: "UpdateSettings", data: { ...draft, appearance: current.appearance } });
       }}
     >
       <fieldset>
@@ -198,10 +201,19 @@ export function SettingsScreen({ onForgetToken }: { onForgetToken: () => void })
         <button onClick={() => socket.send({ type: "Disconnect" })}>Log out of Soulseek</button>
         <button onClick={onForgetToken}>Disconnect from seekd</button>
       </div>
-      {state.settings && page === "appearance" ? (
-        <AppearanceSettings settings={state.settings} />
-      ) : state.settings ? (
-        <Editor key={JSON.stringify(state.settings)} initial={state.settings} />
+      {state.settings ? (
+        <>
+          {page === "appearance" && (
+            <AppearanceSettings key={JSON.stringify(state.settings.appearance)} settings={state.settings} />
+          )}
+          {/* Stays mounted on the Appearance page so an unsaved draft survives. */}
+          <Editor
+            key={JSON.stringify({ ...state.settings, appearance: null })}
+            initial={state.settings}
+            current={state.settings}
+            hidden={page !== "general"}
+          />
+        </>
       ) : (
         <p className="empty">Waiting for settings…</p>
       )}
