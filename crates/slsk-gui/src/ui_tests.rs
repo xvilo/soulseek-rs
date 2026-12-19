@@ -822,3 +822,25 @@ fn browsed_files_keep_their_columns_beside_long_names(cx: &mut TestAppContext) {
     assert_eq!(short.left(), long.left());
     assert_eq!(long.size.width, px(80.0));
 }
+
+#[gpui::test]
+fn the_transfers_toolbar_fits_the_narrowest_window(cx: &mut TestAppContext) {
+    use crate::app::Section;
+    use slsk_core::api::TransferState;
+    let mut h = open(cx);
+    h.cx.simulate_resize(gpui::size(px(900.0), px(560.0)));
+    h.send(logged_in());
+    h.send(download(
+        1,
+        "Music\\A\\01 - Intro.flac",
+        TransferState::InProgress {
+            bytes_per_sec: 1_000_000,
+        },
+    ));
+    h.app
+        .update(h.cx, |app, cx| app.select_section(Section::Transfers, cx));
+    for selector in ["clear-finished", "transfer-actions-1"] {
+        let right = h.bounds(selector).right();
+        assert!(right <= px(900.0), "{selector} ends at {right:?}");
+    }
+}

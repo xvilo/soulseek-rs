@@ -11,12 +11,6 @@ pub struct TransferGroup {
     pub bytes_per_sec: u64,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct TotalSpeeds {
-    pub download: u64,
-    pub upload: u64,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
     Normal,
@@ -104,18 +98,6 @@ pub fn groups(
         group.bytes_per_sec += speed_of(&transfer.state);
     }
     by_user.into_values().collect()
-}
-
-pub fn total_speeds(transfers: &BTreeMap<TransferId, Transfer>) -> TotalSpeeds {
-    let mut totals = TotalSpeeds::default();
-    for transfer in transfers.values() {
-        let speed = speed_of(&transfer.state);
-        match transfer.direction {
-            Direction::Download => totals.download += speed,
-            Direction::Upload => totals.upload += speed,
-        }
-    }
-    totals
 }
 
 /// The running transfer the deck names: the fastest one, plus how many
@@ -284,38 +266,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn total_speeds_add_up_active_transfers() {
-        let transfers = map(vec![
-            transfer(
-                1,
-                "a",
-                Direction::Download,
-                TransferState::InProgress { bytes_per_sec: 5 },
-            ),
-            transfer(
-                2,
-                "b",
-                Direction::Download,
-                TransferState::InProgress { bytes_per_sec: 7 },
-            ),
-            transfer(
-                3,
-                "c",
-                Direction::Upload,
-                TransferState::InProgress { bytes_per_sec: 3 },
-            ),
-            transfer(4, "d", Direction::Upload, TransferState::Paused),
-        ]);
-        assert_eq!(
-            total_speeds(&transfers),
-            TotalSpeeds {
-                download: 12,
-                upload: 3
-            }
-        );
     }
 
     #[test]
