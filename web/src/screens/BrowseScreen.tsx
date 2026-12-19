@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { SharedFolder } from "../api/types";
-import { formatBitrate, formatDuration, formatSize } from "../format";
+import { QualityChip } from "../components/QualityChip";
+import { formatDuration, formatSize } from "../format";
 import { useSeek, useSocket } from "../store";
 
 function Listing({ username, folders }: { username: string; folders: SharedFolder[] }) {
@@ -47,7 +48,9 @@ function Listing({ username, folders }: { username: string; folders: SharedFolde
                   <tr key={file.name}>
                     <td className="file">{file.name}</td>
                     <td className="num">{formatSize(file.size)}</td>
-                    <td className="num">{formatBitrate(file.attributes)}</td>
+                    <td>
+                      <QualityChip file={{ path: file.name, size: file.size, attributes: file.attributes }} />
+                    </td>
                     <td className="num">{formatDuration(file.attributes.duration_secs)}</td>
                     <td className="actions">
                       <button

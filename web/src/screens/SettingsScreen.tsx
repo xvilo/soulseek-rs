@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Settings } from "../api/types";
 import { useSeek, useSocket } from "../store";
+import { AppearanceSettings } from "./AppearanceSettings";
 
 function optionalNumber(text: string): number | null {
   const value = Number.parseInt(text, 10);
@@ -179,16 +180,27 @@ function Editor({ initial }: { initial: Settings }) {
 export function SettingsScreen({ onForgetToken }: { onForgetToken: () => void }) {
   const socket = useSocket();
   const { state } = useSeek();
+  const [page, setPage] = useState<"general" | "appearance">("general");
   return (
     <section className="screen scroll">
       <div className="toolbar">
+        <div className="segmented">
+          <button type="button" className={page === "general" ? "active" : ""} onClick={() => setPage("general")}>
+            General
+          </button>
+          <button type="button" className={page === "appearance" ? "active" : ""} onClick={() => setPage("appearance")}>
+            Appearance
+          </button>
+        </div>
         <span className="grow muted">
           {state.connection.type === "LoggedIn" ? `Logged in as ${state.connection.data.username}` : ""}
         </span>
         <button onClick={() => socket.send({ type: "Disconnect" })}>Log out of Soulseek</button>
         <button onClick={onForgetToken}>Disconnect from seekd</button>
       </div>
-      {state.settings ? (
+      {state.settings && page === "appearance" ? (
+        <AppearanceSettings settings={state.settings} />
+      ) : state.settings ? (
         <Editor key={JSON.stringify(state.settings)} initial={state.settings} />
       ) : (
         <p className="empty">Waiting for settings…</p>

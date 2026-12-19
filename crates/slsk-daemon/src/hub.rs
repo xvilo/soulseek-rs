@@ -52,6 +52,18 @@ impl Hub {
         })
     }
 
+    /// The appearance settings in force, or the defaults before the engine
+    /// has sent its settings.
+    pub fn appearance(&self) -> slsk_config::settings::Appearance {
+        self.inner()
+            .state
+            .settings
+            .as_ref()
+            .map_or_else(slsk_config::settings::Appearance::default, |settings| {
+                settings.appearance.clone()
+            })
+    }
+
     pub fn client(&self) -> &Client {
         &self.client
     }

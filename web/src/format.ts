@@ -1,15 +1,30 @@
-import type { ConnectionState, FileAttributes, PortStatus, TransferState } from "./api/types";
+import type { ConnectionState, FileAttributes, PortStatus, RemoteFile, TransferState } from "./api/types";
 
-const UNITS = ["B", "KB", "MB", "GB", "TB"];
+// The same words and units as the desktop app (crates/slsk-gui/src/model).
+
+const UNITS = ["KB", "MB", "GB", "TB"];
 
 export function formatSize(bytes: number): string {
-  let value = bytes;
+  if (bytes < 1024) return `${bytes} B`;
+  let value = bytes / 1024;
   let unit = 0;
   while (value >= 1024 && unit < UNITS.length - 1) {
     value /= 1024;
     unit += 1;
   }
-  return `${value >= 10 || unit === 0 ? value.toFixed(0) : value.toFixed(1)} ${UNITS[unit]}`;
+  return `${value.toFixed(1)} ${UNITS[unit]}`;
+}
+
+/** "19.3 of 36.2 MB": both amounts in the unit of the total. */
+export function formatSizeOf(done: number, total: number): string {
+  if (total < 1024) return `${done} of ${total} B`;
+  let divisor = 1024;
+  let unit = 0;
+  while (total / divisor >= 1024 && unit < UNITS.length - 1) {
+    divisor *= 1024;
+    unit += 1;
+  }
+  return `${(done / divisor).toFixed(1)} of ${(total / divisor).toFixed(1)} ${UNITS[unit]}`;
 }
 
 export function formatSpeed(bytesPerSec: number): string {
@@ -18,20 +33,14 @@ export function formatSpeed(bytesPerSec: number): string {
 
 export function formatDuration(seconds: number | null): string {
   if (seconds === null) return "";
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
-export function formatBitrate(attributes: FileAttributes): string {
-  if (attributes.bitrate !== null) return `${attributes.bitrate}${attributes.vbr ? " vbr" : ""}`;
-  if (attributes.bit_depth !== null && attributes.sample_rate !== null) {
-    return `${attributes.bit_depth}/${attributes.sample_rate / 1000}`;
-  }
-  return "";
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const secs = String(seconds % 60).padStart(2, "0");
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
 }
 
 export function formatTime(millis: number): string {
-  return new Date(millis).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return new Date(millis).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
 export function fileName(path: string): string {
@@ -43,6 +52,64 @@ export function folderOf(path: string): string {
   return cut < 0 ? "" : path.slice(0, cut);
 }
 
+export function extensionOf(path: string): string {
+  const dot = path.lastIndexOf(".");
+  return dot < 0 ? "" : path.slice(dot + 1).toLowerCase();
+}
+
+export type QualityTier = "lossless" | "high" | "low" | "unknown";
+
+const LOSSLESS = ["flac", "alac", "ape", "wav", "aiff", "aif", "wv"];
+
+/** Mirrors `RemoteFile::quality_tier` in slsk-core. */
+export function qualityTier(file: RemoteFile): QualityTier {
+  const attributes = file.attributes;
+  if (
+    LOSSLESS.includes(extensionOf(file.path)) ||
+    attributes.bit_depth !== null ||
+    (attributes.bitrate === null && attributes.sample_rate !== null)
+  ) {
+    return "lossless";
+  }
+  if (attributes.bitrate === null) return "unknown";
+  // V0 averages about 245 kbps, so it counts with 256 and 320.
+  return attributes.bitrate >= 220 ? "high" : "low";
+}
+
+/** The format, then bit depth and sample rate or the bitrate. */
+export function qualityChip(file: RemoteFile): string {
+  const extension = extensionOf(file.path).toUpperCase();
+  const attributes = file.attributes;
+  let detail: string | null = null;
+  switch (qualityTier(file)) {
+    case "lossless":
+      if (attributes.sample_rate !== null) {
+        const rate = attributes.sample_rate / 1000;
+        detail = attributes.bit_depth !== null ? `${attributes.bit_depth}/${rate}` : `${rate}`;
+      }
+      break;
+    case "high":
+    case "low": {
+      const bitrate = attributes.bitrate ?? 0;
+      if (attributes.vbr === true) detail = bitrate >= 220 ? "V0" : bitrate >= 170 ? "V2" : `VBR ${bitrate}`;
+      else detail = String(bitrate);
+      break;
+    }
+    case "unknown":
+      break;
+  }
+  if (detail === null) return extension;
+  return extension ? `${extension} ${detail}` : detail;
+}
+
+/** Lossless files rarely report a bitrate; theirs is estimated for sorting. */
+export function effectiveBitrate(attributes: FileAttributes): number {
+  if (attributes.bitrate !== null) return attributes.bitrate;
+  return ((attributes.sample_rate ?? 0) * (attributes.bit_depth ?? 16) * 2) / 1000;
+}
+
+export type Tone = "normal" | "active" | "success" | "warning" | "danger";
+
 export function connectionText(connection: ConnectionState): string {
   switch (connection.type) {
     case "Disconnected":
@@ -52,7 +119,19 @@ export function connectionText(connection: ConnectionState): string {
     case "LoggedIn":
       return `Online as ${connection.data.username}`;
     case "Reconnecting":
-      return `Reconnecting in ${connection.data.retry_in_secs}s: ${connection.data.reason}`;
+      return `Reconnecting in ${connection.data.retry_in_secs} s: ${connection.data.reason}`;
+  }
+}
+
+export function connectionTone(connection: ConnectionState): Tone {
+  switch (connection.type) {
+    case "Disconnected":
+      return connection.data.reason ? "danger" : "normal";
+    case "Connecting":
+    case "Reconnecting":
+      return "warning";
+    case "LoggedIn":
+      return "success";
   }
 }
 
@@ -61,11 +140,11 @@ export function portText(port: PortStatus): string {
     case "Unknown":
       return "Port: checking";
     case "Mapped":
-      return `Port ${port.data.external_port} forwarded`;
+      return `Port ${port.data.external_port} open`;
     case "Unmapped":
-      return "Port listening, not forwarded";
+      return "Port not confirmed";
     case "Failed":
-      return `Port failed: ${port.data.reason}`;
+      return `Port closed: ${port.data.reason}`;
   }
 }
 
@@ -80,8 +159,24 @@ export function transferStateText(state: TransferState): string {
     case "Paused":
       return "Paused";
     case "Completed":
-      return "Done";
+      return "Finished";
     case "Failed":
       return `Failed: ${state.data.reason}`;
+  }
+}
+
+export function transferTone(state: TransferState): Tone {
+  switch (state.type) {
+    case "Queued":
+      return "warning";
+    case "Connecting":
+    case "Paused":
+      return "normal";
+    case "InProgress":
+      return "active";
+    case "Completed":
+      return "success";
+    case "Failed":
+      return "danger";
   }
 }

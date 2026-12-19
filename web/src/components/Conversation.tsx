@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChatLine } from "../api/types";
 import { formatTime } from "../format";
+import { useAppearanceColors } from "../store";
+import { nameColor } from "../theme";
 
 export function Conversation({
   messages,
@@ -12,6 +14,7 @@ export function Conversation({
   onSend: (text: string) => void;
 }) {
   const [text, setText] = useState("");
+  const colors = useAppearanceColors();
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -25,7 +28,9 @@ export function Conversation({
         {messages.map((line, index) => (
           <div key={index} className={`message${line.incoming ? "" : " own"}`}>
             <span className="time">{formatTime(line.time)}</span>
-            <span className="author">{line.username}</span>
+            <span className="author" style={{ color: nameColor(line.username, colors) }}>
+              {line.username}
+            </span>
             <span className="text">{line.text}</span>
           </div>
         ))}

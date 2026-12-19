@@ -108,7 +108,7 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
     let engine = tokio::spawn(hub.clone().run(events));
     tokio::spawn(prepare_engine(hub.clone(), options.clone(), credentials));
 
-    let router = http::router(hub.clone(), &token);
+    let router = http::router(hub.clone(), &token, paths.themes_dir());
     let mut closing = hub.closing();
     let server = tokio::spawn(async move {
         let shutdown = async move {

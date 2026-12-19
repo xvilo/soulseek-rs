@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import type { AppState } from "../api/types";
 import { BrowseScreen } from "../screens/BrowseScreen";
 import { ChatScreen } from "../screens/ChatScreen";
 import { LoginScreen } from "../screens/LoginScreen";
@@ -8,32 +7,19 @@ import { SearchScreen } from "../screens/SearchScreen";
 import { SettingsScreen } from "../screens/SettingsScreen";
 import { TransfersScreen } from "../screens/TransfersScreen";
 import { UsersScreen } from "../screens/UsersScreen";
-import { NavigationContext, type Navigation, type Section, useSeek } from "../store";
-import { StatusBar } from "./StatusBar";
+import { AppearanceContext, NavigationContext, type Navigation, type Section, useSeek, useSocket } from "../store";
+import { useAppearance } from "../theme";
+import { Deck } from "./Deck";
 import { Toasts } from "./Toasts";
-
-const SECTIONS: { id: Section; label: string }[] = [
-  { id: "search", label: "Search" },
-  { id: "transfers", label: "Transfers" },
-  { id: "rooms", label: "Rooms" },
-  { id: "chat", label: "Messages" },
-  { id: "browse", label: "Browse" },
-  { id: "users", label: "Users" },
-  { id: "settings", label: "Settings" },
-];
-
-function badge(state: AppState, section: Section): number {
-  if (section === "rooms") return Object.values(state.rooms).reduce((sum, room) => sum + (room?.unread ?? 0), 0);
-  if (section === "chat") return Object.values(state.private_chats).reduce((sum, chat) => sum + (chat?.unread ?? 0), 0);
-  if (section === "transfers")
-    return Object.values(state.transfers).filter((t) => t?.state.type === "InProgress").length;
-  return 0;
-}
+import { TopBar } from "./TopBar";
 
 export function Shell({ onForgetToken }: { onForgetToken: () => void }) {
   const { state, link } = useSeek();
+  const socket = useSocket();
+  const appearance = useAppearance(socket, state.settings);
   const [section, setSection] = useState<Section>("search");
   const [chatWith, setChatWith] = useState<string | null>(null);
+  const [selectedSearch, selectSearch] = useState<number | null>(null);
 
   const navigation = useMemo<Navigation>(
     () => ({
@@ -43,8 +29,10 @@ export function Shell({ onForgetToken }: { onForgetToken: () => void }) {
         setSection(next);
         if (user !== undefined) setChatWith(user);
       },
+      selectedSearch,
+      selectSearch,
     }),
-    [section, chatWith],
+    [section, chatWith, selectedSearch],
   );
 
   if (link === "connecting") {
@@ -72,26 +60,10 @@ export function Shell({ onForgetToken }: { onForgetToken: () => void }) {
   }
 
   return (
-    <NavigationContext.Provider value={navigation}>
-      <div className="shell">
-        <nav className="sidebar">
-          <div className="brand">Seek</div>
-          {SECTIONS.map(({ id, label }) => {
-            const count = badge(state, id);
-            return (
-              <button
-                key={id}
-                className={`nav-item${section === id ? " active" : ""}`}
-                onClick={() => setSection(id)}
-              >
-                <span>{label}</span>
-                {count > 0 && <span className="badge">{count}</span>}
-              </button>
-            );
-          })}
-        </nav>
-        <div className="main">
-          <StatusBar />
+    <AppearanceContext.Provider value={appearance}>
+      <NavigationContext.Provider value={navigation}>
+        <div className="shell">
+          <TopBar />
           <main className="content">
             {section === "search" && <SearchScreen />}
             {section === "transfers" && <TransfersScreen />}
@@ -101,9 +73,10 @@ export function Shell({ onForgetToken }: { onForgetToken: () => void }) {
             {section === "users" && <UsersScreen />}
             {section === "settings" && <SettingsScreen onForgetToken={onForgetToken} />}
           </main>
+          <Deck />
         </div>
-      </div>
-      <Toasts />
-    </NavigationContext.Provider>
+        <Toasts />
+      </NavigationContext.Provider>
+    </AppearanceContext.Provider>
   );
 }

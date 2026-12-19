@@ -9,6 +9,7 @@ import {
   startBrowse,
   startSearch,
 } from "./reducer";
+import type { Appearance } from "../theme";
 import type { AppState, ClientMessage, Command, NoticeLevel, ServerMessage } from "./types";
 
 export const SEARCH_IDS_PER_RANGE = 2 ** 20;
@@ -170,6 +171,16 @@ export class SeekSocket {
     const delay = RECONNECT_DELAYS_MS[Math.min(this.attempt, RECONNECT_DELAYS_MS.length - 1)];
     this.attempt += 1;
     this.retryTimer = setTimeout(() => this.open(), delay);
+  }
+
+  /** The theme to draw with; `null` when seekd can't be asked. */
+  async appearance(): Promise<Appearance | null> {
+    try {
+      const response = await fetch("/api/appearance", { headers: { Authorization: `Bearer ${this.token}` } });
+      return response.ok ? ((await response.json()) as Appearance) : null;
+    } catch {
+      return null;
+    }
   }
 
   // A browser can't see why a WebSocket closed, so a failed first attempt

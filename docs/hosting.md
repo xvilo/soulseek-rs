@@ -4,7 +4,7 @@ This page covers `seekd`, which runs the Seek engine without a window: on your o
 
 ## How it fits together
 
-`seekd` starts the same engine the apps start, and serves it over a WebSocket at `/api/ws` on its HTTP port. Every attached app, including the web UI in a browser, sees the same connection, transfers, rooms, private chats and settings. Search tabs and browsed shares belong to the app that opened them. Quitting an app leaves `seekd` and its downloads running. The [architecture page](architecture.md#seekd-and-attached-apps) describes the protocol.
+`seekd` starts the same engine the apps start, and serves it over a WebSocket at `/api/ws` on its HTTP port. Every attached app, including the web UI in a browser, sees the same connection, transfers, rooms, private chats and settings. Search tabs and browsed shares belong to the app that opened them. Quitting an app leaves `seekd` and its downloads running. The [architecture page](architecture.md#seekd-and-attached-apps) describes the protocol. Appearance is a setting too, so a theme picked in the web UI also changes the attached desktop app. The web UI offers the themes in `seekd`'s own themes folder.
 
 Every app has to send the **access token** `seekd` was started with. Use letters, digits, `-`, `_` and `.` only, since the browser sends it in a header that allows nothing else; `openssl rand -hex 24` makes a good one. Anyone with it can do anything the account can, so treat it like a password, and put `seekd` behind TLS (an ingress, or a reverse proxy) when it's reachable from outside your network.
 

@@ -1,5 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import type { SeekSocket, Snapshot } from "./api/socket";
+import type { Appearance } from "./theme";
 
 export type Section = "search" | "transfers" | "rooms" | "chat" | "browse" | "users" | "settings";
 
@@ -7,10 +8,18 @@ export interface Navigation {
   section: Section;
   chatWith: string | null;
   go: (section: Section, chatWith?: string) => void;
+  /** The search to show after a query typed in the top bar. */
+  selectedSearch: number | null;
+  selectSearch: (id: number | null) => void;
 }
 
 export const SocketContext = createContext<SeekSocket | null>(null);
 export const NavigationContext = createContext<Navigation | null>(null);
+export const AppearanceContext = createContext<Appearance | null>(null);
+
+export function useAppearanceColors(): Appearance["colors"] | undefined {
+  return useContext(AppearanceContext)?.colors;
+}
 
 export function useSocket(): SeekSocket {
   const socket = useContext(SocketContext);

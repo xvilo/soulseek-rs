@@ -12,6 +12,9 @@ use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures_util::{SinkExt, StreamExt};
+use slsk_config::resolved::ResolvedTheme;
+use slsk_config::settings::Font;
+use slsk_config::theme::ThemeLibrary;
 use slsk_core::api::{Command, Event, NoticeLevel, SearchId};
 use slsk_core::remote::{
     ClientMessage, PROTOCOL_VERSION, ServerMessage, WEBSOCKET_PATH, search_range,
@@ -43,20 +46,78 @@ struct WebUi;
 struct AppContext {
     hub: Arc<Hub>,
     token: Arc<str>,
+    themes_dir: Arc<std::path::Path>,
 }
 
-pub fn router(hub: Arc<Hub>, token: &str) -> Router {
+pub fn router(hub: Arc<Hub>, token: &str, themes_dir: std::path::PathBuf) -> Router {
     let context = AppContext {
         hub,
         token: token.into(),
+        themes_dir: themes_dir.into(),
     };
     Router::new()
         .route(WEBSOCKET_PATH, get(websocket))
         .route("/api/auth", get(check_token))
+        .route("/api/appearance", get(appearance))
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(readyz))
         .fallback(web_ui)
         .with_state(context)
+}
+
+/// The theme the web UI draws with, resolved by the same code as the apps,
+/// so contrast, a custom accent and theme files on this machine all apply.
+async fn appearance(State(context): State<AppContext>, headers: HeaderMap) -> Response {
+    if !token_matches(offered_token(&headers).as_deref(), &context.token) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let (library, _errors) = ThemeLibrary::load(&context.themes_dir);
+    let resolved = ResolvedTheme::resolve(&library, &context.hub.appearance());
+    axum::Json(appearance_json(&library, &resolved)).into_response()
+}
+
+fn appearance_json(library: &ThemeLibrary, resolved: &ResolvedTheme) -> serde_json::Value {
+    let p = &resolved.palette;
+    let colors = [
+        ("background", p.background),
+        ("chrome", p.chrome),
+        ("surface", p.surface),
+        ("surface_hover", p.surface_hover),
+        ("border", p.border),
+        ("text", p.text),
+        ("text_muted", p.text_muted),
+        ("accent", p.accent),
+        ("accent_text", p.accent_text),
+        ("upload", p.upload),
+        ("success", p.success),
+        ("warning", p.warning),
+        ("danger", p.danger),
+        ("selection", p.selection),
+    ]
+    .into_iter()
+    .map(|(name, color)| (name.to_owned(), color.to_hex().into()))
+    .collect::<serde_json::Map<_, _>>();
+    let font = match &resolved.font {
+        Font::Bundled => serde_json::json!("bundled"),
+        Font::System => serde_json::json!("system"),
+        Font::Custom(name) => serde_json::json!({ "custom": name }),
+    };
+    serde_json::json!({
+        "themes": library
+            .themes()
+            .iter()
+            .map(|theme| serde_json::json!({ "id": theme.id, "name": theme.name }))
+            .collect::<Vec<_>>(),
+        "theme": resolved.id,
+        "colors": colors,
+        "radius": resolved.radius,
+        "unit": resolved.spacing.unit,
+        "row_height": resolved.spacing.row_height,
+        "gap": resolved.spacing.gap,
+        "font_scale": resolved.font_scale,
+        "reduce_motion": resolved.reduce_motion,
+        "font": font,
+    })
 }
 
 async fn readyz(State(context): State<AppContext>) -> Response {
@@ -470,6 +531,24 @@ mod tests {
             commands.try_recv().ok(),
             Some(Command::GetUserInfo("eve".into()))
         );
+    }
+
+    #[test]
+    fn the_appearance_carries_the_resolved_palette() {
+        use slsk_config::settings::{Appearance, Contrast};
+
+        let library = ThemeLibrary::load(std::path::Path::new("/nonexistent")).0;
+        let appearance = Appearance {
+            accent: Some(slsk_config::theme::Color::parse("#ff0000").unwrap()),
+            contrast: Contrast::High,
+            ..Appearance::default()
+        };
+        let resolved = ResolvedTheme::resolve(&library, &appearance);
+        let json = appearance_json(&library, &resolved);
+        assert_eq!(json["colors"]["accent"], "#ff0000");
+        assert_eq!(json["theme"], "dark");
+        assert_eq!(json["font"], "bundled");
+        assert!(json["themes"].as_array().unwrap().len() >= 5);
     }
 
     #[test]

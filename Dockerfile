@@ -8,6 +8,8 @@ FROM --platform=$BUILDPLATFORM node:22-alpine AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
+# The web UI bundles the desktop app's fonts rather than keeping a copy.
+COPY crates/slsk-gui/assets/fonts /src/crates/slsk-gui/assets/fonts
 COPY web/ ./
 RUN npm run build
 
