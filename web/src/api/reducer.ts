@@ -114,7 +114,9 @@ function replaceShared(state: AppState, other: AppState): AppState {
   for (const [username, chat] of Object.entries(other.private_chats)) {
     if (!chat) continue;
     const mine = state.private_chats[username];
-    const unread = mine ? mine.unread + unreadAfter(chat.messages, mine.messages[mine.messages.length - 1]) : 0;
+    let unread: number;
+    if (mine) unread = mine.unread + unreadAfter(chat.messages, mine.messages[mine.messages.length - 1]);
+    else unread = state.settings === null ? 0 : unreadAfter(chat.messages, undefined);
     privateChats[username] = { ...chat, unread };
   }
 

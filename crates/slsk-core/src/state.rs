@@ -189,8 +189,7 @@ impl AppState {
     /// way it does for a local engine.
     ///
     /// Unread counts belong to this front-end too: a count grows only by
-    /// the incoming lines after the last one it already had, and a room or
-    /// chat it didn't have starts at zero.
+    /// the incoming lines after the last one it already had.
     fn replace_shared(&mut self, other: &AppState) {
         let mut rooms = other.rooms.clone();
         for (name, room) in &mut rooms {
@@ -198,11 +197,17 @@ impl AppState {
                 own.unread + unread_after(&room.messages, own.messages.back())
             });
         }
+        // Before the first snapshot this front-end has seen nothing, and
+        // old chats shouldn't all light up. After it, a chat it doesn't have
+        // started (or was reopened) while it was away.
+        let first = self.settings.is_none();
         let mut private_chats = other.private_chats.clone();
         for (username, chat) in &mut private_chats {
-            chat.unread = self.private_chats.get(username).map_or(0, |own| {
-                own.unread + unread_after(&chat.messages, own.messages.back())
-            });
+            chat.unread = match self.private_chats.get(username) {
+                Some(own) => own.unread + unread_after(&chat.messages, own.messages.back()),
+                None if first => 0,
+                None => unread_after(&chat.messages, None),
+            };
         }
         let searches = std::mem::take(&mut self.searches);
         let browses = std::mem::take(&mut self.browses);
@@ -638,8 +643,18 @@ mod tests {
             "only incoming lines count"
         );
         assert_eq!(state.private_chats["bob"].messages.len(), 4);
-        assert_eq!(state.private_chats["new"].unread, 0);
+        assert_eq!(state.private_chats["new"].unread, 0, "the first snapshot");
         assert_eq!(state.rooms["jazz"].unread, 2);
+
+        let mut resynced = AppState {
+            settings: Some(Settings::default()),
+            ..AppState::default()
+        };
+        resynced.apply(&Event::StateReplaced(Box::new(daemon.shared())));
+        assert_eq!(
+            resynced.private_chats["new"].unread, 1,
+            "a chat that started while away"
+        );
     }
 
     #[test]
