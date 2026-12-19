@@ -460,6 +460,19 @@ fn a_server_that_never_answers_times_out_quietly() {
 }
 
 #[test]
+fn only_an_installed_update_is_worth_a_notice() {
+    assert_eq!(Outcome::UpToDate.notice(), None);
+    assert_eq!(
+        Outcome::Installed {
+            version: "0.3.0".into()
+        }
+        .notice()
+        .as_deref(),
+        Some("Seek 0.3.0 is installed and starts next time.")
+    );
+}
+
+#[test]
 fn a_local_build_never_checks() {
     assert_eq!(BuildInfo::from_values(None, None, None, None, None), None);
 }

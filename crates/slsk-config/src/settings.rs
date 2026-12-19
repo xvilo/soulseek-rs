@@ -22,6 +22,7 @@ pub struct Settings {
     pub chat: Chat,
     pub users: Users,
     pub profile: Profile,
+    pub updates: Updates,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,6 +239,22 @@ pub struct Profile {
     pub picture: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Updates {
+    /// Release builds look for a newer version on GitHub at start and
+    /// install it for the next start.
+    pub check_on_start: bool,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Self {
+            check_on_start: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadOutcome {
     pub settings: Settings,
@@ -368,6 +385,14 @@ mod tests {
         assert_eq!(outcome.settings.network.server_port, 2242);
         assert_eq!(outcome.settings.limits.upload_slots, 3);
         assert_eq!(outcome.settings.appearance.theme, "dark");
+    }
+
+    #[test]
+    fn updates_are_checked_unless_turned_off() {
+        let (_root, paths) = temp_paths();
+        assert!(Settings::load(&paths).settings.updates.check_on_start);
+        std::fs::write(paths.settings_file(), "[updates]\ncheck_on_start = false\n").unwrap();
+        assert!(!Settings::load(&paths).settings.updates.check_on_start);
     }
 
     #[test]

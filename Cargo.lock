@@ -6946,6 +6946,7 @@ dependencies = [
  "slsk-config",
  "slsk-core",
  "slsk-proto",
+ "slsk-update",
  "tempfile",
  "tokio",
 ]
@@ -6985,6 +6986,7 @@ dependencies = [
  "slsk-config",
  "slsk-core",
  "slsk-proto",
+ "slsk-update",
  "tempfile",
  "tokio",
  "unicode-width",

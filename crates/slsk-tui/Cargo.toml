@@ -11,6 +11,7 @@ repository.workspace = true
 slsk-core = { path = "../slsk-core" }
 slsk-config = { path = "../slsk-config" }
 slsk-proto = { path = "../slsk-proto" }
+slsk-update = { path = "../slsk-update" }
 ratatui.workspace = true
 crossterm.workspace = true
 unicode-width.workspace = true

@@ -48,6 +48,18 @@ pub enum Outcome {
     },
 }
 
+impl Outcome {
+    #[must_use]
+    pub fn notice(&self) -> Option<String> {
+        match self {
+            Self::UpToDate => None,
+            Self::Installed { version } => {
+                Some(format!("Seek {version} is installed and starts next time."))
+            }
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// GitHub couldn't be asked: offline, an outage, a rate limit. Not
