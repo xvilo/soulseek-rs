@@ -1,0 +1,21 @@
+{{- range $name, $volume := .Values.persistence }}
+{{- if and $volume.enabled (not $volume.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "seek.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "seek.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $volume.accessMode }}]
+  {{- with $volume.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $volume.size }}
+{{- end }}
+{{- end }}

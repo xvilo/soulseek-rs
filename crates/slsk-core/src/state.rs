@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use serde::{Deserialize, Serialize};
 use slsk_config::settings::Settings;
 use slsk_proto::types::{SharedFolder, UserStats, UserStatus};
 
@@ -16,47 +17,57 @@ use crate::api::{
 pub const MAX_CHAT_LINES: usize = 1000;
 const MAX_NOTICES: usize = 100;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SearchTab {
     pub id: SearchId,
     pub query: String,
     pub results: Vec<SearchResult>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Room {
     pub members: Vec<RoomMember>,
+    #[cfg_attr(feature = "ts", ts(as = "Vec<ChatLine>"))]
     pub messages: VecDeque<ChatLine>,
     pub unread: u32,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct PrivateChat {
+    #[cfg_attr(feature = "ts", ts(as = "Vec<ChatLine>"))]
     pub messages: VecDeque<ChatLine>,
     pub unread: u32,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", content = "data")]
 pub enum BrowseState {
     Loading,
     Loaded(Vec<SharedFolder>),
     Failed(String),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct UserPresence {
     pub status: UserStatus,
     pub privileged: bool,
     pub stats: Option<UserStats>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Notice {
     pub level: NoticeLevel,
     pub text: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct AppState {
     pub connection: ConnectionState,
     pub logged_in_elsewhere: bool,
@@ -71,6 +82,7 @@ pub struct AppState {
     pub user_infos: HashMap<String, UserInfo>,
     pub shared: Option<(u32, u32)>,
     pub settings: Option<Settings>,
+    #[cfg_attr(feature = "ts", ts(as = "Vec<Notice>"))]
     pub notices: VecDeque<Notice>,
 }
 
@@ -100,6 +112,21 @@ fn push_capped<T>(queue: &mut VecDeque<T>, item: T, cap: usize) {
         queue.pop_front();
     }
     queue.push_back(item);
+}
+
+/// Incoming lines in `lines` after the last line this front-end had. Lines
+/// are matched rather than compared by time: private lines carry the
+/// server's clock, the rest the daemon's.
+fn unread_after(lines: &VecDeque<ChatLine>, last_seen: Option<&ChatLine>) -> u32 {
+    let start = last_seen
+        .and_then(|seen| lines.iter().rposition(|line| line == seen))
+        .map_or(0, |index| index + 1);
+    let count = lines
+        .iter()
+        .skip(start)
+        .filter(|line| line.incoming)
+        .count();
+    u32::try_from(count).unwrap_or(u32::MAX)
 }
 
 impl AppState {
@@ -153,6 +180,67 @@ impl AppState {
         if let Some(room) = self.rooms.get_mut(room) {
             room.unread = 0;
         }
+    }
+
+    /// Takes everything the engine owns from `other` and keeps what this
+    /// front-end opened itself: search tabs, browses, user info and the
+    /// connection. The sender of `Event::StateReplaced` follows it with an
+    /// `Event::Connection`, so a front-end reacts to the connection the same
+    /// way it does for a local engine.
+    ///
+    /// Unread counts belong to this front-end too: a count grows only by
+    /// the incoming lines after the last one it already had.
+    fn replace_shared(&mut self, other: &AppState) {
+        let mut rooms = other.rooms.clone();
+        for (name, room) in &mut rooms {
+            room.unread = self.rooms.get(name).map_or(0, |own| {
+                own.unread + unread_after(&room.messages, own.messages.back())
+            });
+        }
+        // Before the first snapshot this front-end has seen nothing, and
+        // old chats shouldn't all light up. After it, a chat it doesn't have
+        // started (or was reopened) while it was away.
+        let first = self.settings.is_none();
+        let mut private_chats = other.private_chats.clone();
+        for (username, chat) in &mut private_chats {
+            chat.unread = match self.private_chats.get(username) {
+                Some(own) => own.unread + unread_after(&chat.messages, own.messages.back()),
+                None if first => 0,
+                None => unread_after(&chat.messages, None),
+            };
+        }
+        let searches = std::mem::take(&mut self.searches);
+        let browses = std::mem::take(&mut self.browses);
+        let user_infos = std::mem::take(&mut self.user_infos);
+        let connection = self.connection.clone();
+        *self = other.clone();
+        self.rooms = rooms;
+        self.private_chats = private_chats;
+        self.searches = searches;
+        self.browses = browses;
+        self.user_infos = user_infos;
+        self.connection = connection;
+    }
+
+    /// The part of the state every front-end shares, as a daemon sends it to
+    /// a front-end that attaches. Tabs a front-end opened itself are left out.
+    #[must_use]
+    ///
+    /// Unread counts are zero: only a front-end knows what its user read.
+    pub fn shared(&self) -> AppState {
+        let mut shared = AppState {
+            searches: Vec::new(),
+            browses: BTreeMap::new(),
+            user_infos: HashMap::new(),
+            ..self.clone()
+        };
+        for room in shared.rooms.values_mut() {
+            room.unread = 0;
+        }
+        for chat in shared.private_chats.values_mut() {
+            chat.unread = 0;
+        }
+        shared
     }
 
     pub fn apply(&mut self, event: &Event) {
@@ -260,6 +348,7 @@ impl AppState {
             }
             Event::SharesScanned { folders, files } => self.shared = Some((*folders, *files)),
             Event::SettingsChanged(settings) => self.settings = Some((**settings).clone()),
+            Event::StateReplaced(state) => self.replace_shared(state),
             Event::Notice { level, text } => push_capped(
                 &mut self.notices,
                 Notice {
@@ -474,6 +563,98 @@ mod tests {
         assert!(state.logged_in_elsewhere);
         state.apply(&Event::Connection(ConnectionState::Connecting));
         assert!(!state.logged_in_elsewhere);
+    }
+
+    #[test]
+    fn replacing_the_state_keeps_this_front_ends_own_tabs() {
+        let mut daemon = AppState::default();
+        daemon.apply(&Event::TransferUpdated(transfer(
+            1,
+            TransferState::Completed,
+        )));
+        daemon.apply(&Event::Connection(ConnectionState::Connecting));
+        let mut state = AppState::default();
+        state.start_search(SearchId(7), "air");
+        state.start_browse("bob");
+        state.apply(&Event::TransferUpdated(transfer(
+            2,
+            TransferState::Completed,
+        )));
+
+        state.apply(&Event::StateReplaced(Box::new(daemon.shared())));
+        assert_eq!(
+            state.transfers.keys().copied().collect::<Vec<_>>(),
+            vec![TransferId(1)]
+        );
+        assert_eq!(state.searches.len(), 1);
+        assert!(state.browses.contains_key("bob"));
+        assert_eq!(
+            state.connection,
+            ConnectionState::Disconnected { reason: None },
+            "the connection arrives as its own event"
+        );
+    }
+
+    #[test]
+    fn replacing_the_state_keeps_what_this_front_end_read() {
+        let said = |text: &str, incoming| line("bob", text, incoming);
+        let chat = |lines: &[(&str, bool)], unread| PrivateChat {
+            messages: lines
+                .iter()
+                .map(|&(text, incoming)| said(text, incoming))
+                .collect(),
+            unread,
+        };
+        let mut daemon = AppState::default();
+        daemon.private_chats.insert(
+            "bob".into(),
+            chat(&[("a", true), ("b", false), ("c", true), ("d", false)], 2),
+        );
+        daemon
+            .private_chats
+            .insert("new".into(), chat(&[("x", true), ("y", false)], 1));
+        daemon.rooms.insert(
+            "jazz".into(),
+            Room {
+                messages: [said("1", true), said("2", true), said("3", false)].into(),
+                unread: 900,
+                ..Room::default()
+            },
+        );
+        let shared = daemon.shared();
+        assert!(shared.private_chats.values().all(|chat| chat.unread == 0));
+        assert!(shared.rooms.values().all(|room| room.unread == 0));
+
+        let mut state = AppState::default();
+        state
+            .private_chats
+            .insert("bob".into(), chat(&[("a", true), ("b", false)], 0));
+        state.rooms.insert(
+            "jazz".into(),
+            Room {
+                messages: [said("1", true)].into(),
+                unread: 1,
+                ..Room::default()
+            },
+        );
+        state.apply(&Event::StateReplaced(Box::new(shared)));
+        assert_eq!(
+            state.private_chats["bob"].unread, 1,
+            "only incoming lines count"
+        );
+        assert_eq!(state.private_chats["bob"].messages.len(), 4);
+        assert_eq!(state.private_chats["new"].unread, 0, "the first snapshot");
+        assert_eq!(state.rooms["jazz"].unread, 2);
+
+        let mut resynced = AppState {
+            settings: Some(Settings::default()),
+            ..AppState::default()
+        };
+        resynced.apply(&Event::StateReplaced(Box::new(daemon.shared())));
+        assert_eq!(
+            resynced.private_chats["new"].unread, 1,
+            "a chat that started while away"
+        );
     }
 
     #[test]

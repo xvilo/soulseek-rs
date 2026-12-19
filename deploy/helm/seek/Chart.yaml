@@ -1,0 +1,11 @@
+apiVersion: v2
+name: seek
+description: Seek, a Soulseek client, running as seekd with its web UI.
+type: application
+# Both are set from the git tag when the chart is published.
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/xvilo/soulseek-rs
+sources:
+  - https://github.com/xvilo/soulseek-rs
+keywords: [soulseek, p2p, music]

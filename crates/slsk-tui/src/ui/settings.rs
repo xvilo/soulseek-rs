@@ -31,7 +31,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         chrome::empty(frame, body, "Loading settings…", "", &theme);
         return;
     };
-    let items = items(&settings);
+    let items = items(&settings, app.settings.settings_elsewhere);
     let label_width = label_width(body.width);
     let value_width = usize::from(body.width).saturating_sub(label_width + 2);
 

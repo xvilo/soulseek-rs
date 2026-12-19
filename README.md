@@ -23,4 +23,6 @@ cargo run --release -p slsk-tui
 cargo run --release -p slsk-gui
 ```
 
+Seek also runs headless as `seekd`, with a web UI, in Docker or on Kubernetes, and the apps can attach to it. See [Hosting](docs/hosting.md).
+
 [Getting started](docs/getting-started.md) covers installing Rust, logging in, opening your port and sharing a folder. The rest of the documentation, including how the code is put together, is in [`docs/`](docs/README.md).

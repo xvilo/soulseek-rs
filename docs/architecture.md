@@ -1,13 +1,13 @@
 # Architecture
 
-This page describes the seven crates in the workspace, how the engine talks to the two front-ends, and the path three common actions take through the code. The wire format itself is in [Protocol notes](protocol.md). File paths that start with `engine/` are under `crates/slsk-core/src/`.
+This page describes the eight crates in the workspace and the web UI, how the engine talks to the two front-ends, and the path three common actions take through the code. The wire format itself is in [Protocol notes](protocol.md). File paths that start with `engine/` are under `crates/slsk-core/src/`.
 
 ## The crates
 
 ```
-  slsk-tui      slsk-gui        front-ends: draw AppState, send Commands
-       \          /
-        v        v
+  slsk-tui      slsk-gui      slsk-daemon   front-ends, and seekd, which
+       \          |          /              serves the engine to them
+        v         v         v
         slsk-core               the engine: every socket, file and timer
         /        \
        v          v
@@ -28,6 +28,8 @@ An arrow means "depends on". Dependencies only point down. The diagram leaves ou
 | `slsk-tui` | The terminal app (ratatui, crossterm) |
 | `slsk-gui` | The desktop app (GPUI, gpui-component) |
 | `slsk-update` | Checking GitHub for a newer release and installing it for the next start |
+| `slsk-daemon` | `seekd`: the engine without a window, served over a WebSocket, with the web UI built in |
+| `web/` (not a crate) | The web UI: React and TypeScript, built with Vite |
 
 `slsk-proto` and `slsk-shares` do no networking, and `slsk-shares` is synchronous, so the engine calls it from blocking tasks. The public API of `slsk-core` is `Client`, `Command`, `Event` and `AppState`.
 
@@ -48,6 +50,20 @@ Each piece of news carries the id of the connection or transfer attempt it belon
 A few changes start in the front-end. `AppState::start_search` opens a search tab, and the front-end calls it when it sends `Command::Search`; `apply` drops results for an id with no tab. `start_browse`, `close_search`, `mark_room_read` and the other methods next to them work the same way. State that only matters to one app, such as which pane has focus, stays in that app: `App` in `crates/slsk-tui/src/app.rs`, `SeekApp` and `UiState` in `crates/slsk-gui/src/app.rs`.
 
 Settings go round the same loop. The engine loads `settings.toml` and sends `Event::SettingsChanged` before anything else. To change a setting, a front-end edits a copy and sends `Command::UpdateSettings`. The engine saves it, applies what changed (a new port, new shared folders, new speed limits) and sends `SettingsChanged` again.
+
+## seekd and attached apps
+
+`seekd` (`crates/slsk-daemon`) runs one engine and lets any number of apps attach to it over a WebSocket at `/api/ws`. [Hosting](hosting.md) covers running it. Each message is a JSON text frame holding a `ClientMessage` or `ServerMessage` (`crates/slsk-core/src/remote/mod.rs`), which wrap the same `Command` and `Event` the apps use in-process.
+
+On the daemon side, `Hub` (`crates/slsk-daemon/src/hub.rs`) reads the engine's events, folds each into its own `AppState`, and passes it to every attached app. When an app attaches, it gets `ServerMessage::Hello` with that state and a search id range, then every event after it; the hub holds one lock for both so none is missed or repeated. An app that falls behind by more than 4096 events gets a new `Hello` instead of the events it missed.
+
+Search tabs, browsed shares and user info belong to the app that asked. The hub leaves them out of the shared state, and `Session` in `crates/slsk-daemon/src/http.rs` sends search results only to the app whose id range the search is in, and browse and user-info answers only to the app that asked for them. Each app gets its own range of 2^20 search ids so two apps never pick the same one; range 0 is for an app running its own engine.
+
+On the app side, `Client::connect_remote` (`crates/slsk-core/src/remote/client.rs`) returns the same `Client` and event receiver as `Client::start`, with a thread named `slsk-remote` in place of the engine thread. It turns `Hello` into `Event::StateReplaced`, which `AppState::apply` takes as everything but the app's own tabs and the connection, followed by `SettingsChanged` and `Connection` so the app reacts as it would to a local engine. `start_or_attach` (`crates/slsk-core/src/remote/attach.rs`) decides between running an engine and attaching: `--remote` names a daemon, and an app that finds the data folder locked by `seekd` attaches to it through `daemon.json`.
+
+The web UI (`web/`) speaks the same protocol. Its TypeScript types are generated from the Rust ones with `ts-rs` (`cargo test -p slsk-core --features ts --lib export_bindings`), and `web/src/api/reducer.ts` copies `AppState::apply`. `crates/slsk-core/tests/web_fixture.rs` writes a list of events and the state the Rust reducer builds from them to `web/src/api/fixtures/golden.json`, and the web UI's tests replay it, so the two reducers can't drift apart.
+
+Tests: `two_front_ends_share_one_session`, `a_wrong_token_is_refused` and `front_ends_cannot_stop_the_daemon_or_borrow_search_ids` in `crates/slsk-daemon/tests/attach.rs`.
 
 ## Connection kinds
 
@@ -111,6 +127,8 @@ Unit tests sit next to the code they test, in `#[cfg(test)]` modules. Tests that
 | `slsk-core` | `tests/*.rs`, one file per feature | A real engine on loopback against a fake server and fake peers. |
 | `slsk-tui` | `tests/*.rs`, `tests/snapshots/` | Screens drawn on ratatui's `TestBackend` and compared with `insta` snapshots. |
 | `slsk-gui` | `src/ui_tests.rs` | The root view driven through GPUI's `TestAppContext`. |
+| `slsk-daemon` | `tests/attach.rs` | A real `seekd` against the fake server, with apps attached over the WebSocket. |
+| `web/` | `src/api/reducer.test.ts` | The TypeScript reducer replays the golden fixture (`npm test`). |
 
 The `slsk-core` tests share `crates/slsk-core/tests/support/`. `FakeServer` (`fake_server.rs`) accepts the engine's server connection on a loopback port and lets a test read what the engine sends and script the replies. `FakePeer` (`fake_peer.rs`) connects to the engine's listening port or accepts the engine's connections. `TestClient` (`mod.rs`) starts a real engine in a temporary folder with short timeouts and port mapping off. The fakes use the `slsk-proto` types, so they speak exactly the messages the engine does.
 

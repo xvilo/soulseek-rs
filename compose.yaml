@@ -1,0 +1,25 @@
+# Runs seekd with Docker Compose or Podman. Put SEEK_TOKEN, and optionally
+# SEEK_USERNAME and SEEK_PASSWORD, in a seek.env file next to this one, then
+# `docker compose up -d` and open http://localhost:8080.
+services:
+  seek:
+    image: ghcr.io/xvilo/seek:latest
+    restart: unless-stopped
+    env_file: seek.env
+    environment:
+      SEEK_SHARES: /shares/music
+    ports:
+      - "8080:8080"
+      # Other users connect here. Forward it on your router too.
+      - "2234:2234"
+    volumes:
+      - seek-data:/data
+      # seekd runs as user 65532. To download into a folder of your own
+      # instead, create it first and `sudo chown 65532:65532` it.
+      - seek-downloads:/downloads
+      - ~/Music:/shares/music:ro
+    stop_grace_period: 30s
+
+volumes:
+  seek-data:
+  seek-downloads:

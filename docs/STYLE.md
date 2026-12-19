@@ -57,3 +57,4 @@ When a page states how the Soulseek protocol behaves, link the section of the [N
 - **transfer**: one file moving between you and a peer, in either direction.
 - **room**: a public or private chat channel on the server.
 - **token**: a number that ties together the messages belonging to one search or transfer.
+- **access token**: the secret an app sends to attach to `seekd`. Always "access token" on first mention, so it isn't read as the protocol token.

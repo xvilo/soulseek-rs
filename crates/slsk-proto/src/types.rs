@@ -1,9 +1,12 @@
 //! Structures that several message kinds share.
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::DecodeError;
 use crate::wire::{Reader, Writer};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum UserStatus {
     Offline = 0,
     Away = 1,
@@ -40,7 +43,8 @@ const ATTR_BIT_DEPTH: u32 = 5;
 
 /// Audio details a client may attach to a file. Each client sends a
 /// different subset, so every field is optional.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct FileAttributes {
     pub bitrate: Option<u32>,
     pub duration_secs: Option<u32>,
@@ -91,9 +95,11 @@ impl FileAttributes {
 
 /// `name` is the bare file name inside a folder listing and the full
 /// backslash-separated path inside search results.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct FileEntry {
     pub name: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub size: u64,
     pub attributes: FileAttributes,
 }
@@ -127,7 +133,8 @@ impl FileEntry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SharedFolder {
     pub path: String,
     pub files: Vec<FileEntry>,
@@ -147,7 +154,8 @@ impl SharedFolder {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct UserStats {
     pub avg_speed: u32,
     pub upload_num: u32,

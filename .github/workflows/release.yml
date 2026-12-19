@@ -67,8 +67,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the web UI seekd embeds
+        working-directory: web
+        run: npm ci && npm run build
       - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }} -p slsk-tui -p slsk-gui
+        run: cargo build --release --locked --target ${{ matrix.target }} -p slsk-tui -p slsk-gui -p slsk-daemon
         env:
           # Links the C runtime in, so Windows needs no Visual C++ redistributable.
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
@@ -82,7 +90,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           mkdir -p out
-          cp target/${{ matrix.target }}/release/slsk-tui target/${{ matrix.target }}/release/slsk-gui out/
+          cp target/${{ matrix.target }}/release/{slsk-tui,slsk-gui,seekd} out/
           if [[ -d target/${{ matrix.target }}/release/bundle/osx/Seek.app ]]; then
             cp -R target/${{ matrix.target }}/release/bundle/osx/Seek.app out/
           fi
@@ -97,16 +105,19 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path "$dir/slsk-gui.exe", README.md -DestinationPath "dist/seek-gui-$env:VERSION-${{ matrix.name }}.zip"
           Compress-Archive -Path "$dir/slsk-tui.exe", README.md -DestinationPath "dist/seek-tui-$env:VERSION-${{ matrix.name }}.zip"
+          Compress-Archive -Path "$dir/seekd.exe", README.md -DestinationPath "dist/seekd-$env:VERSION-${{ matrix.name }}.zip"
 
       - name: Package for Linux
         if: runner.os == 'Linux'
         run: |
           dir=target/${{ matrix.target }}/release
-          mkdir -p dist gui tui
+          mkdir -p dist gui tui daemon
           cp "$dir/slsk-gui" README.md gui/
           cp "$dir/slsk-tui" README.md tui/
+          cp "$dir/seekd" README.md daemon/
           tar -czf "dist/seek-gui-$VERSION-${{ matrix.name }}.tar.gz" -C gui .
           tar -czf "dist/seek-tui-$VERSION-${{ matrix.name }}.tar.gz" -C tui .
+          tar -czf "dist/seekd-$VERSION-${{ matrix.name }}.tar.gz" -C daemon .
 
       - uses: actions/upload-artifact@v7
         with:
@@ -133,12 +144,14 @@ jobs:
           path: parts
       - name: Combine both architectures
         run: |
-          mkdir arm x86 tui dmg dist
+          mkdir arm x86 tui daemon dmg dist
           tar -xzf parts/macos-aarch64.tar.gz -C arm
           tar -xzf parts/macos-x86_64.tar.gz -C x86
 
           lipo -create -output tui/slsk-tui arm/slsk-tui x86/slsk-tui
           cp README.md tui/
+          lipo -create -output daemon/seekd arm/seekd x86/seekd
+          cp README.md daemon/
 
           app=arm/Seek.app
           exe=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
@@ -147,7 +160,9 @@ jobs:
           # Apple silicon refuses to run arm64 code without a valid one.
           codesign --force --deep --sign - "$app"
           codesign --force --sign - tui/slsk-tui
+          codesign --force --sign - daemon/seekd
           lipo -archs tui/slsk-tui
+          lipo -archs daemon/seekd
           lipo -archs "$app/Contents/MacOS/$exe"
 
           cp -R "$app" dmg/
@@ -158,6 +173,7 @@ jobs:
           # The updater replaces Seek.app from this; it can't open a disk image.
           tar -czf "dist/seek-gui-$VERSION-macos-universal.tar.gz" -C "$(dirname "$app")" Seek.app
           tar -czf "dist/seek-tui-$VERSION-macos-universal.tar.gz" -C tui .
+          tar -czf "dist/seekd-$VERSION-macos-universal.tar.gz" -C daemon .
       - uses: actions/upload-artifact@v7
         with:
           name: dist-macos-universal
@@ -184,7 +200,7 @@ jobs:
           cat > notes.md <<EOF
           Built from ${GITHUB_SHA}.
 
-          Each platform has a desktop app (\`seek-gui-…\`) and a terminal app (\`seek-tui-…\`). \`SHA256SUMS\` lists the checksum of every file.
+          Each platform has a desktop app (\`seek-gui-…\`), a terminal app (\`seek-tui-…\`) and \`seekd\`, which runs Seek without a window and serves a web UI (\`seekd-…\`). \`SHA256SUMS\` lists the checksum of every file.
 
           **macOS:** the app is not signed or notarised, so macOS blocks it on first launch. Right-click Seek.app and choose Open, or clear the quarantine flag after copying it to Applications:
 

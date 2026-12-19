@@ -1,0 +1,457 @@
+//! A [`Client`] whose engine runs in a daemon. A thread named `slsk-remote`
+//! keeps the WebSocket open, sends commands over it and turns what arrives
+//! into the same events a local engine sends, so a front-end can't tell the
+//! two apart.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use thiserror::Error;
+use tokio::net::TcpStream;
+use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode, header};
+use tokio_tungstenite::tungstenite::{self, Message};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+use super::{ClientMessage, PROTOCOL_VERSION, SEARCH_IDS_PER_RANGE, ServerMessage};
+use crate::api::{Command, ConnectionState, Event, NoticeLevel};
+use crate::client::{Client, EventReceiver};
+use crate::state::AppState;
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// How long reaching the daemon and getting its hello may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// The daemon pings every 30 s; this long without hearing anything means
+/// the connection is gone even if the network never said so.
+const SILENCE_LIMIT: Duration = Duration::from_secs(90);
+
+/// Waits between attempts to reach the daemon again. The last one repeats.
+const RECONNECT_DELAYS: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+];
+
+#[derive(Debug, Error)]
+pub enum RemoteError {
+    #[error("{0} is not a WebSocket URL")]
+    BadUrl(String),
+    #[error("seekd refused the token")]
+    Unauthorized,
+    #[error("could not reach seekd: {0}")]
+    Unreachable(String),
+    #[error("seekd speaks protocol version {0}, this app speaks {PROTOCOL_VERSION}")]
+    Version(u32),
+    #[error("seekd sent something unexpected: {0}")]
+    Protocol(String),
+}
+
+struct Hello {
+    search_range: u32,
+    state: AppState,
+}
+
+impl Client {
+    /// Attaches to a daemon at `url` (`ws://host:port/api/ws`, or `wss://`
+    /// behind TLS). Returns once the daemon has answered, so a wrong token
+    /// or address is an error here rather than a notice later. The first
+    /// events carry the daemon's state; after that the client behaves like
+    /// one from [`Client::start`]. If the daemon goes away, the client keeps
+    /// trying to reach it again and catches up when it does.
+    ///
+    /// [`Client::shutdown`] closes the connection; the daemon keeps running.
+    ///
+    /// # Panics
+    /// If the OS refuses to start a thread or an async runtime.
+    pub fn connect_remote(
+        url: &str,
+        token: Option<&str>,
+    ) -> Result<(Self, EventReceiver), RemoteError> {
+        let request = build_request(url, token)?;
+        // rustls needs a crypto provider for `wss://`; installing fails
+        // harmlessly when one is set already. ring is deprecated in favour of
+        // aws-lc-rs for post-quantum key exchange, but aws-lc-rs needs CMake
+        // (and NASM on Windows) in every build of the apps.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let (command_tx, command_rx) = mpsc::unbounded_channel();
+        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let next_search_id = Arc::new(AtomicU32::new(1));
+        let mut search_ids = SearchIds {
+            next: next_search_id.clone(),
+            range: None,
+            stopped_at: HashMap::new(),
+        };
+        let (stopped_tx, stopped_rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("slsk-remote".into())
+            .spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("failed to start the async runtime")
+                    .block_on(async move {
+                        let first = connect(request.clone()).await;
+                        let socket = match first {
+                            Ok((socket, hello)) => {
+                                start_session(&hello, &mut search_ids, &event_tx);
+                                let _ = ready_tx.send(Ok(()));
+                                socket
+                            }
+                            Err(err) => {
+                                let _ = ready_tx.send(Err(err));
+                                return;
+                            }
+                        };
+                        Bridge {
+                            request,
+                            command_rx,
+                            event_tx,
+                            search_ids,
+                        }
+                        .run(socket)
+                        .await;
+                    });
+                let _ = stopped_tx.send(());
+            })
+            .expect("failed to start the remote thread");
+        match ready_rx.recv() {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => return Err(err),
+            Err(_) => return Err(RemoteError::Protocol("the remote thread stopped".into())),
+        }
+        let client = Self::with_search_ids(command_tx, next_search_id);
+        client.set_stopped(stopped_rx);
+        Ok((client, event_rx))
+    }
+}
+
+fn build_request(
+    url: &str,
+    token: Option<&str>,
+) -> Result<tungstenite::handshake::client::Request, RemoteError> {
+    if !(url.starts_with("ws://") || url.starts_with("wss://")) {
+        return Err(RemoteError::BadUrl(url.to_owned()));
+    }
+    let mut request = url
+        .into_client_request()
+        .map_err(|_| RemoteError::BadUrl(url.to_owned()))?;
+    if let Some(token) = token {
+        let value = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| {
+            RemoteError::Protocol("the token has characters a header can't hold".into())
+        })?;
+        request.headers_mut().insert(header::AUTHORIZATION, value);
+    }
+    Ok(request)
+}
+
+async fn connect(
+    request: tungstenite::handshake::client::Request,
+) -> Result<(Socket, Hello), RemoteError> {
+    tokio::time::timeout(CONNECT_TIMEOUT, connect_now(request))
+        .await
+        .unwrap_or_else(|_| {
+            Err(RemoteError::Unreachable(
+                "no answer within 10 seconds".into(),
+            ))
+        })
+}
+
+async fn connect_now(
+    request: tungstenite::handshake::client::Request,
+) -> Result<(Socket, Hello), RemoteError> {
+    let (mut socket, _) =
+        tokio_tungstenite::connect_async(request)
+            .await
+            .map_err(|err| match err {
+                tungstenite::Error::Http(response)
+                    if response.status() == StatusCode::UNAUTHORIZED =>
+                {
+                    RemoteError::Unauthorized
+                }
+                other => RemoteError::Unreachable(other.to_string()),
+            })?;
+    loop {
+        let Some(message) = socket.next().await else {
+            return Err(RemoteError::Protocol("closed before saying hello".into()));
+        };
+        let message = message.map_err(|err| RemoteError::Unreachable(err.to_string()))?;
+        let Message::Text(text) = message else {
+            continue;
+        };
+        return match serde_json::from_str::<ServerMessage>(&text) {
+            Ok(ServerMessage::Hello {
+                version,
+                search_range,
+                state,
+            }) => {
+                if version != PROTOCOL_VERSION {
+                    return Err(RemoteError::Version(version));
+                }
+                Ok((
+                    socket,
+                    Hello {
+                        search_range,
+                        state: *state,
+                    },
+                ))
+            }
+            Ok(ServerMessage::Event(_)) => {
+                Err(RemoteError::Protocol("an event before hello".into()))
+            }
+            Err(err) => Err(RemoteError::Protocol(err.to_string())),
+        };
+    }
+}
+
+/// Hands out search ids from the range the daemon gave this connection.
+/// Search tabs outlive a reconnect, so a range given again continues where
+/// it stopped instead of repeating the ids of tabs still open.
+struct SearchIds {
+    next: Arc<AtomicU32>,
+    range: Option<u32>,
+    stopped_at: HashMap<u32, u32>,
+}
+
+impl SearchIds {
+    fn use_range(&mut self, range: u32) {
+        if let Some(previous) = self.range {
+            self.stopped_at
+                .insert(previous, self.next.load(Ordering::Relaxed));
+        }
+        let next = self
+            .stopped_at
+            .get(&range)
+            .copied()
+            .unwrap_or(range * SEARCH_IDS_PER_RANGE + 1);
+        self.next.store(next, Ordering::Relaxed);
+        self.range = Some(range);
+    }
+}
+
+/// Points the search ids at this connection's range and hands the state to
+/// the front-end. The trailing events let it react the way it would to a
+/// local engine: show the settings, switch to the main screen when logged in.
+fn start_session(hello: &Hello, search_ids: &mut SearchIds, events: &mpsc::UnboundedSender<Event>) {
+    search_ids.use_range(hello.search_range);
+    let _ = events.send(Event::StateReplaced(Box::new(hello.state.clone())));
+    if let Some(settings) = &hello.state.settings {
+        let _ = events.send(Event::SettingsChanged(Box::new(settings.clone())));
+    }
+    let _ = events.send(Event::Connection(hello.state.connection.clone()));
+}
+
+struct Bridge {
+    request: tungstenite::handshake::client::Request,
+    command_rx: mpsc::UnboundedReceiver<Command>,
+    event_tx: mpsc::UnboundedSender<Event>,
+    search_ids: SearchIds,
+}
+
+enum Ended {
+    /// The front-end quit or sent `Shutdown`.
+    Quit,
+    Lost(String),
+}
+
+impl Bridge {
+    async fn run(mut self, mut socket: Socket) {
+        loop {
+            match self.pump(&mut socket).await {
+                Ended::Quit => {
+                    let _ = socket.close(None).await;
+                    return;
+                }
+                Ended::Lost(reason) => {
+                    self.report_lost(&reason);
+                    match self.reconnect().await {
+                        Some(new_socket) => socket = new_socket,
+                        None => return,
+                    }
+                }
+            }
+        }
+    }
+
+    async fn pump(&mut self, socket: &mut Socket) -> Ended {
+        let mut last_heard = tokio::time::Instant::now();
+        let mut check = tokio::time::interval(SILENCE_LIMIT / 3);
+        loop {
+            tokio::select! {
+                _ = check.tick() => {
+                    if last_heard.elapsed() > SILENCE_LIMIT {
+                        return Ended::Lost("seekd stopped answering".into());
+                    }
+                }
+                command = self.command_rx.recv() => {
+                    let Some(command) = command else { return Ended::Quit };
+                    if command == Command::Shutdown {
+                        return Ended::Quit;
+                    }
+                    let text = match serde_json::to_string(&ClientMessage::Command(command)) {
+                        Ok(text) => text,
+                        Err(err) => return Ended::Lost(err.to_string()),
+                    };
+                    if let Err(err) = socket.send(Message::Text(text.into())).await {
+                        return Ended::Lost(err.to_string());
+                    }
+                }
+                message = socket.next() => {
+                    last_heard = tokio::time::Instant::now();
+                    let message = match message {
+                        Some(Ok(message)) => message,
+                        Some(Err(err)) => return Ended::Lost(err.to_string()),
+                        None => return Ended::Lost("seekd closed the connection".into()),
+                    };
+                    match message {
+                        Message::Text(text) => match serde_json::from_str::<ServerMessage>(&text) {
+                            Ok(ServerMessage::Event(event)) => {
+                                if self.event_tx.send(event).is_err() {
+                                    return Ended::Quit;
+                                }
+                            }
+                            Ok(ServerMessage::Hello { search_range, state, .. }) => {
+                                // The daemon starts over when we fell behind.
+                                let hello = Hello { search_range, state: *state };
+                                start_session(&hello, &mut self.search_ids, &self.event_tx);
+                            }
+                            Err(err) => tracing::warn!("unreadable message from seekd: {err}"),
+                        },
+                        Message::Close(_) => return Ended::Lost("seekd closed the connection".into()),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    fn report_lost(&self, reason: &str) {
+        let _ = self
+            .event_tx
+            .send(Event::Connection(ConnectionState::Disconnected {
+                reason: Some(format!("Lost the connection to seekd: {reason}")),
+            }));
+        let _ = self.event_tx.send(Event::Notice {
+            level: NoticeLevel::Warning,
+            text: "Lost the connection to seekd. Trying again…".into(),
+        });
+    }
+
+    /// Drops the commands sent while there was no connection, with a notice
+    /// for each. Returns false if the front-end quit meanwhile.
+    fn refuse_queued_commands(&mut self) -> bool {
+        loop {
+            match self.command_rx.try_recv() {
+                Ok(Command::Shutdown) | Err(mpsc::error::TryRecvError::Disconnected) => {
+                    return false;
+                }
+                Ok(_) => self.refuse_command(),
+                Err(mpsc::error::TryRecvError::Empty) => return true,
+            }
+        }
+    }
+
+    fn refuse_command(&self) {
+        let _ = self.event_tx.send(Event::Notice {
+            level: NoticeLevel::Warning,
+            text: "Not connected to seekd, so that didn't go through.".into(),
+        });
+    }
+
+    /// Commands sent while the daemon is away are dropped with a notice:
+    /// replaying them later could repeat a download the user gave up on.
+    async fn reconnect(&mut self) -> Option<Socket> {
+        let mut attempt = 0;
+        loop {
+            let delay = RECONNECT_DELAYS[attempt.min(RECONNECT_DELAYS.len() - 1)];
+            attempt += 1;
+            let wait = tokio::time::sleep(delay);
+            tokio::pin!(wait);
+            loop {
+                tokio::select! {
+                    () = &mut wait => break,
+                    command = self.command_rx.recv() => match command {
+                        None | Some(Command::Shutdown) => return None,
+                        Some(_) => self.refuse_command(),
+                    },
+                }
+            }
+            let connected = connect(self.request.clone()).await;
+            if !self.refuse_queued_commands() {
+                return None;
+            }
+            match connected {
+                Ok((socket, hello)) => {
+                    start_session(&hello, &mut self.search_ids, &self.event_tx);
+                    let _ = self.event_tx.send(Event::Notice {
+                        level: NoticeLevel::Info,
+                        text: "Connected to seekd again.".into(),
+                    });
+                    return Some(socket);
+                }
+                Err(RemoteError::Unauthorized) => {
+                    let _ = self.event_tx.send(Event::Notice {
+                        level: NoticeLevel::Error,
+                        text: "seekd no longer accepts this token. Restart with the new one."
+                            .into(),
+                    });
+                    return None;
+                }
+                Err(err) => tracing::debug!("seekd still unreachable: {err}"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_websocket_urls_are_accepted() {
+        assert!(matches!(
+            build_request("http://localhost:5030", None),
+            Err(RemoteError::BadUrl(_))
+        ));
+        let request = build_request("ws://localhost:5030/api/ws", Some("secret")).unwrap();
+        assert_eq!(
+            request.headers()[header::AUTHORIZATION],
+            HeaderValue::from_static("Bearer secret")
+        );
+    }
+
+    #[test]
+    fn a_range_given_again_continues_its_ids() {
+        let next = Arc::new(AtomicU32::new(1));
+        let mut ids = SearchIds {
+            next: next.clone(),
+            range: None,
+            stopped_at: HashMap::new(),
+        };
+        ids.use_range(1);
+        assert_eq!(next.load(Ordering::Relaxed), SEARCH_IDS_PER_RANGE + 1);
+        next.fetch_add(2, Ordering::Relaxed);
+        ids.use_range(1);
+        assert_eq!(next.load(Ordering::Relaxed), SEARCH_IDS_PER_RANGE + 3);
+        ids.use_range(2);
+        assert_eq!(next.load(Ordering::Relaxed), 2 * SEARCH_IDS_PER_RANGE + 1);
+        ids.use_range(1);
+        assert_eq!(next.load(Ordering::Relaxed), SEARCH_IDS_PER_RANGE + 3);
+    }
+
+    #[test]
+    fn an_unreachable_daemon_is_an_error() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let result = Client::connect_remote(&format!("ws://127.0.0.1:{port}/api/ws"), None);
+        assert!(matches!(result, Err(RemoteError::Unreachable(_))));
+    }
+}

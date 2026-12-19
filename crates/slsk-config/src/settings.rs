@@ -11,6 +11,7 @@ use crate::paths::Paths;
 use crate::theme::Color;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Settings {
     pub account: Account,
@@ -26,12 +27,14 @@ pub struct Settings {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Account {
     pub username: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Network {
     pub server_host: String,
@@ -54,6 +57,7 @@ impl Default for Network {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Shares {
     pub folders: Vec<PathBuf>,
@@ -72,6 +76,7 @@ impl Default for Shares {
 /// The folder paths depend on the machine, so they start empty here and are
 /// filled in by `Settings::fill_path_defaults`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Downloads {
     pub folder: PathBuf,
@@ -90,6 +95,7 @@ impl Default for Downloads {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Limits {
     pub upload_slots: u32,
@@ -110,6 +116,7 @@ impl Default for Limits {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Density {
     Compact,
@@ -120,6 +127,7 @@ pub enum Density {
 
 /// How far apart the theme's background, surfaces and muted text sit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Contrast {
     Soft,
@@ -129,6 +137,7 @@ pub enum Contrast {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Corners {
     Square,
@@ -139,6 +148,7 @@ pub enum Corners {
 
 /// The desktop app's typeface. `Custom` names any installed family.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Font {
     #[default]
@@ -148,9 +158,11 @@ pub enum Font {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Appearance {
     pub theme: String,
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub accent: Option<Color>,
     pub density: Density,
     pub font_scale: f32,
@@ -179,6 +191,7 @@ impl Default for Appearance {
 
 /// Options only the terminal app reads.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Terminal {
     pub colors: TerminalColors,
@@ -187,6 +200,7 @@ pub struct Terminal {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum TerminalColors {
     /// Truecolour when the terminal says it has it, otherwise 256 colours.
@@ -200,6 +214,7 @@ pub enum TerminalColors {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Borders {
     #[default]
@@ -209,6 +224,7 @@ pub enum Borders {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Glyphs {
     #[default]
@@ -217,12 +233,14 @@ pub enum Glyphs {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Chat {
     pub auto_join_rooms: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Users {
     pub buddies: Vec<String>,
@@ -232,6 +250,7 @@ pub struct Users {
 
 /// What other users see when they ask for our user info.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Profile {
     pub description: String,
@@ -240,6 +259,7 @@ pub struct Profile {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(default)]
 pub struct Updates {
     /// Release builds look for a newer version on GitHub at start and

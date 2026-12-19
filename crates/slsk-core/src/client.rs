@@ -65,7 +65,7 @@ impl Client {
             })
             .expect("failed to start the engine thread");
         let client = Self::new(command_tx);
-        *client.engine_stopped.lock().expect("engine thread lock") = Some(stopped_rx);
+        client.set_stopped(stopped_rx);
         (client, event_rx)
     }
 
@@ -82,11 +82,25 @@ impl Client {
     }
 
     fn new(commands: mpsc::UnboundedSender<Command>) -> Self {
+        Self::with_search_ids(commands, Arc::new(AtomicU32::new(1)))
+    }
+
+    /// A client whose search ids come from `next_search_id`, which an
+    /// attached front-end shares with the task that talks to the daemon.
+    pub(crate) fn with_search_ids(
+        commands: mpsc::UnboundedSender<Command>,
+        next_search_id: Arc<AtomicU32>,
+    ) -> Self {
         Self {
             commands,
-            next_search_id: Arc::new(AtomicU32::new(1)),
+            next_search_id,
             engine_stopped: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// `stopped` hears once whatever runs behind this client has finished.
+    pub(crate) fn set_stopped(&self, stopped: Receiver<()>) {
+        *self.engine_stopped.lock().expect("engine thread lock") = Some(stopped);
     }
 
     /// Sending fails only after the engine has stopped, which happens when

@@ -69,6 +69,15 @@ fn space_turns_the_update_check_off() {
 }
 
 #[test]
+fn the_update_check_is_hidden_when_attached_to_another_machine() {
+    let mut harness = on_settings();
+    harness.app.hide_local_settings();
+    let screen = harness.render(120, 60);
+    assert!(!screen.contains("Check for updates at start"));
+    assert!(screen.contains("Characters"));
+}
+
+#[test]
 fn listen_port_is_edited_and_validated() {
     let mut harness = on_settings();
     select(&mut harness, "Listen port");

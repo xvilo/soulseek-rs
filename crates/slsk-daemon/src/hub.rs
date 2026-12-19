@@ -1,0 +1,215 @@
+//! Shares one engine between any number of attached front-ends. The hub
+//! keeps a copy of the state every front-end shares, so one that attaches
+//! later starts from where the others are, and hands out search id ranges.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use slsk_core::api::{Command, Event};
+use slsk_core::remote::MAX_RANGES;
+use slsk_core::state::AppState;
+use slsk_core::{Client, EventReceiver};
+use tokio::sync::{broadcast, watch};
+
+/// Events one slow front-end may fall behind by before it is sent the whole
+/// state again instead.
+const EVENT_BACKLOG: usize = 4096;
+
+pub struct Hub {
+    client: Client,
+    inner: Mutex<Inner>,
+    events: broadcast::Sender<Arc<Event>>,
+    ready: watch::Sender<bool>,
+    closing: watch::Sender<bool>,
+}
+
+struct Inner {
+    state: AppState,
+    /// Search id ranges in use. Range 0 is never handed out.
+    ranges: BTreeSet<u32>,
+}
+
+/// What a front-end gets when it attaches, or catches up after falling
+/// behind: the state so far and every event after it, with none missed.
+pub struct Subscription {
+    pub state: AppState,
+    pub events: broadcast::Receiver<Arc<Event>>,
+}
+
+impl Hub {
+    #[must_use]
+    pub fn new(client: Client) -> Arc<Self> {
+        let (events, _) = broadcast::channel(EVENT_BACKLOG);
+        Arc::new(Self {
+            client,
+            inner: Mutex::new(Inner {
+                state: AppState::default(),
+                ranges: BTreeSet::new(),
+            }),
+            events,
+            ready: watch::Sender::new(false),
+            closing: watch::Sender::new(false),
+        })
+    }
+
+    /// The appearance settings in force, or the defaults before the engine
+    /// has sent its settings.
+    pub fn appearance(&self) -> slsk_config::settings::Appearance {
+        self.inner()
+            .state
+            .settings
+            .as_ref()
+            .map_or_else(slsk_config::settings::Appearance::default, |settings| {
+                settings.appearance.clone()
+            })
+    }
+
+    pub fn client(&self) -> &Client {
+        &self.client
+    }
+
+    fn inner(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// True once the engine has reported its settings.
+    #[must_use]
+    pub fn is_ready(&self) -> bool {
+        *self.ready.borrow()
+    }
+
+    pub fn ready(&self) -> watch::Receiver<bool> {
+        self.ready.subscribe()
+    }
+
+    /// Tells every attached front-end that seekd is stopping.
+    pub fn close(&self) {
+        self.closing.send_replace(true);
+    }
+
+    /// Becomes true once [`Hub::close`] was called.
+    pub fn closing(&self) -> watch::Receiver<bool> {
+        self.closing.subscribe()
+    }
+
+    #[must_use]
+    pub fn subscribe(&self) -> Subscription {
+        let inner = self.inner();
+        Subscription {
+            state: inner.state.shared(),
+            events: self.events.subscribe(),
+        }
+    }
+
+    /// The lowest free search id range, or `None` when every one is taken.
+    #[must_use]
+    pub fn take_range(&self) -> Option<u32> {
+        let mut inner = self.inner();
+        let range = (1..MAX_RANGES).find(|range| !inner.ranges.contains(range))?;
+        inner.ranges.insert(range);
+        Some(range)
+    }
+
+    pub fn release_range(&self, range: u32) {
+        self.inner().ranges.remove(&range);
+    }
+
+    pub fn send(&self, command: Command) {
+        self.client.send(command);
+    }
+
+    /// Folds one engine event into the shared state and passes it on. The
+    /// lock is held for both so a front-end attaching at the same moment
+    /// sees the event either in its state or on its channel, never both.
+    pub fn publish(&self, event: Event) {
+        let mut inner = self.inner();
+        inner.state.apply(&event);
+        // Browses and user info belong to the front-end that asked; the
+        // shared copy would only grow.
+        inner.state.browses.clear();
+        inner.state.user_infos.clear();
+        if matches!(event, Event::SettingsChanged(_)) {
+            self.ready.send_replace(true);
+        }
+        let _ = self.events.send(Arc::new(event));
+    }
+
+    /// Reads engine events until the engine stops.
+    pub async fn run(self: Arc<Self>, mut events: EventReceiver) {
+        while let Some(event) = events.recv().await {
+            self.publish(event);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use slsk_core::api::{ConnectionState, NoticeLevel, SearchId, UserInfo};
+
+    use super::*;
+
+    fn hub() -> Arc<Hub> {
+        Hub::new(Client::detached().client)
+    }
+
+    #[test]
+    fn ranges_are_unique_and_reused() {
+        let hub = hub();
+        let a = hub.take_range().unwrap();
+        let b = hub.take_range().unwrap();
+        assert_ne!(a, b);
+        assert_ne!(a, 0);
+        hub.release_range(a);
+        assert_eq!(hub.take_range(), Some(a));
+    }
+
+    #[test]
+    fn a_late_subscriber_gets_the_state_then_new_events() {
+        let hub = hub();
+        hub.publish(Event::Connection(ConnectionState::Connecting));
+        let mut subscription = hub.subscribe();
+        assert_eq!(subscription.state.connection, ConnectionState::Connecting);
+        hub.publish(Event::Notice {
+            level: NoticeLevel::Info,
+            text: "hi".into(),
+        });
+        let event = subscription.events.try_recv().unwrap();
+        assert!(matches!(*event, Event::Notice { .. }));
+        assert!(subscription.events.try_recv().is_err());
+    }
+
+    #[test]
+    fn per_front_end_views_stay_out_of_the_shared_state() {
+        let hub = hub();
+        hub.publish(Event::UserInfo {
+            username: "bob".into(),
+            info: UserInfo {
+                description: String::new(),
+                picture: Some(vec![0; 1000]),
+                upload_slots: 1,
+                queue_size: 0,
+                slots_free: true,
+            },
+        });
+        hub.publish(Event::BrowseFailed {
+            username: "bob".into(),
+            reason: "gone".into(),
+        });
+        hub.publish(Event::SearchResults {
+            id: SearchId(1),
+            results: Vec::new(),
+        });
+        let state = hub.subscribe().state;
+        assert!(state.user_infos.is_empty(), "{:?}", state.user_infos);
+        assert!(state.browses.is_empty(), "{:?}", state.browses);
+        assert!(state.searches.is_empty(), "{:?}", state.searches);
+    }
+
+    #[test]
+    fn ready_after_the_first_settings() {
+        let hub = hub();
+        assert!(!hub.is_ready());
+        hub.publish(Event::SettingsChanged(Box::default()));
+        assert!(hub.is_ready());
+    }
+}

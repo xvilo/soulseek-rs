@@ -336,13 +336,18 @@ fn row(app: &SeekApp, row: &Row, index: usize, cx: &mut Context<SeekApp>) -> Any
             )
             .into_any_element(),
         Row::Transfer(id) => match app.state.transfers.get(id) {
-            Some(transfer) => transfer_row(base, transfer, theme, cx),
+            Some(transfer) => transfer_row(base, transfer, theme, app.remote, cx),
             None => base.into_any_element(),
         },
     }
 }
 
-fn actions(transfer: &Transfer, theme: &SeekTheme, cx: &mut Context<SeekApp>) -> gpui::Div {
+fn actions(
+    transfer: &Transfer,
+    theme: &SeekTheme,
+    remote: bool,
+    cx: &mut Context<SeekApp>,
+) -> gpui::Div {
     let id = transfer.id;
     let mut actions = div()
         .flex()
@@ -372,21 +377,25 @@ fn actions(transfer: &Transfer, theme: &SeekTheme, cx: &mut Context<SeekApp>) ->
             ),
         );
     }
-    let local_path = transfer.local_path.clone();
-    actions
-        .child(
+    if !remote {
+        let local_path = transfer.local_path.clone();
+        actions = actions.child(
             icon_button(("reveal", id.0), IconName::FolderSearch, theme)
                 .on_click(move |_, _, cx| reveal_in_finder(&local_path, cx)),
-        )
-        .child(icon_button(("remove", id.0), IconName::X, theme).on_click(
+        );
+    }
+    actions.child(
+        icon_button(("remove", id.0), IconName::X, theme).on_click(
             cx.listener(move |app, _, _, _| app.client.send(Command::RemoveTransfer(id))),
-        ))
+        ),
+    )
 }
 
 fn transfer_row(
     base: gpui::Stateful<gpui::Div>,
     transfer: &Transfer,
     theme: &SeekTheme,
+    remote: bool,
     cx: &mut Context<SeekApp>,
 ) -> AnyElement {
     let c = theme.colors;
@@ -457,7 +466,7 @@ fn transfer_row(
                 .child(state_label(&transfer.state)),
         )
         .child(
-            actions(transfer, theme, cx)
+            actions(transfer, theme, remote, cx)
                 .debug_selector(move || format!("transfer-actions-{}", id.0)),
         )
         .into_any_element()

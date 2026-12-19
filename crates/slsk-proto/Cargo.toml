@@ -12,6 +12,11 @@ bytes.workspace = true
 flate2.workspace = true
 md-5.workspace = true
 thiserror.workspace = true
+serde.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[features]
+ts = ["dep:ts-rs"]
 
 [dev-dependencies]
 proptest.workspace = true

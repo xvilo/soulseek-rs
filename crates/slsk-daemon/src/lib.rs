@@ -1,0 +1,332 @@
+//! `seekd`: the Seek engine without a window. It serves the engine over a
+//! WebSocket to the web UI it embeds, and to the terminal and desktop apps
+//! started with `--remote`. See `docs/hosting.md`.
+
+mod http;
+mod hub;
+pub mod options;
+
+use std::future::Future;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use slsk_config::instance::{InstanceLock, LockError};
+use slsk_config::paths::Paths;
+use slsk_core::api::Command;
+use slsk_core::remote::{LocalDaemon, WEBSOCKET_PATH};
+use slsk_core::{Client, EngineConfig};
+use thiserror::Error;
+use tokio::net::TcpListener;
+
+pub use hub::Hub;
+pub use options::Options;
+
+/// Long enough for the engine to save the download queue and release the
+/// router port mapping. Kubernetes waits 30 s by default before it kills.
+const ENGINE_STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Error)]
+pub enum DaemonError {
+    #[error("could not find a home folder; set --data-dir or SEEK_HOME")]
+    NoHome,
+    #[error("could not create the data folders: {0}")]
+    Folders(std::io::Error),
+    #[error("another Seek already uses {0}")]
+    AlreadyRunning(String),
+    #[error("could not take the lock file: {0}")]
+    Lock(std::io::Error),
+    #[error("could not read {0}: {1}")]
+    ReadFile(String, std::io::Error),
+    #[error(
+        "seekd listens on {0}, which other machines can reach, so it needs a token: set SEEK_TOKEN or SEEK_TOKEN_FILE"
+    )]
+    TokenRequired(SocketAddr),
+    #[error("the token is empty")]
+    EmptyToken,
+    #[error(
+        "the token may only hold letters, digits and !#$%&'*+-.^_`|~, since the web UI sends it in a WebSocket header"
+    )]
+    TokenCharacters,
+    #[error("SEEK_USERNAME and a password (SEEK_PASSWORD or SEEK_PASSWORD_FILE) go together")]
+    HalfCredentials,
+    #[error("could not listen on {0}: {1}")]
+    Listen(SocketAddr, std::io::Error),
+    #[error("the engine stopped on its own")]
+    EngineStopped,
+}
+
+/// A daemon that is listening. Dropping it doesn't stop it; call
+/// [`Running::stop`] or let [`Running::wait`] return.
+pub struct Running {
+    pub addr: SocketAddr,
+    pub token: String,
+    /// Whether `daemon.json` could be written, so a made-up token can be
+    /// found there.
+    pub daemon_file_written: bool,
+    hub: Arc<Hub>,
+    server: tokio::task::JoinHandle<()>,
+    engine: tokio::task::JoinHandle<()>,
+    paths: Paths,
+    _lock: InstanceLock,
+}
+
+impl Running {
+    /// Where local apps find this seekd's address and token.
+    #[must_use]
+    pub fn daemon_file(&self) -> std::path::PathBuf {
+        LocalDaemon::file(&self.paths)
+    }
+}
+
+/// Starts the engine and the HTTP server. Returns once both are up.
+pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Running, DaemonError> {
+    let paths = match &options.data_dir {
+        Some(dir) => Paths::under(dir),
+        None => Paths::platform().ok_or(DaemonError::NoHome)?,
+    };
+    paths.ensure_dirs().map_err(DaemonError::Folders)?;
+    let lock = InstanceLock::acquire(&paths).map_err(|err| match err {
+        LockError::AlreadyRunning => {
+            DaemonError::AlreadyRunning(paths.data_dir.display().to_string())
+        }
+        LockError::Io(err) => DaemonError::Lock(err),
+    })?;
+    let token = resolve_token(options)?;
+    let credentials = resolve_credentials(options)?;
+
+    let listener = TcpListener::bind(options.listen)
+        .await
+        .map_err(|err| DaemonError::Listen(options.listen, err))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|err| DaemonError::Listen(options.listen, err))?;
+
+    let (client, events) = Client::start_with(paths.clone(), engine_config);
+    let hub = Hub::new(client);
+    let engine = tokio::spawn(hub.clone().run(events));
+    tokio::spawn(prepare_engine(hub.clone(), options.clone(), credentials));
+
+    let router = http::router(hub.clone(), &token, paths.themes_dir());
+    let mut closing = hub.closing();
+    let server = tokio::spawn(async move {
+        let shutdown = async move {
+            let _ = closing.wait_for(|closing| *closing).await;
+        };
+        if let Err(err) = axum::serve(listener, router)
+            .with_graceful_shutdown(shutdown)
+            .await
+        {
+            tracing::error!("the HTTP server stopped: {err}");
+        }
+    });
+
+    let local = LocalDaemon {
+        url: format!("ws://{}{WEBSOCKET_PATH}", reachable_locally(addr)),
+        token: token.clone(),
+        pid: std::process::id(),
+    };
+    let daemon_file_written = match local.write(&paths) {
+        Ok(()) => true,
+        Err(err) => {
+            tracing::warn!(
+                "could not write {}: {err}",
+                LocalDaemon::file(&paths).display()
+            );
+            false
+        }
+    };
+    tracing::info!("seekd listens on http://{addr}");
+
+    Ok(Running {
+        daemon_file_written,
+        addr,
+        token,
+        hub,
+        server,
+        engine,
+        paths,
+        _lock: lock,
+    })
+}
+
+impl Running {
+    /// Runs until `signal` resolves or the engine stops by itself, then
+    /// stops cleanly.
+    pub async fn wait(mut self, signal: impl Future<Output = ()>) -> Result<(), DaemonError> {
+        let engine_stopped = tokio::select! {
+            () = signal => false,
+            _ = &mut self.engine => true,
+        };
+        self.stop().await;
+        if engine_stopped {
+            Err(DaemonError::EngineStopped)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Detaches every front-end, stops the server, and lets the engine save
+    /// its state.
+    pub async fn stop(self) {
+        tracing::info!("seekd is stopping");
+        self.hub.close();
+        let _ = self.server.await;
+        let client = self.hub.client().clone();
+        let saved = tokio::task::spawn_blocking(move || client.shutdown(ENGINE_STOP_TIMEOUT))
+            .await
+            .unwrap_or(false);
+        if !saved {
+            tracing::warn!("the engine didn't finish saving the download queue in time");
+        }
+        LocalDaemon::remove(&self.paths);
+    }
+}
+
+/// The address a front-end on this machine connects to.
+fn reachable_locally(addr: SocketAddr) -> SocketAddr {
+    if addr.ip().is_unspecified() {
+        SocketAddr::from((Ipv4Addr::LOCALHOST, addr.port()))
+    } else {
+        addr
+    }
+}
+
+fn read_secret(path: &Path) -> Result<String, DaemonError> {
+    std::fs::read_to_string(path)
+        .map(|text| text.trim_end_matches(['\r', '\n']).to_owned())
+        .map_err(|err| DaemonError::ReadFile(path.display().to_string(), err))
+}
+
+fn resolve_token(options: &Options) -> Result<String, DaemonError> {
+    let token = match (&options.token, &options.token_file) {
+        (Some(token), _) => Some(token.trim().to_owned()),
+        (None, Some(path)) => Some(read_secret(path)?.trim().to_owned()),
+        (None, None) => None,
+    };
+    match token {
+        Some(token) if token.is_empty() => Err(DaemonError::EmptyToken),
+        Some(token) if !token.chars().all(is_header_token_char) => {
+            Err(DaemonError::TokenCharacters)
+        }
+        Some(token) => Ok(token),
+        None if options.listen.ip().is_loopback() => Ok(random_token()),
+        None => Err(DaemonError::TokenRequired(options.listen)),
+    }
+}
+
+/// The characters RFC 9110 allows in a header token, which is what a
+/// WebSocket subprotocol must be.
+fn is_header_token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
+}
+
+fn random_token() -> String {
+    use std::fmt::Write;
+    let bytes: [u8; 24] = rand::random();
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}
+
+fn resolve_credentials(options: &Options) -> Result<Option<(String, String)>, DaemonError> {
+    let password = match (&options.password, &options.password_file) {
+        (Some(password), _) => Some(password.clone()),
+        (None, Some(path)) => Some(read_secret(path)?),
+        (None, None) => None,
+    };
+    // An empty variable, as compose files and charts tend to leave, means
+    // "not set".
+    let password = password.filter(|password| !password.is_empty());
+    let username = options.username.as_ref().filter(|name| !name.is_empty());
+    match (username, password) {
+        (Some(username), Some(password)) => Ok(Some((username.clone(), password))),
+        (None, None) => Ok(None),
+        _ => Err(DaemonError::HalfCredentials),
+    }
+}
+
+/// Applies the settings overrides once the engine has loaded its settings,
+/// then logs in if seekd was given an account.
+async fn prepare_engine(hub: Arc<Hub>, options: Options, credentials: Option<(String, String)>) {
+    let mut ready = hub.ready();
+    if ready.wait_for(|ready| *ready).await.is_err() {
+        return;
+    }
+    let settings = hub.subscribe().state.settings.unwrap_or_default();
+    if let Some(changed) = options.override_settings(&settings) {
+        tracing::info!("applying settings from the command line and environment");
+        hub.send(Command::UpdateSettings(Box::new(changed)));
+    }
+    if let Some((username, password)) = credentials {
+        tracing::info!(username, "logging in");
+        hub.send(Command::Connect { username, password });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    fn parse(args: &[&str]) -> Options {
+        Options::try_parse_from(std::iter::once("seekd").chain(args.iter().copied())).unwrap()
+    }
+
+    #[test]
+    fn a_token_is_made_up_only_on_loopback() {
+        assert_eq!(resolve_token(&parse(&[])).unwrap().len(), 48);
+        assert!(matches!(
+            resolve_token(&parse(&["--listen", "0.0.0.0:2280"])),
+            Err(DaemonError::TokenRequired(_))
+        ));
+        assert_eq!(
+            resolve_token(&parse(&["--listen", "0.0.0.0:2280", "--token", "abc"])).unwrap(),
+            "abc"
+        );
+        assert!(matches!(
+            resolve_token(&parse(&["--token", " "])),
+            Err(DaemonError::EmptyToken)
+        ));
+        assert!(matches!(
+            resolve_token(&parse(&["--token", "base64/with=="])),
+            Err(DaemonError::TokenCharacters)
+        ));
+    }
+
+    #[test]
+    fn secrets_come_from_files_without_the_newline() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("password");
+        std::fs::write(&file, "hunter2\n").unwrap();
+        let options = parse(&[
+            "--username",
+            "me",
+            "--password-file",
+            file.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            resolve_credentials(&options).unwrap(),
+            Some(("me".into(), "hunter2".into()))
+        );
+        assert!(matches!(
+            resolve_credentials(&parse(&["--username", "me"])),
+            Err(DaemonError::HalfCredentials)
+        ));
+        assert_eq!(
+            resolve_credentials(&parse(&["--username", "", "--password", ""])).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn local_front_ends_use_loopback() {
+        assert_eq!(
+            reachable_locally("0.0.0.0:80".parse().unwrap()),
+            "127.0.0.1:80".parse().unwrap()
+        );
+    }
+}
