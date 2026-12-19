@@ -239,6 +239,9 @@
             "folders": [],
             "rescan_on_start": true
           },
+          "updates": {
+            "check_on_start": true
+          },
           "users": {
             "banned": [],
             "buddies": [],

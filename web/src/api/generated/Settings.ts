@@ -7,6 +7,7 @@ import type { Limits } from "./Limits";
 import type { Network } from "./Network";
 import type { Profile } from "./Profile";
 import type { Shares } from "./Shares";
+import type { Updates } from "./Updates";
 import type { Users } from "./Users";
 
-export type Settings = { account: Account, network: Network, shares: Shares, downloads: Downloads, limits: Limits, appearance: Appearance, chat: Chat, users: Users, profile: Profile, };
+export type Settings = { account: Account, network: Network, shares: Shares, downloads: Downloads, limits: Limits, appearance: Appearance, chat: Chat, users: Users, profile: Profile, updates: Updates, };
