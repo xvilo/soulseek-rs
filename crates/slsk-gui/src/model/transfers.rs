@@ -129,20 +129,22 @@ pub fn leading_transfer(transfers: &BTreeMap<TransferId, Transfer>) -> Option<(&
     Some((leader, running.len() - 1))
 }
 
-/// Bar heights from 0.0 to 1.0 for the newest `count` samples, scaled to
-/// `peak`, with empty bars on the left until a minute has passed.
-#[allow(clippy::cast_precision_loss, reason = "bar heights need no precision")]
-pub fn trace_heights(samples: &[u64], peak: u64, count: usize) -> Vec<f32> {
+/// Heights from 0.0 to 1.0 for the newest `count` samples, scaled to the
+/// largest of them, so a slow minute still shows its shape.
+#[allow(clippy::cast_precision_loss, reason = "a sparkline needs no precision")]
+pub fn sparkline(samples: &[u64], count: usize) -> Vec<f32> {
     let recent = &samples[samples.len().saturating_sub(count)..];
-    let mut heights = vec![0.0; count - recent.len()];
-    heights.extend(recent.iter().map(|&sample| {
-        if peak == 0 {
-            0.0
-        } else {
-            (sample as f32 / peak as f32).min(1.0)
-        }
-    }));
-    heights
+    let peak = recent.iter().copied().max().unwrap_or(0);
+    recent
+        .iter()
+        .map(|&sample| {
+            if peak == 0 {
+                0.0
+            } else {
+                sample as f32 / peak as f32
+            }
+        })
+        .collect()
 }
 
 /// From 0.0 to 1.0. A zero-byte file counts as done once completed.
@@ -340,11 +342,11 @@ mod tests {
     }
 
     #[test]
-    fn trace_bars_are_scaled_to_the_peak_and_padded_on_the_left() {
-        assert_eq!(trace_heights(&[], 10, 3), [0.0, 0.0, 0.0]);
-        assert_eq!(trace_heights(&[5, 10], 10, 3), [0.0, 0.5, 1.0]);
-        assert_eq!(trace_heights(&[1, 2, 3, 4], 0, 2), [0.0, 0.0]);
-        assert_eq!(trace_heights(&[20], 10, 1), [1.0]);
+    fn sparklines_keep_the_newest_samples_scaled_to_their_peak() {
+        assert_eq!(sparkline(&[], 3), Vec::<f32>::new());
+        assert_eq!(sparkline(&[5, 10], 3), [0.5, 1.0]);
+        assert_eq!(sparkline(&[40, 1, 2, 4], 3), [0.25, 0.5, 1.0]);
+        assert_eq!(sparkline(&[0, 0], 3), [0.0, 0.0]);
     }
 
     #[test]

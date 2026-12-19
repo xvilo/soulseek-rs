@@ -724,3 +724,17 @@ fn the_social_tabs_follow_at_the_usual_spacing(cx: &mut TestAppContext) {
         "{between:?} between Browse and Messages, {usual:?} elsewhere"
     );
 }
+
+#[gpui::test]
+fn the_speed_traces_are_compact(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    h.cx.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    h.send(logged_in());
+    for selector in ["trace-down", "trace-up"] {
+        let width = h.bounds(selector).size.width;
+        assert!(
+            (px(120.0)..=px(160.0)).contains(&width),
+            "{selector} is {width:?} wide"
+        );
+    }
+}
