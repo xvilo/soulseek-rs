@@ -60,7 +60,7 @@ Each flag has an environment variable; containers use the variables.
 | `SEEK_TOKEN`, `SEEK_TOKEN_FILE` | `--token`, `--token-file` | The access token, or a file holding it |
 | `SEEK_USERNAME`, `SEEK_PASSWORD`, `SEEK_PASSWORD_FILE` | `--username`, `--password`, `--password-file` | Log in with this account at start. Without them, log in from the web UI |
 | `SEEK_DOWNLOADS_DIR`, `SEEK_INCOMPLETE_DIR` | `--downloads-dir`, `--incomplete-dir` | Replace the download folders in the settings at every start |
-| `SEEK_SHARES` | `--shares` | Replaces the shared folders at every start, separated by `:` |
+| `SEEK_SHARES` | `--shares` | Replaces the shared folders at every start, separated by `:` (`;` on Windows) |
 | `SEEK_LISTEN_PORT` | `--listen-port` | Replaces the port peers connect to at every start |
 | `SEEK_PORT_MAPPING` | `--port-mapping` | `false` stops `seekd` from asking the router to forward the port |
 | `SEEK_LOG_FORMAT` | `--log-format` | `text` or `json` |

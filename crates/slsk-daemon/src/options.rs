@@ -119,11 +119,12 @@ mod tests {
 
     #[test]
     fn overrides_replace_the_settings() {
+        let shares = std::env::join_paths(["/shares/a", "/shares/b"]).unwrap();
         let options = parse(&[
             "--downloads-dir",
             "/downloads",
             "--shares",
-            "/shares/a:/shares/b",
+            shares.to_str().unwrap(),
             "--listen-port",
             "31234",
             "--port-mapping",
