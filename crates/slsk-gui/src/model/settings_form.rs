@@ -117,13 +117,13 @@ mod tests {
 
     #[test]
     fn unset_download_folders_show_their_defaults() {
-        let paths = Paths::under(std::path::Path::new("/seek"));
+        let root = std::env::temp_dir();
+        let paths = Paths::under(&root.join("seek"));
         let mut settings = Settings::default();
-        settings.downloads.folder = "/music".into();
+        settings.downloads.folder = root.join("music");
         let shown = effective_download_folders(&settings, Some(&paths));
-        assert_eq!(shown.folder, std::path::Path::new("/music"));
-        assert!(shown.incomplete_folder.starts_with("/seek"));
-        assert!(shown.incomplete_folder.is_absolute());
+        assert_eq!(shown.folder, root.join("music"));
+        assert!(shown.incomplete_folder.starts_with(root.join("seek")));
     }
 
     #[test]
