@@ -172,7 +172,13 @@ fn folder_tree(app: &SeekApp, folders: &[SharedFolder], cx: &mut Context<SeekApp
                     .size(theme.text.body),
                 )
                 .child(div().truncate().child(row.name));
-            if selected { item.bg(c.selection) } else { item }
+            if selected {
+                item.bg(c.selected_row)
+                    .border_l(px(3.0))
+                    .border_color(c.accent)
+            } else {
+                item
+            }
         });
     div()
         .id("folder-tree")
