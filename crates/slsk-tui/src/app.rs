@@ -484,6 +484,12 @@ impl App {
     }
 
     /// Shows a message in the corner, the same way engine notices appear.
+    /// For a front-end attached to a `seekd` on another machine, whose
+    /// settings file this machine's update check never reads.
+    pub fn hide_local_settings(&mut self) {
+        self.settings.settings_elsewhere = true;
+    }
+
     pub fn notify(&mut self, level: NoticeLevel, text: &str) {
         self.toast = Some(Toast {
             notice: Notice {

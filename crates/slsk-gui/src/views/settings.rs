@@ -206,7 +206,7 @@ fn account(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .gap(theme.gap * 2.0)
         .child(card)
         .child(forget)
-        .child(updates)
+        .when(!app.remote, |column| column.child(updates))
         .into_any_element()
 }
 

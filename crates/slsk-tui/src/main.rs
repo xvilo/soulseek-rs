@@ -87,6 +87,9 @@ fn main() -> ExitCode {
     let color_mode = ColorMode::detect(std::env::var("COLORTERM").ok().as_deref());
     let utc_offset = *chrono::Local::now().offset();
     let mut app = App::new(client.clone(), credentials, themes, color_mode, utc_offset);
+    if paths_are_elsewhere {
+        app.hide_local_settings();
+    }
     for error in theme_errors {
         app.notify(NoticeLevel::Warning, &error.to_string());
     }

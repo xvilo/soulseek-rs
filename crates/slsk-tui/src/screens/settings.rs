@@ -342,7 +342,9 @@ fn full_path(text: &str) -> Result<PathBuf, String> {
 
 /// Every row, in the order shown.
 #[must_use]
-pub fn items(settings: &Settings) -> Vec<Item> {
+/// `settings_elsewhere` leaves out what only this machine's settings file
+/// controls, for a front-end attached to a `seekd` with its own.
+pub fn items(settings: &Settings, settings_elsewhere: bool) -> Vec<Item> {
     let mut items = vec![Item::Username, Item::ListenPort, Item::PortMapping];
     items.extend((0..settings.shares.folders.len()).map(Item::SharedFolder));
     items.extend([
@@ -364,8 +366,10 @@ pub fn items(settings: &Settings) -> Vec<Item> {
         Item::Colors,
         Item::Borders,
         Item::Glyphs,
-        Item::CheckForUpdates,
     ]);
+    if !settings_elsewhere {
+        items.push(Item::CheckForUpdates);
+    }
     items
 }
 
@@ -375,6 +379,7 @@ pub struct SettingsScreen {
     pub offset: usize,
     pub editing: Option<TextField>,
     pub error: Option<String>,
+    pub settings_elsewhere: bool,
 }
 
 impl SettingsScreen {
@@ -387,7 +392,7 @@ impl SettingsScreen {
         let Some(mut settings) = cx.state.settings.clone() else {
             return;
         };
-        let items = items(&settings);
+        let items = items(&settings, self.settings_elsewhere);
         if let Some(field) = &mut self.editing {
             let item = items[self.selected.min(items.len() - 1)];
             match key.code {
