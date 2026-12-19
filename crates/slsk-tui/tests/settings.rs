@@ -258,6 +258,6 @@ fn download_folders_may_start_at_home() {
     harness.key(KeyCode::Enter);
     clear_and_type(&mut harness, "~/Seek");
     harness.key(KeyCode::Enter);
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let home = std::env::home_dir().unwrap();
     assert_eq!(saved(&mut harness).downloads.folder, home.join("Seek"));
 }
