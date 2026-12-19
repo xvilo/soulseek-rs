@@ -844,3 +844,63 @@ fn the_transfers_toolbar_fits_the_narrowest_window(cx: &mut TestAppContext) {
         assert!(right <= px(900.0), "{selector} ends at {right:?}");
     }
 }
+
+#[gpui::test]
+fn transfer_rows_are_compact_and_columns_share_wide_windows(cx: &mut TestAppContext) {
+    use crate::app::Section;
+    use slsk_core::api::TransferState;
+    let mut h = open(cx);
+    h.cx.simulate_resize(gpui::size(px(1600.0), px(800.0)));
+    h.send(logged_in());
+    h.send(download(
+        1,
+        "Music\\A\\01 - Intro.flac",
+        TransferState::Paused,
+    ));
+    h.send(download(
+        2,
+        "Music\\A\\02 - Outro.flac",
+        TransferState::Paused,
+    ));
+    h.app
+        .update(h.cx, |app, cx| app.select_section(Section::Transfers, cx));
+    let row_height = h.app.read_with(h.cx, |app, _| app.theme.row_height);
+    let row = h.bounds("transfer-row-1");
+    assert_eq!(row.size.height, row_height);
+    let file = h.bounds("transfer-file-1");
+    assert!(
+        file.size.width < row.size.width * 0.5,
+        "the file column takes {:?} of {:?}",
+        file.size.width,
+        row.size.width
+    );
+    let (progress_1, progress_2) = (
+        h.bounds("transfer-progress-1"),
+        h.bounds("transfer-progress-2"),
+    );
+    assert!(
+        progress_1.size.width > px(160.0),
+        "{:?}",
+        progress_1.size.width
+    );
+    assert_eq!(progress_1.left(), progress_2.left());
+}
+
+#[gpui::test]
+fn the_browse_list_has_no_heading_until_someone_is_browsed(cx: &mut TestAppContext) {
+    use crate::app::Section;
+    use slsk_proto::types::SharedFolder;
+    let mut h = open(cx);
+    h.send(logged_in());
+    h.app
+        .update(h.cx, |app, cx| app.select_section(Section::Browse, cx));
+    assert!(!h.shows("browse-shares-heading"));
+    h.send(Event::BrowseResult {
+        username: "bob".into(),
+        folders: vec![SharedFolder {
+            path: "Music".into(),
+            files: Vec::new(),
+        }],
+    });
+    assert!(h.shows("browse-shares-heading"));
+}
