@@ -173,7 +173,7 @@ jobs:
 
               xattr -dr com.apple.quarantine /Applications/Seek.app
 
-          Do the same for the terminal app: \`xattr -d com.apple.quarantine slsk-tui\`.
+          Do the same for the terminal app: \`xattr -dr com.apple.quarantine slsk-tui\`.
 
           **Windows and Linux:** these builds come from CI and have not been tested by hand yet. Windows may show a SmartScreen warning because the files are not signed. The Linux desktop app needs X11 or Wayland, libxkbcommon and a Vulkan driver.
           EOF
