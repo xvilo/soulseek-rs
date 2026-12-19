@@ -140,7 +140,26 @@ mod tests {
     /// scan could leave the folder's mtime unchanged.
     fn set_old_mtime(folder: &Path) {
         let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
-        fs::File::open(folder).unwrap().set_modified(old).unwrap();
+        open_for_times(folder).set_modified(old).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn open_for_times(folder: &Path) -> fs::File {
+        fs::File::open(folder).unwrap()
+    }
+
+    /// Windows opens a folder only with backup semantics, and changing its
+    /// times needs the right to write its attributes.
+    #[cfg(windows)]
+    fn open_for_times(folder: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(folder)
+            .unwrap()
     }
 
     fn write(path: &Path, contents: &[u8]) {
