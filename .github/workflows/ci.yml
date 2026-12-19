@@ -30,3 +30,79 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --no-fail-fast
+
+  api-types:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - name: Write the TypeScript API types
+        run: cargo test -p slsk-core --features ts --lib export_bindings
+      - name: Check they are committed
+        run: |
+          git add --intent-to-add web/src/api/generated
+          git diff --exit-code web/src/api/generated || {
+            echo "::error::The TypeScript API types are out of date. Run: cargo test -p slsk-core --features ts --lib export_bindings"
+            exit 1
+          }
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v4
+      - name: Install kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz \
+            | tar -xz -C /usr/local/bin kubeconform
+      - name: Lint and validate the chart
+        run: |
+          helm lint deploy/helm/seek --strict --set auth.token=x
+          helm lint deploy/helm/seek --strict -f deploy/helm/seek/ci/full-values.yaml
+          for values in "--set auth.token=x" "-f deploy/helm/seek/ci/full-values.yaml" \
+                        "--set auth.token=x --set peer.hostPort=true" "--set auth.existingSecret=s"; do
+            # shellcheck disable=SC2086
+            helm template seek deploy/helm/seek $values | kubeconform -strict -summary
+          done
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: seek:ci
+          cache-from: type=gha,scope=seekd-amd64
+      - name: Start it and check it answers
+        run: |
+          docker run -d --name seek -p 8080:8080 -e SEEK_TOKEN=ci seek:ci
+          for _ in $(seq 1 30); do curl -fsS localhost:8080/readyz && break; sleep 1; done
+          curl -fsS localhost:8080/ | grep -q '<div id="root">'
+          docker stop seek
+          docker logs seek
