@@ -5,6 +5,7 @@
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use slsk_proto::file::{
@@ -265,13 +266,46 @@ async fn move_into_place(incomplete: PathBuf, target: PathBuf) -> std::io::Resul
         if std::fs::rename(&incomplete, &target).is_err() {
             // Renaming fails across volumes, e.g. downloads on an external
             // disk.
-            std::fs::copy(&incomplete, &target)?;
+            write_into_place(std::fs::File::open(&incomplete)?, &target)?;
             std::fs::remove_file(&incomplete)?;
         }
         Ok(target)
     })
     .await
     .map_err(std::io::Error::other)?
+}
+
+/// Writes through a temporary file beside `target`, so a copy that fails
+/// part way, e.g. on a full disk, leaves no truncated file under the final
+/// name.
+fn write_into_place(data: impl std::io::Read, target: &Path) -> std::io::Result<()> {
+    let temporary = temporary_path_beside(target);
+    let written = write_then_rename(data, &temporary, target);
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
+fn write_then_rename(
+    mut data: impl std::io::Read,
+    temporary: &Path,
+    target: &Path,
+) -> std::io::Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(temporary)?;
+    std::io::copy(&mut data, &mut file)?;
+    file.sync_all()?;
+    std::fs::rename(temporary, target)
+}
+
+/// Short, so it fits however long the target's name is, and hidden.
+fn temporary_path_beside(target: &Path) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    target.with_file_name(format!(".seek-moving-{}-{number}", std::process::id()))
 }
 
 pub(super) struct Send {
@@ -357,4 +391,55 @@ async fn send(job: Send, reporter: &Reporter) -> Result<Done, Failure> {
         path,
         bytes_per_sec: meter.bytes_per_sec(bytes_done),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+
+    use super::*;
+
+    /// Gives some bytes, then fails like a disk that filled up.
+    struct FailsPartWay {
+        given: bool,
+    }
+
+    impl Read for FailsPartWay {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if std::mem::replace(&mut self.given, true) {
+                return Err(std::io::Error::other("No space left on device"));
+            }
+            buf[..100].fill(7);
+            Ok(100)
+        }
+    }
+
+    fn entries(folder: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect()
+    }
+
+    #[test]
+    fn a_copy_that_fails_leaves_nothing_behind() {
+        let folder = tempfile::tempdir().unwrap();
+        let target = folder.path().join("song.mp3");
+
+        let copied = write_into_place(FailsPartWay { given: false }, &target);
+
+        assert!(copied.is_err());
+        assert_eq!(entries(folder.path()), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_copy_lands_under_the_final_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let target = folder.path().join("song.mp3");
+
+        write_into_place(&b"music"[..], &target).unwrap();
+
+        assert_eq!(std::fs::read(&target).unwrap(), b"music");
+        assert_eq!(entries(folder.path()), vec![target]);
+    }
 }

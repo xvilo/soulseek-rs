@@ -9,6 +9,14 @@ pub struct EngineConfig {
     /// repeated for every attempt after it.
     pub reconnect_delays: Vec<Duration>,
     pub keepalive_interval: Duration,
+    /// How long the server may take to answer our login before the attempt
+    /// counts as failed.
+    pub login_timeout: Duration,
+    /// The server connection counts as lost when nothing has arrived on it
+    /// for this long. The server answers every keepalive ping, so this
+    /// should be a little over one `keepalive_interval`. The clock stops
+    /// while the computer sleeps, so it counts from waking up.
+    pub server_silence_timeout: Duration,
     /// The address the peer listener binds to, with the port from the
     /// settings.
     pub listen_ip: Ipv4Addr,
@@ -42,7 +50,8 @@ pub struct EngineConfig {
     /// How long a download waits before asking the uploader again after a
     /// failed attempt.
     pub transfer_retry_delay: Duration,
-    /// Failed attempts in a row before a download is marked failed.
+    /// Failed attempts in a row, none of them receiving any data, before a
+    /// download is marked failed.
     pub max_transfer_retries: u32,
     /// Changes to the download list are written to disk at most this often.
     pub transfer_save_delay: Duration,
@@ -70,6 +79,8 @@ impl Default for EngineConfig {
         Self {
             reconnect_delays: [5, 10, 30, 60].map(Duration::from_secs).to_vec(),
             keepalive_interval: Duration::from_mins(5),
+            login_timeout: Duration::from_secs(30),
+            server_silence_timeout: Duration::from_mins(7),
             listen_ip: Ipv4Addr::UNSPECIFIED,
             port_mapping: PortMappingMode::Upnp,
             port_mapping_timeout: Duration::from_secs(5),

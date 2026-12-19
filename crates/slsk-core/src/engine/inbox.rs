@@ -10,7 +10,8 @@ use slsk_proto::peer::PeerMessage;
 use super::Engine;
 use super::connect::ConnectNews;
 use super::listener::IncomingConnection;
-use super::peer_connection::{ConnectionId, PeerEvent};
+use super::peer_connection::{ConnectionId, Owed, PeerEvent};
+use super::server::LinkId;
 use super::shares::SharesNews;
 use super::transfers::{TransferNews, TransferTimer};
 use crate::api::{Event, PortStatus};
@@ -28,6 +29,7 @@ pub(super) enum Background {
     /// list compresses it and that would stall the engine.
     Reply {
         connection: ConnectionId,
+        answering: Owed,
         frame: Vec<u8>,
     },
     /// Our encoded share list, built from the index of this generation.
@@ -57,6 +59,8 @@ pub(super) enum Timer {
         request: u64,
     },
     Transfer(TransferTimer),
+    /// The server took too long to answer the login on this connection.
+    Login(LinkId),
 }
 
 impl Engine {
@@ -68,7 +72,11 @@ impl Engine {
             Background::Shares(news) => self.handle_shares_news(news),
             Background::Port(status) => self.emit(Event::Port(status)),
             Background::Timer(timer) => self.timer_fired(timer),
-            Background::Reply { connection, frame } => self.send_frame_on(connection, frame),
+            Background::Reply {
+                connection,
+                answering,
+                frame,
+            } => self.send_answer_on(connection, answering, Bytes::from(frame)),
             Background::ShareList { generation, frame } => {
                 self.share_list_built(generation, frame);
             }
@@ -95,6 +103,7 @@ impl Engine {
                 self.user_info_timed_out(&username, request);
             }
             Timer::Transfer(timer) => self.transfer_timer_fired(timer),
+            Timer::Login(link) => self.login_timed_out(link),
         }
     }
 }

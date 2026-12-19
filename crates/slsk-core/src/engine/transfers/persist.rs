@@ -2,7 +2,7 @@
 //! the list and unfinished downloads survive a restart. Uploads are not
 //! kept: the downloader queues them again.
 
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -137,8 +137,29 @@ fn stored_download(saved: SavedDownload) -> StoredDownload {
 /// previous list intact.
 pub(super) fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
     let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, text)?;
-    std::fs::rename(&temp, path)
+    write_synced(&temp, text)?;
+    std::fs::rename(&temp, path)?;
+    sync_folder_of(path);
+    Ok(())
+}
+
+/// Without the syncs, a power loss soon after the rename can leave an
+/// empty file under the real name.
+fn write_synced(path: &Path, text: &str) -> io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
+}
+
+/// Makes the rename itself survive a power loss. Not every platform can
+/// open a folder, and the rename has happened either way, so failures are
+/// ignored.
+fn sync_folder_of(path: &Path) {
+    if let Some(folder) = path.parent()
+        && let Ok(folder) = std::fs::File::open(folder)
+    {
+        let _ = folder.sync_all();
+    }
 }
 
 #[cfg(test)]

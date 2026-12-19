@@ -149,3 +149,86 @@ async fn retry_that_fails_before_login_tries_again() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn a_login_without_an_answer_gives_up() {
+    let mut server = FakeServer::start().await;
+    let config = EngineConfig {
+        login_timeout: Duration::from_millis(200),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    client.connect("me", "secret");
+    server.accept().await;
+
+    let reason = client
+        .expect_event(|event| match event {
+            Event::Connection(ConnectionState::Disconnected { reason }) => Some(reason.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(
+        reason.as_deref(),
+        Some("The server did not answer the login")
+    );
+}
+
+#[tokio::test]
+async fn a_server_that_goes_silent_is_left_and_reconnected() {
+    let mut server = FakeServer::start().await;
+    let config = EngineConfig {
+        keepalive_interval: Duration::from_millis(50),
+        server_silence_timeout: Duration::from_millis(300),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    client.connect("me", "secret");
+    server.accept_login("hi").await;
+
+    let reason = client
+        .expect_event(|event| match event {
+            Event::Connection(ConnectionState::Reconnecting { reason, .. }) => Some(reason.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(reason, "The server stopped answering");
+
+    server.accept_login("back").await;
+    client
+        .expect_event(|event| {
+            matches!(event, Event::Connection(ConnectionState::LoggedIn { .. })).then_some(())
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_server_that_keeps_talking_stays_connected() {
+    let mut server = FakeServer::start().await;
+    let config = EngineConfig {
+        server_silence_timeout: Duration::from_millis(300),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    client.connect("me", "secret");
+    server.accept_login("hi").await;
+
+    for _ in 0..6 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        server
+            .send(FromServer::AdminMessage {
+                message: "still here".into(),
+            })
+            .await;
+    }
+    client.send(Command::Disconnect);
+    let state = client
+        .expect_event(|event| match event {
+            Event::Connection(
+                state @ (ConnectionState::Disconnected { .. }
+                | ConnectionState::Reconnecting { .. }),
+            ) => Some(state.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(state, ConnectionState::Disconnected { reason: None });
+}

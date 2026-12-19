@@ -2,6 +2,8 @@
 //! writes the messages the engine queues and reports every decoded message,
 //! and the end of the connection, back to the engine.
 
+use std::time::Duration;
+
 use bytes::BytesMut;
 use slsk_proto::Message;
 use slsk_proto::frame::{CodeWidth, take_frame};
@@ -10,6 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 /// Tells connections apart, so news from a connection the engine has
 /// already replaced is ignored.
@@ -34,11 +37,12 @@ impl ServerLink {
         id: LinkId,
         host: String,
         port: u16,
+        silence_timeout: Duration,
         events: mpsc::UnboundedSender<LinkEvent>,
     ) -> Self {
         let (outgoing, queued) = mpsc::unbounded_channel();
         let task = tokio::spawn(async move {
-            let reason = run_connection(id, &host, port, queued, &events).await;
+            let reason = run_connection(id, &host, port, silence_timeout, queued, &events).await;
             let _ = events.send(LinkEvent::Closed { link: id, reason });
         });
         Self { id, outgoing, task }
@@ -60,6 +64,7 @@ async fn run_connection(
     link: LinkId,
     host: &str,
     port: u16,
+    silence_timeout: Duration,
     mut queued: mpsc::UnboundedReceiver<ToServer>,
     events: &mpsc::UnboundedSender<LinkEvent>,
 ) -> String {
@@ -70,9 +75,15 @@ async fn run_connection(
     let _ = stream.set_nodelay(true);
     let (mut reader, mut writer) = stream.into_split();
     let mut buffer = BytesMut::new();
+    // Writes succeed into the socket buffer long after a sleep or a silent
+    // network drop has killed the connection, so only reads show it is
+    // alive.
+    let silence = tokio::time::sleep(silence_timeout);
+    tokio::pin!(silence);
     loop {
         tokio::select! {
             read = reader.read_buf(&mut buffer) => {
+                silence.as_mut().reset(Instant::now() + silence_timeout);
                 if let Err(reason) = handle_read(read, &mut buffer, link, events) {
                     return reason;
                 }
@@ -85,6 +96,7 @@ async fn run_connection(
                     return format!("Lost the connection to the server: {err}");
                 }
             }
+            () = &mut silence => return "The server stopped answering".into(),
         }
     }
 }
