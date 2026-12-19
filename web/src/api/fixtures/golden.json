@@ -48,21 +48,27 @@
         "messages": [
           {
             "incoming": true,
-            "text": "to the daemon",
+            "text": "hello",
             "time": 10,
             "username": "erin"
           },
           {
-            "incoming": true,
-            "text": "to the daemon",
+            "incoming": false,
+            "text": "hi",
             "time": 20,
-            "username": "erin"
+            "username": "me"
           },
           {
             "incoming": true,
-            "text": "to the daemon",
+            "text": "again",
             "time": 40,
             "username": "erin"
+          },
+          {
+            "incoming": false,
+            "text": "ok",
+            "time": 45,
+            "username": "me"
           }
         ],
         "unread": 2
@@ -71,8 +77,8 @@
         "messages": [
           {
             "incoming": true,
-            "text": "to the daemon",
-            "time": 60,
+            "text": "new",
+            "time": 5,
             "username": "frank"
           }
         ],
@@ -104,13 +110,13 @@
         "messages": [
           {
             "incoming": true,
-            "text": "in the room",
+            "text": "hey",
             "time": 30,
             "username": "carol"
           },
           {
             "incoming": true,
-            "text": "in the room",
+            "text": "later",
             "time": 35,
             "username": "carol"
           }
@@ -794,36 +800,31 @@
             "type": "Unknown"
           },
           "private_chats": {
-            "closed": {
-              "messages": [
-                {
-                  "incoming": true,
-                  "text": "to the daemon",
-                  "time": 5,
-                  "username": "closed"
-                }
-              ],
-              "unread": 0
-            },
             "erin": {
               "messages": [
                 {
                   "incoming": true,
-                  "text": "to the daemon",
+                  "text": "hello",
                   "time": 10,
                   "username": "erin"
                 },
                 {
-                  "incoming": true,
-                  "text": "to the daemon",
+                  "incoming": false,
+                  "text": "hi",
                   "time": 20,
-                  "username": "erin"
+                  "username": "me"
                 },
                 {
                   "incoming": true,
-                  "text": "to the daemon",
+                  "text": "again",
                   "time": 40,
                   "username": "erin"
+                },
+                {
+                  "incoming": false,
+                  "text": "ok",
+                  "time": 45,
+                  "username": "me"
                 }
               ],
               "unread": 0
@@ -832,8 +833,8 @@
               "messages": [
                 {
                   "incoming": true,
-                  "text": "to the daemon",
-                  "time": 60,
+                  "text": "new",
+                  "time": 5,
                   "username": "frank"
                 }
               ],
@@ -865,13 +866,13 @@
               "messages": [
                 {
                   "incoming": true,
-                  "text": "in the room",
+                  "text": "hey",
                   "time": 30,
                   "username": "carol"
                 },
                 {
                   "incoming": true,
-                  "text": "in the room",
+                  "text": "later",
                   "time": 35,
                   "username": "carol"
                 }

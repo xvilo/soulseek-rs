@@ -24,7 +24,10 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if options.token.is_none() && options.token_file.is_none() {
+    if options.token.is_none() && options.token_file.is_none() && !running.daemon_file_written {
+        // Nowhere else holds it, and without it nothing can attach.
+        tracing::warn!("no token was set, so seekd made one up: {}", running.token);
+    } else if options.token.is_none() && options.token_file.is_none() {
         tracing::info!(
             "no token was set, so seekd made one up and wrote it to {}",
             running.daemon_file().display()

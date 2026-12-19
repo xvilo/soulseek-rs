@@ -3,7 +3,6 @@
 //! what's shown.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use slsk_config::settings::Settings;
@@ -115,11 +114,18 @@ fn push_capped<T>(queue: &mut VecDeque<T>, item: T, cap: usize) {
     queue.push_back(item);
 }
 
-fn newer_than(lines: &VecDeque<ChatLine>, seen: Option<SystemTime>) -> u32 {
-    let count = match seen {
-        Some(seen) => lines.iter().filter(|line| line.time > seen).count(),
-        None => lines.len(),
-    };
+/// Incoming lines in `lines` after the last line this front-end had. Lines
+/// are matched rather than compared by time: private lines carry the
+/// server's clock, the rest the daemon's.
+fn unread_after(lines: &VecDeque<ChatLine>, last_seen: Option<&ChatLine>) -> u32 {
+    let start = last_seen
+        .and_then(|seen| lines.iter().rposition(|line| line == seen))
+        .map_or(0, |index| index + 1);
+    let count = lines
+        .iter()
+        .skip(start)
+        .filter(|line| line.incoming)
+        .count();
     u32::try_from(count).unwrap_or(u32::MAX)
 }
 
@@ -182,43 +188,20 @@ impl AppState {
     /// `Event::Connection`, so a front-end reacts to the connection the same
     /// way it does for a local engine.
     ///
-    /// Unread counts and closed private chats belong to this front-end too:
-    /// a count grows only by the lines newer than what it already had, and a
-    /// chat it closed comes back only if a new line arrived in it.
+    /// Unread counts belong to this front-end too: a count grows only by
+    /// the incoming lines after the last one it already had.
     fn replace_shared(&mut self, other: &AppState) {
-        let seen = self
-            .rooms
-            .values()
-            .filter_map(|room| room.messages.back())
-            .chain(
-                self.private_chats
-                    .values()
-                    .filter_map(|chat| chat.messages.back()),
-            )
-            .map(|line| line.time)
-            .max();
         let mut rooms = other.rooms.clone();
         for (name, room) in &mut rooms {
             room.unread = self.rooms.get(name).map_or(0, |own| {
-                own.unread + newer_than(&room.messages, own.messages.back().map(|line| line.time))
+                own.unread + unread_after(&room.messages, own.messages.back())
             });
         }
-        let mut private_chats = BTreeMap::new();
-        for (username, chat) in &other.private_chats {
-            let unread = match self.private_chats.get(username) {
-                Some(own) => {
-                    own.unread
-                        + newer_than(&chat.messages, own.messages.back().map(|line| line.time))
-                }
-                None if seen.is_none() => 0,
-                None => match newer_than(&chat.messages, seen) {
-                    0 => continue,
-                    new => new,
-                },
-            };
-            let mut chat = chat.clone();
-            chat.unread = unread;
-            private_chats.insert(username.clone(), chat);
+        let mut private_chats = other.private_chats.clone();
+        for (username, chat) in &mut private_chats {
+            let own = self.private_chats.get(username);
+            chat.unread = own.map_or(0, |own| own.unread)
+                + unread_after(&chat.messages, own.and_then(|own| own.messages.back()));
         }
         let searches = std::mem::take(&mut self.searches);
         let browses = std::mem::take(&mut self.browses);
@@ -374,6 +357,7 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
 
     use slsk_proto::types::{FileAttributes, UserStats, UserStatus};
 
@@ -606,25 +590,27 @@ mod tests {
     }
 
     #[test]
-    fn replacing_the_state_keeps_what_this_front_end_read_and_closed() {
-        let at = |secs| ChatLine {
-            time: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs),
-            ..line("bob", "hi", true)
-        };
-        let chat = |lines: &[u64], unread| PrivateChat {
-            messages: lines.iter().map(|&secs| at(secs)).collect(),
+    fn replacing_the_state_keeps_what_this_front_end_read() {
+        let said = |text: &str, incoming| line("bob", text, incoming);
+        let chat = |lines: &[(&str, bool)], unread| PrivateChat {
+            messages: lines
+                .iter()
+                .map(|&(text, incoming)| said(text, incoming))
+                .collect(),
             unread,
         };
         let mut daemon = AppState::default();
+        daemon.private_chats.insert(
+            "bob".into(),
+            chat(&[("a", true), ("b", false), ("c", true), ("d", false)], 2),
+        );
         daemon
             .private_chats
-            .insert("bob".into(), chat(&[1, 2, 3], 3));
-        daemon.private_chats.insert("closed".into(), chat(&[1], 1));
-        daemon.private_chats.insert("new".into(), chat(&[1, 4], 2));
+            .insert("new".into(), chat(&[("x", true), ("y", false)], 1));
         daemon.rooms.insert(
             "jazz".into(),
             Room {
-                messages: [at(1), at(5)].into(),
+                messages: [said("1", true), said("2", true), said("3", false)].into(),
                 unread: 900,
                 ..Room::default()
             },
@@ -634,19 +620,23 @@ mod tests {
         assert!(shared.rooms.values().all(|room| room.unread == 0));
 
         let mut state = AppState::default();
-        state.private_chats.insert("bob".into(), chat(&[1, 2], 0));
+        state
+            .private_chats
+            .insert("bob".into(), chat(&[("a", true), ("b", false)], 0));
         state.rooms.insert(
             "jazz".into(),
             Room {
-                messages: [at(1)].into(),
+                messages: [said("1", true)].into(),
                 unread: 1,
                 ..Room::default()
             },
         );
         state.apply(&Event::StateReplaced(Box::new(shared)));
-        assert_eq!(state.private_chats["bob"].unread, 1);
-        assert_eq!(state.private_chats["bob"].messages.len(), 3);
-        assert!(!state.private_chats.contains_key("closed"));
+        assert_eq!(
+            state.private_chats["bob"].unread, 1,
+            "only incoming lines count"
+        );
+        assert_eq!(state.private_chats["bob"].messages.len(), 4);
         assert_eq!(state.private_chats["new"].unread, 1);
         assert_eq!(state.rooms["jazz"].unread, 2);
     }

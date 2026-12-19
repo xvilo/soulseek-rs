@@ -281,12 +281,11 @@ impl Session {
             Command::Search { id, .. } => {
                 self.searches.insert(*id);
             }
-            Command::CancelSearch(id) if search_range(*id) != self.range => {
-                return Some("That search isn't one of yours.".into());
-            }
             Command::CancelSearch(id) => {
-                // A search from before a reconnect was already cancelled when
-                // the old session ended; closing its tab needs nothing more.
+                // A search this session didn't start is someone else's, or
+                // one from before a reconnect that the old session cancelled
+                // when it ended. Either way it isn't passed on, and closing
+                // an old tab shouldn't warn.
                 if !self.searches.remove(id) {
                     return None;
                 }
@@ -427,11 +426,7 @@ mod tests {
             );
         }
         assert_eq!(session.command(Command::CancelSearch(cancelled)), None);
-        assert!(
-            session
-                .command(Command::CancelSearch(SearchId(1)))
-                .is_some()
-        );
+        assert_eq!(session.command(Command::CancelSearch(SearchId(1))), None);
         session.cancel_searches();
         let mut sent = Vec::new();
         while let Ok(command) = commands.try_recv() {

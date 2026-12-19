@@ -52,7 +52,7 @@ fn main() {
         match start_or_attach(&paths, target) {
             // Attached to a daemon, the password belongs to the daemon's machine.
             Ok(session) if session.remote.is_some() => {
-                remote = true;
+                remote = session.paths_are_elsewhere();
                 (
                     session.client,
                     session.events,

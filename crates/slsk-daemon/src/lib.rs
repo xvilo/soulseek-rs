@@ -62,6 +62,9 @@ pub enum DaemonError {
 pub struct Running {
     pub addr: SocketAddr,
     pub token: String,
+    /// Whether `daemon.json` could be written, so a made-up token can be
+    /// found there.
+    pub daemon_file_written: bool,
     hub: Arc<Hub>,
     server: tokio::task::JoinHandle<()>,
     engine: tokio::task::JoinHandle<()>,
@@ -124,15 +127,20 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
         token: token.clone(),
         pid: std::process::id(),
     };
-    if let Err(err) = local.write(&paths) {
-        tracing::warn!(
-            "could not write {}: {err}",
-            LocalDaemon::file(&paths).display()
-        );
-    }
+    let daemon_file_written = match local.write(&paths) {
+        Ok(()) => true,
+        Err(err) => {
+            tracing::warn!(
+                "could not write {}: {err}",
+                LocalDaemon::file(&paths).display()
+            );
+            false
+        }
+    };
     tracing::info!("seekd listens on http://{addr}");
 
     Ok(Running {
+        daemon_file_written,
         addr,
         token,
         hub,

@@ -95,22 +95,27 @@ fn steps() -> Vec<Step> {
         room: "lounge".into(),
         line: line("carol", "from the daemon", 50, true),
     });
-    for (room, ms) in [("nicotine", 30), ("nicotine", 35)] {
+    // The front-end has the first lines of these, so only the later
+    // incoming ones count as unread after the snapshot.
+    for line in [
+        line("carol", "hey", 30, true),
+        line("carol", "later", 35, true),
+    ] {
         shared.apply(&Event::RoomMessage {
-            room: room.into(),
-            line: line("carol", "in the room", ms, true),
+            room: "nicotine".into(),
+            line,
         });
     }
-    for (username, ms) in [
-        ("erin", 10),
-        ("erin", 20),
-        ("erin", 40),
-        ("closed", 5),
-        ("frank", 60),
+    for (username, line) in [
+        ("erin", line("erin", "hello", 10, true)),
+        ("erin", line("me", "hi", 20, false)),
+        ("erin", line("erin", "again", 40, true)),
+        ("erin", line("me", "ok", 45, false)),
+        ("frank", line("frank", "new", 5, true)),
     ] {
         shared.apply(&Event::PrivateMessage {
             username: username.into(),
-            line: line(username, "to the daemon", ms, true),
+            line,
         });
     }
     vec![

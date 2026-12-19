@@ -64,6 +64,29 @@ pub struct Session {
     pub remote: Option<String>,
 }
 
+impl Session {
+    /// True when attached to a daemon on another machine, whose download
+    /// and share folders this machine can't open or pick.
+    #[must_use]
+    pub fn paths_are_elsewhere(&self) -> bool {
+        self.remote
+            .as_deref()
+            .is_some_and(|url| !is_loopback_url(url))
+    }
+}
+
+fn is_loopback_url(url: &str) -> bool {
+    let Ok(uri) = url.parse::<tokio_tungstenite::tungstenite::http::Uri>() else {
+        return false;
+    };
+    let Some(host) = uri.host() else { return false };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 #[derive(Debug, Error)]
 pub enum AttachError {
     #[error("Seek is already running")]
@@ -119,6 +142,24 @@ fn attach(url: String, token: Option<&str>) -> Result<Session, AttachError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_daemon_on_loopback_shares_this_machines_folders() {
+        for url in [
+            "ws://127.0.0.1:2280/api/ws",
+            "ws://localhost:2280/api/ws",
+            "ws://[::1]:2280/api/ws",
+        ] {
+            assert!(is_loopback_url(url), "{url}");
+        }
+        for url in [
+            "wss://seek.example.com/api/ws",
+            "ws://192.168.1.20:8080/api/ws",
+            "nonsense",
+        ] {
+            assert!(!is_loopback_url(url), "{url}");
+        }
+    }
 
     fn parse(args: &[&str], env: Option<&str>) -> Result<Option<RemoteTarget>, String> {
         RemoteTarget::from_args(

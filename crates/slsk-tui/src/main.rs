@@ -66,6 +66,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let paths_are_elsewhere = session.paths_are_elsewhere();
     let Session {
         client,
         events,
@@ -113,7 +114,7 @@ fn main() -> ExitCode {
         &theme_changes,
         &updates,
         &themes_dir,
-        remote.is_some(),
+        paths_are_elsewhere,
     );
     let _ = execute!(stdout(), DisableMouseCapture);
     ratatui::restore();
