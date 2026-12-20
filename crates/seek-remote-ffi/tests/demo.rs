@@ -40,12 +40,12 @@ fn the_demo_logs_in_by_itself_and_answers_searches() {
         unreachable!();
     };
     assert_eq!(username, slsk_demo::DEMO_USERNAME);
-    assert!(heard.heard(Area::Connection));
+    until(|| heard.heard(Area::Connection));
     until(|| !session.transfers().is_empty());
 
     let id = session.search("boards of canada".into());
     until(|| session.search_results(id).len() > 10);
-    assert!(heard.heard(Area::Searches));
+    until(|| heard.heard(Area::Searches));
     assert!(
         session
             .search_results(id)

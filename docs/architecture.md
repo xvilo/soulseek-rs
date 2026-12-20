@@ -22,12 +22,13 @@ This page describes the eleven crates in the workspace and the web UI, how the e
 
 An arrow means "depends on". Dependencies only point down, and `slsk-remote` sits beside the engine rather than under it. The diagram leaves out a few edges to keep it readable: `slsk-core` also uses `slsk-proto` directly, and both front-ends use `slsk-config` (themes, the keychain, the instance lock) and `slsk-proto` (the types inside events). Both front-ends also use `slsk-update`, which depends on none of the other crates. `slsk-core` uses `slsk-remote` behind its `remote` feature.
 
-`slsk-model` and `slsk-remote` link no Soulseek protocol or engine code, so a front-end that only ever attaches to `seekd` can use them alone. `scripts/check-remote-deps.sh` fails CI if either, or `seek-remote-ffi` on top of them, starts depending on `slsk-proto`, `slsk-config`, `slsk-shares` or `slsk-core`.
+`slsk-model`, `slsk-remote` and `slsk-demo` link no Soulseek protocol or engine code, so a front-end that only ever attaches to `seekd` can use them alone. `scripts/check-remote-deps.sh` fails CI if any of them, or `seek-remote-ffi` on top of them, starts depending on `slsk-proto`, `slsk-config`, `slsk-shares` or `slsk-core`.
 
 | Crate | What it owns |
 |---|---|
 | `slsk-model` | `Command`, `Event`, `AppState`, `Settings`, the data types inside them, the seekd protocol messages, and the `Client` handle |
 | `slsk-remote` | Attaching a `Client` to `seekd` over a WebSocket |
+| `slsk-demo` | A pretend engine with made-up events behind a `Client`: the desktop app's `--demo` and Seek Remote's Try the demo |
 | `seek-remote-ffi` | The core of Seek Remote, the iOS and Android apps (`mobile/`): a `seekd` session and views of its state, exposed to Swift and Kotlin through UniFFI |
 | `slsk-proto` | Soulseek message types, encoding and decoding |
 | `slsk-config` | Reading and writing `settings.toml`, themes and their reload, the keychain, folder paths, the single-copy lock |
