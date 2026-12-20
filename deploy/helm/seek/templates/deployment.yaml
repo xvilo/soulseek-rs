@@ -56,6 +56,12 @@ spec:
               value: "false"
             - name: SEEK_TOKEN_FILE
               value: /run/secrets/seek/{{ .Values.auth.keys.token }}
+            - name: SEEK_WEB
+              value: {{ .Values.http.web | quote }}
+            {{- with (include "seek.publicUrl" .) }}
+            - name: SEEK_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
             {{- if $withAccount }}
             - name: SEEK_USERNAME
               valueFrom:

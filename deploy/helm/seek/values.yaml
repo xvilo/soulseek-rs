@@ -49,6 +49,11 @@ hostNetwork: false
 
 http:
   port: 8080
+  # false serves only the API the apps and Seek Remote attach to.
+  web: true
+  # Where apps reach seekd, for pairing links. Empty uses the first ingress
+  # host when the ingress is enabled.
+  publicUrl: ""
   service:
     type: ClusterIP
     annotations: {}

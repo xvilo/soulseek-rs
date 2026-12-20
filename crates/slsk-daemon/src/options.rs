@@ -68,6 +68,35 @@ pub struct Options {
     /// `text` for people, `json` for log collectors.
     #[arg(long, env = "SEEK_LOG_FORMAT", default_value = "text")]
     pub log_format: LogFormat,
+
+    /// Serves only the API the apps attach to, without the web UI.
+    #[arg(long)]
+    pub no_web: bool,
+
+    /// `false` does the same as `--no-web`.
+    #[arg(long, env = "SEEK_WEB", default_value_t = true, action = clap::ArgAction::Set, hide = true)]
+    pub web: bool,
+
+    /// The address apps on other machines reach seekd at, such as
+    /// `https://seek.example.com`, for pairing links. Behind an ingress or a
+    /// proxy it differs from `--listen`.
+    #[arg(long, env = "SEEK_PUBLIC_URL")]
+    pub public_url: Option<String>,
+
+    #[command(subcommand)]
+    pub command: Option<DaemonCommand>,
+}
+
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum DaemonCommand {
+    /// Prints a link and a QR code that pair an app or a phone with this
+    /// seekd, then exits. Uses the token and address of the seekd running
+    /// with the same data folder, or `--token` and `--public-url`.
+    Pair {
+        /// What the app calls this seekd in its list of servers.
+        #[arg(long)]
+        name: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -77,6 +106,11 @@ pub enum LogFormat {
 }
 
 impl Options {
+    #[must_use]
+    pub fn serves_web(&self) -> bool {
+        self.web && !self.no_web
+    }
+
     /// Settings with the overrides from the command line and environment
     /// applied, or `None` when they change nothing.
     #[must_use]
@@ -115,6 +149,32 @@ mod tests {
     fn nothing_to_override_changes_nothing() {
         let options = parse(&[]);
         assert_eq!(options.override_settings(&Settings::default()), None);
+    }
+
+    #[test]
+    fn the_web_ui_can_be_turned_off() {
+        assert!(parse(&[]).serves_web());
+        assert!(!parse(&["--no-web"]).serves_web());
+        assert!(!parse(&["--web", "false"]).serves_web());
+    }
+
+    #[test]
+    fn pair_is_a_subcommand() {
+        let options = parse(&[
+            "--public-url",
+            "https://seek.example.com",
+            "pair",
+            "--name",
+            "NAS",
+        ]);
+        assert_eq!(
+            options.public_url.as_deref(),
+            Some("https://seek.example.com")
+        );
+        assert!(matches!(
+            options.command,
+            Some(DaemonCommand::Pair { name: Some(ref name) }) if name == "NAS"
+        ));
     }
 
     #[test]

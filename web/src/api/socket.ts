@@ -24,6 +24,11 @@ export interface Notification {
   text: string;
 }
 
+export interface Pairing {
+  link: string;
+  svg: string;
+}
+
 export interface Snapshot {
   state: AppState;
   link: LinkStatus;
@@ -178,6 +183,18 @@ export class SeekSocket {
     try {
       const response = await fetch("/api/appearance", { headers: { Authorization: `Bearer ${this.token}` } });
       return response.ok ? ((await response.json()) as Appearance) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** A link and QR code (SVG) that pair an app with this seekd at the
+   * address this page reached it on, unless seekd has a public URL set. */
+  async pairing(): Promise<Pairing | null> {
+    const query = new URLSearchParams({ url: socketUrl(), name: location.hostname });
+    try {
+      const response = await fetch(`/api/pair?${query}`, { headers: { Authorization: `Bearer ${this.token}` } });
+      return response.ok ? ((await response.json()) as Pairing) : null;
     } catch {
       return null;
     }

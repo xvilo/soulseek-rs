@@ -47,7 +47,29 @@ slsk-gui --remote ws://192.168.1.20:8080/api/ws
 Seek could not start: could not attach to ws://127.0.0.1:2280/api/ws: could not reach seekd: IO error: Connection refused (os error 61)
 ```
 
+Or pair it with a link instead of typing the address and token (see [Pair a device](#pair-a-device)):
+
+```sh
+slsk-tui --pair 'seek://pair?url=wss%3A%2F%2Fseek.example.com%2Fapi%2Fws&token=YOUR_TOKEN'
+```
+
 If the connection drops later, the app shows a notice, keeps trying every few seconds, and catches up when it's back. Folder paths in an attached app are paths on the machine `seekd` runs on, so "open folder" buttons don't open anything locally.
+
+## Pair a device
+
+A pairing link holds `seekd`'s address and token, so an app can attach without anyone typing either. Seek Remote on a phone scans it as a QR code. Get one in the web UI under Settings → General → Pair a device, or on the machine `seekd` runs on:
+
+```sh
+seekd --public-url https://seek.example.com pair --name "Home"
+```
+
+```
+█▀▀▀▀▀█ ▄▀▄ ▀▄█▀ █▀▀▀▀▀█
+...
+seek://pair?url=wss%3A%2F%2Fseek.example.com%2Fapi%2Fws&token=…&name=Home
+```
+
+`seekd pair` takes the token from `--token`, `SEEK_TOKEN` or `SEEK_TOKEN_FILE`, or else from the `seekd` running with the same data folder. The address is `--public-url` (`SEEK_PUBLIC_URL`): where other devices reach `seekd`, which behind an ingress or a proxy differs from `--listen`. Without it, the web UI's code uses the address the browser reached `seekd` at, and `seekd pair` uses the local address, which works only on that machine. The link carries the token, so share it like a password.
 
 ## Settings
 
@@ -64,6 +86,8 @@ Each flag has an environment variable; containers use the variables.
 | `SEEK_LISTEN_PORT` | `--listen-port` | Replaces the port peers connect to at every start |
 | `SEEK_PORT_MAPPING` | `--port-mapping` | `false` stops `seekd` from asking the router to forward the port |
 | `SEEK_LOG_FORMAT` | `--log-format` | `text` or `json` |
+| `SEEK_WEB` | `--no-web` | `false` (or `--no-web`) serves only the API the apps attach to, without the web UI |
+| `SEEK_PUBLIC_URL` | `--public-url` | Where other devices reach `seekd`, such as `https://seek.example.com`, for pairing links |
 | `RUST_LOG` | | Log filter, such as `info` or `slsk_core=debug` |
 
 The overrides are written to `settings.toml`, so the web UI shows them, but the next start replaces them again.
@@ -125,6 +149,8 @@ Then install:
 ```sh
 helm install seek oci://ghcr.io/xvilo/charts/seek -n seek --create-namespace -f values.yaml
 ```
+
+Set `http.publicUrl` if apps reach `seekd` at an address other than the first ingress host, and `http.web: false` to serve only the API.
 
 To keep secrets out of the values file, create a secret with the keys `token`, `username` and `password`, and set `auth.existingSecret` to its name and `auth.existingSecretHasAccount: true`. `values.yaml` in `deploy/helm/seek/` lists every option.
 

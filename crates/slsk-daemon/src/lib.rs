@@ -5,6 +5,7 @@
 mod http;
 mod hub;
 pub mod options;
+pub mod pairing;
 
 use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -17,6 +18,7 @@ use slsk_config::paths::Paths;
 use slsk_core::EngineConfig;
 use slsk_core::api::Command;
 use slsk_core::remote::{LocalDaemon, WEBSOCKET_PATH};
+use slsk_model::pairing::{PairingLink, websocket_url};
 use thiserror::Error;
 use tokio::net::TcpListener;
 
@@ -55,6 +57,10 @@ pub enum DaemonError {
     Listen(SocketAddr, std::io::Error),
     #[error("the engine stopped on its own")]
     EngineStopped,
+    #[error(
+        "no seekd runs with {0}, so there's no token to pair with; start seekd, or pass --token and --public-url"
+    )]
+    NothingToPair(String),
 }
 
 /// A daemon that is listening. Dropping it doesn't stop it; call
@@ -108,7 +114,11 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
     let engine = tokio::spawn(hub.clone().run(events));
     tokio::spawn(prepare_engine(hub.clone(), options.clone(), credentials));
 
-    let router = http::router(hub.clone(), &token, paths.themes_dir());
+    let site = http::Site {
+        web: options.serves_web(),
+        public_url: options.public_url.clone(),
+    };
+    let router = http::router(hub.clone(), &token, paths.themes_dir(), site);
     let mut closing = hub.closing();
     let server = tokio::spawn(async move {
         let shutdown = async move {
@@ -181,6 +191,32 @@ impl Running {
             tracing::warn!("the engine didn't finish saving the download queue in time");
         }
         LocalDaemon::remove(&self.paths);
+    }
+}
+
+/// The pairing link for the seekd these options describe: its token and
+/// public URL when given, otherwise what the running seekd with the same
+/// data folder wrote to `daemon.json`.
+pub fn pairing_link(options: &Options, name: Option<String>) -> Result<PairingLink, DaemonError> {
+    let paths = match &options.data_dir {
+        Some(dir) => Paths::under(dir),
+        None => Paths::platform().ok_or(DaemonError::NoHome)?,
+    };
+    let running = LocalDaemon::read(&paths);
+    let token = match (&options.token, &options.token_file) {
+        (None, None) => running.as_ref().map(|daemon| daemon.token.clone()),
+        _ => Some(resolve_token(options)?),
+    };
+    let url = options
+        .public_url
+        .as_deref()
+        .map(websocket_url)
+        .or_else(|| running.as_ref().map(|daemon| daemon.url.clone()));
+    match (url, token) {
+        (Some(url), Some(token)) => Ok(PairingLink { url, token, name }),
+        _ => Err(DaemonError::NothingToPair(
+            paths.data_dir.display().to_string(),
+        )),
     }
 }
 

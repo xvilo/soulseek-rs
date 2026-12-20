@@ -28,6 +28,7 @@ clap = { version = "4", features = ["derive", "env"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 subtle = "2"
 rand = "0.9"
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 mime_guess = "2"
 directories = "6"
 keyring = "4"

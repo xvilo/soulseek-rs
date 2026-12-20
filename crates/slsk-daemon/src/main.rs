@@ -2,12 +2,15 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use slsk_core::EngineConfig;
-use slsk_daemon::options::{LogFormat, Options};
+use slsk_daemon::options::{DaemonCommand, LogFormat, Options};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> ExitCode {
     let options = Options::parse();
+    if let Some(DaemonCommand::Pair { name }) = &options.command {
+        return print_pairing(&options, name.clone());
+    }
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     match options.log_format {
         LogFormat::Text => tracing_subscriber::fmt().with_env_filter(filter).init(),
@@ -46,6 +49,42 @@ async fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn print_pairing(options: &Options, name: Option<String>) -> ExitCode {
+    let link = match slsk_daemon::pairing_link(options, name) {
+        Ok(link) => link,
+        Err(err) => {
+            eprintln!("{err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let text = link.to_link();
+    if let Some(qr) = slsk_daemon::pairing::qr_text(&text) {
+        println!("{qr}");
+    }
+    println!("{text}");
+    if is_loopback_url(&link.url) {
+        eprintln!(
+            "\n{} only works on this machine. Set --public-url (SEEK_PUBLIC_URL) to the address other devices reach seekd at.",
+            link.url
+        );
+    }
+    eprintln!("\nAnyone with this link can control Seek; share it like a password.");
+    ExitCode::SUCCESS
+}
+
+fn is_loopback_url(url: &str) -> bool {
+    let host = url
+        .split_once("://")
+        .map_or(url, |(_, rest)| rest)
+        .split(['/', ':'])
+        .next()
+        .unwrap_or_default();
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Ctrl-C, or SIGTERM, which is how Docker and Kubernetes stop a container.

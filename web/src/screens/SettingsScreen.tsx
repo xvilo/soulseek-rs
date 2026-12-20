@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { Pairing } from "../api/socket";
 import type { Settings } from "../api/types";
 import { useSeek, useSocket } from "../store";
 import { AppearanceSettings } from "./AppearanceSettings";
@@ -180,6 +181,59 @@ function Editor({ initial, current, hidden }: { initial: Settings; current: Sett
   );
 }
 
+/** Shows a QR code a phone or another computer scans to attach to this
+ * seekd. It holds the token, so it stays hidden until asked for. */
+function PairDevice({ hidden }: { hidden: boolean }) {
+  const socket = useSocket();
+  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [copied, setCopied] = useState(false);
+  return (
+    <fieldset hidden={hidden} className="pair">
+      <legend>Pair a device</legend>
+      <p className="muted">
+        Scan the code with Seek Remote on a phone, or open the link on a computer with Seek installed. It carries the
+        access token, so anyone who sees it can control Seek.
+      </p>
+      {pairing ? (
+        <>
+          {/* The SVG comes from seekd's own QR encoder. */}
+          <div className="qr" dangerouslySetInnerHTML={{ __html: pairing.svg }} />
+          <code className="pair-link">{pairing.link}</code>
+          <div className="toolbar">
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard.writeText(pairing.link).then(() => setCopied(true));
+              }}
+            >
+              {copied ? "Copied" : "Copy link"}
+            </button>
+            <button type="button" onClick={() => setPairing(null)}>
+              Hide
+            </button>
+          </div>
+        </>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setFailed(false);
+            setCopied(false);
+            void socket.pairing().then((result) => {
+              setPairing(result);
+              setFailed(result === null);
+            });
+          }}
+        >
+          Show pairing code
+        </button>
+      )}
+      {failed && <p className="muted">seekd couldn't make a pairing code.</p>}
+    </fieldset>
+  );
+}
+
 export function SettingsScreen({ onForgetToken }: { onForgetToken: () => void }) {
   const socket = useSocket();
   const { state } = useSeek();
@@ -213,6 +267,7 @@ export function SettingsScreen({ onForgetToken }: { onForgetToken: () => void })
             current={state.settings}
             hidden={page !== "general"}
           />
+          <PairDevice hidden={page !== "general"} />
         </>
       ) : (
         <p className="empty">Waiting for settings…</p>

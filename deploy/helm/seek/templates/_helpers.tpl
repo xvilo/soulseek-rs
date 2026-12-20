@@ -42,3 +42,13 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- join ":" $paths }}
 {{- end }}
+
+{{/* Where apps reach seekd: http.publicUrl, or the first ingress host. */}}
+{{- define "seek.publicUrl" -}}
+{{- if .Values.http.publicUrl -}}
+{{- .Values.http.publicUrl -}}
+{{- else if and .Values.ingress.enabled .Values.ingress.hosts -}}
+{{- $host := (first .Values.ingress.hosts).host -}}
+{{- if .Values.ingress.tls -}}https://{{ $host }}{{- else -}}http://{{ $host }}{{- end -}}
+{{- end -}}
+{{- end }}

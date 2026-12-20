@@ -686,6 +686,29 @@ fieldset > button {
   align-self: flex-start;
 }
 
+.settings + .pair {
+  max-width: 640px;
+  margin-top: 1rem;
+}
+
+.pair .qr {
+  align-self: flex-start;
+  background: #fff;
+  border-radius: 8px;
+  padding: 0.5rem;
+  line-height: 0;
+}
+
+.pair .qr svg {
+  width: 240px;
+  height: 240px;
+}
+
+.pair-link {
+  word-break: break-all;
+  font-size: 0.85em;
+}
+
 legend {
   padding: 0 0.4rem;
   font-weight: 600;

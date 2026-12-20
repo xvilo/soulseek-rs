@@ -19,6 +19,7 @@ use slsk_core::api::{Command, Event, NoticeLevel, SearchId};
 use slsk_core::remote::{
     ClientMessage, PROTOCOL_VERSION, ServerMessage, WEBSOCKET_PATH, search_range,
 };
+use slsk_model::pairing::{PairingLink, websocket_url};
 use subtle::ConstantTimeEq;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
@@ -47,22 +48,79 @@ struct AppContext {
     hub: Arc<Hub>,
     token: Arc<str>,
     themes_dir: Arc<std::path::Path>,
+    public_url: Option<Arc<str>>,
 }
 
-pub fn router(hub: Arc<Hub>, token: &str, themes_dir: std::path::PathBuf) -> Router {
+/// What the HTTP side serves besides the API.
+#[derive(Debug, Clone, Default)]
+pub struct Site {
+    /// Serves the embedded web UI; without it only the API answers.
+    pub web: bool,
+    /// Where other machines reach this seekd, for pairing links.
+    pub public_url: Option<String>,
+}
+
+pub fn router(hub: Arc<Hub>, token: &str, themes_dir: std::path::PathBuf, site: Site) -> Router {
     let context = AppContext {
         hub,
         token: token.into(),
         themes_dir: themes_dir.into(),
+        public_url: site.public_url.map(Into::into),
     };
-    Router::new()
+    let router = Router::new()
         .route(WEBSOCKET_PATH, get(websocket))
         .route("/api/auth", get(check_token))
         .route("/api/appearance", get(appearance))
+        .route("/api/pair", get(pair))
         .route("/healthz", get(|| async { "ok" }))
-        .route("/readyz", get(readyz))
-        .fallback(web_ui)
-        .with_state(context)
+        .route("/readyz", get(readyz));
+    let router = if site.web {
+        router.fallback(web_ui)
+    } else {
+        router
+    };
+    router.with_state(context)
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct PairQuery {
+    /// The WebSocket URL the asking browser reached, used when no public
+    /// URL is configured.
+    url: Option<String>,
+    name: Option<String>,
+}
+
+/// A pairing link and its QR code as SVG, for the web UI to show a phone.
+async fn pair(
+    State(context): State<AppContext>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<PairQuery>,
+) -> Response {
+    if !token_matches(offered_token(&headers).as_deref(), &context.token) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(address) = context
+        .public_url
+        .as_deref()
+        .map(str::to_owned)
+        .or(query.url)
+    else {
+        return (StatusCode::BAD_REQUEST, "no address to pair with").into_response();
+    };
+    let link = PairingLink {
+        url: websocket_url(&address),
+        token: context.token.to_string(),
+        name: query.name.filter(|name| !name.trim().is_empty()),
+    }
+    .to_link();
+    match crate::pairing::qr_svg(&link) {
+        Some(svg) => axum::Json(serde_json::json!({ "link": link, "svg": svg })).into_response(),
+        None => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the link is too long for a QR code",
+        )
+            .into_response(),
+    }
 }
 
 /// The theme the web UI draws with, resolved by the same code as the apps,
@@ -441,6 +499,68 @@ mod tests {
             HeaderValue::from_static("Bearer xyz"),
         );
         assert_eq!(offered_token(&headers).as_deref(), Some("xyz"));
+    }
+
+    async fn serve(site: Site) -> std::net::SocketAddr {
+        let hub = Hub::new(slsk_core::Client::detached().client);
+        let router = router(hub, "secret", std::env::temp_dir(), site);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        addr
+    }
+
+    /// The status code and body of a plain HTTP/1.1 GET.
+    async fn get(addr: std::net::SocketAddr, path: &str, token: Option<&str>) -> (u16, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let auth = token.map_or(String::new(), |token| {
+            format!("Authorization: Bearer {token}\r\n")
+        });
+        let request =
+            format!("GET {path} HTTP/1.1\r\nHost: seek\r\n{auth}Connection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        let status = response[9..12].parse().unwrap();
+        let body = response
+            .split_once("\r\n\r\n")
+            .map_or_else(String::new, |(_, body)| body.to_owned());
+        (status, body)
+    }
+
+    #[tokio::test]
+    async fn without_the_web_ui_only_the_api_answers() {
+        let addr = serve(Site::default()).await;
+        assert_eq!(get(addr, "/", None).await.0, 404);
+        assert_eq!(get(addr, "/index.html", None).await.0, 404);
+        assert_eq!(get(addr, "/healthz", None).await.0, 200);
+        assert_eq!(get(addr, "/api/auth", Some("secret")).await.0, 204);
+    }
+
+    #[tokio::test]
+    async fn pairing_needs_the_token_and_prefers_the_public_url() {
+        let addr = serve(Site {
+            web: false,
+            public_url: Some("https://seek.example.com".into()),
+        })
+        .await;
+        let path = "/api/pair?url=ws%3A%2F%2F10.0.0.2%3A2280%2Fapi%2Fws&name=NAS";
+        assert_eq!(get(addr, path, None).await.0, 401);
+        let (status, body) = get(addr, path, Some("secret")).await;
+        assert_eq!(status, 200);
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let link = PairingLink::parse(body["link"].as_str().unwrap()).unwrap();
+        assert_eq!(link.url, "wss://seek.example.com/api/ws");
+        assert_eq!(link.token, "secret");
+        assert_eq!(link.name.as_deref(), Some("NAS"));
+        assert!(body["svg"].as_str().unwrap().contains("<svg"));
+
+        let addr = serve(Site::default()).await;
+        let (_, body) = get(addr, path, Some("secret")).await;
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let link = PairingLink::parse(body["link"].as_str().unwrap()).unwrap();
+        assert_eq!(link.url, "ws://10.0.0.2:2280/api/ws");
     }
 
     #[test]
