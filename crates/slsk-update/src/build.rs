@@ -65,6 +65,24 @@ impl BuildInfo {
         };
         format!("{}/repos/{}/releases/{release}", self.api_base, self.repo)
     }
+
+    #[must_use]
+    pub fn short_commit(&self) -> &str {
+        self.commit.get(..7).unwrap_or(&self.commit)
+    }
+
+    /// The commit's page on the GitHub (Enterprise) web host behind `api_base`.
+    #[must_use]
+    pub fn commit_url(&self) -> Option<String> {
+        if self.commit.is_empty() {
+            return None;
+        }
+        let web = match self.api_base.as_str() {
+            "https://api.github.com" => "https://github.com",
+            base => base.strip_suffix("/api/v3").unwrap_or(base),
+        };
+        Some(format!("{web}/{}/commit/{}", self.repo, self.commit))
+    }
 }
 
 #[cfg(test)]
@@ -125,5 +143,35 @@ mod tests {
             build.release_url(),
             "https://ghe.example.com/api/v3/repos/xvilo/soulseek-rs/releases/tags/latest"
         );
+    }
+
+    #[test]
+    fn the_commit_links_to_its_page_on_the_web_host() {
+        let commit = "ff79bd79ed1cdc4ad14534f39935c6b099745e11";
+        let github =
+            BuildInfo::from_values(Some("latest"), None, Some(commit), Some("o/r"), None).unwrap();
+        assert_eq!(github.short_commit(), "ff79bd7");
+        assert_eq!(
+            github.commit_url().as_deref(),
+            Some("https://github.com/o/r/commit/ff79bd79ed1cdc4ad14534f39935c6b099745e11")
+        );
+
+        let enterprise = BuildInfo::from_values(
+            Some("latest"),
+            None,
+            Some("abc"),
+            Some("o/r"),
+            Some("https://ghe.example.com/api/v3"),
+        )
+        .unwrap();
+        assert_eq!(enterprise.short_commit(), "abc");
+        assert_eq!(
+            enterprise.commit_url().as_deref(),
+            Some("https://ghe.example.com/o/r/commit/abc")
+        );
+
+        let without =
+            BuildInfo::from_values(Some("stable"), Some("1.0.0"), None, Some("o/r"), None).unwrap();
+        assert_eq!(without.commit_url(), None);
     }
 }

@@ -15,6 +15,7 @@ use slsk_config::paths::Paths;
 use slsk_config::settings::{Contrast, Corners, Density, Font, Settings};
 use slsk_config::theme::{Color, Theme};
 use slsk_core::api::Command;
+use slsk_update::build::{BuildInfo, Channel};
 
 use super::{header, sidebar_body};
 use crate::app::{SeekApp, SettingsPage};
@@ -207,7 +208,33 @@ fn account(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .child(card)
         .child(forget)
         .when(!app.remote, |column| column.child(updates))
+        .child(version(&theme))
         .into_any_element()
+}
+
+fn version(theme: &SeekTheme) -> impl IntoElement {
+    let row = div().flex().gap(theme.unit);
+    let row = match BuildInfo::from_env() {
+        Some(build) if build.channel == Channel::Stable => row.child(build.version),
+        Some(build) => {
+            let short = build.short_commit().to_owned();
+            let row = row.child("Latest build");
+            match build.commit_url() {
+                Some(url) => row.child(
+                    div()
+                        .id("version-commit")
+                        .cursor_pointer()
+                        .text_color(theme.colors.accent)
+                        .hover(gpui::Styled::underline)
+                        .on_click(move |_, _, cx| cx.open_url(&url))
+                        .child(short),
+                ),
+                None => row,
+            }
+        }
+        None => row.child("Development build"),
+    };
+    group("Version", theme).child(row)
 }
 
 fn switch_row(
