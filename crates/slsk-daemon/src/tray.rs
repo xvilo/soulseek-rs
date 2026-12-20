@@ -147,12 +147,15 @@ fn build_tray(can_open_app: bool) -> Result<(TrayIcon, Items), String> {
         menu.append(item).map_err(|err| err.to_string())?;
     }
     menu.append(&quit).map_err(|err| err.to_string())?;
-    let icon = TrayIconBuilder::new()
+    let builder = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
-        .with_tooltip("Seek")
-        .with_icon_templated(icon()?)
-        .build()
-        .map_err(|err| err.to_string())?;
+        .with_tooltip("Seek");
+    // macOS draws a template icon in the menu bar's own colour.
+    #[cfg(target_os = "macos")]
+    let builder = builder.with_icon_templated(icon()?);
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.with_icon(icon()?);
+    let icon = builder.build().map_err(|err| err.to_string())?;
     Ok((
         icon,
         Items {

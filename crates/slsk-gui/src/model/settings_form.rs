@@ -129,6 +129,7 @@ mod tests {
     #[test]
     fn every_field_round_trips_its_own_text() {
         let mut settings = Settings::default();
+        settings.network.server_host = "server.example.org".into();
         settings.limits.max_upload_kib_s = Some(512);
         for field in Field::ALL {
             let before = settings.clone();
