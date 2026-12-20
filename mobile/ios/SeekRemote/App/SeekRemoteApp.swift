@@ -4,18 +4,37 @@ import SwiftUI
 struct SeekRemoteApp: App {
     @State private var model = SessionModel()
     @State private var linkError: String?
+    @State private var offered: OfferedLink?
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(model)
                 // seek://pair?… links from a QR code app, a message or Safari.
+                // A link from a stranger would point the app at their seekd,
+                // which sees the password at the next login, so it asks first.
                 .onOpenURL { url in
                     do {
-                        try model.pair(link: url.absoluteString)
+                        let pairing = try parsePairingLink(link: url.absoluteString)
+                        offered = OfferedLink(link: url.absoluteString,
+                                              host: URL(string: pairing.url)?.host() ?? pairing.url)
                     } catch {
                         linkError = (error as? SeekError)?.message ?? error.localizedDescription
                     }
+                }
+                .alert(item: $offered) { offer in
+                    Alert(
+                        title: Text("Connect to \(offer.host)?"),
+                        message: Text("Only connect to a Seek server you run yourself. It sees your password when you log in."),
+                        primaryButton: .default(Text("Connect")) {
+                            do {
+                                try model.pair(link: offer.link)
+                            } catch {
+                                linkError = (error as? SeekError)?.message ?? error.localizedDescription
+                            }
+                        },
+                        secondaryButton: .cancel()
+                    )
                 }
                 .alert("That link won't do", isPresented: .constant(linkError != nil)) {
                     Button("OK") { linkError = nil }
@@ -24,6 +43,12 @@ struct SeekRemoteApp: App {
                 }
         }
     }
+}
+
+struct OfferedLink: Identifiable {
+    let link: String
+    let host: String
+    var id: String { link }
 }
 
 struct RootView: View {

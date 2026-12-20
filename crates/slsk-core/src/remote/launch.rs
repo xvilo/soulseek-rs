@@ -107,9 +107,9 @@ pub struct Launched {
 }
 
 /// Starts or attaches as `launch` says, and remembers a saved server or this
-/// computer as the place to open next time. When the server the app was on
-/// last can't be reached, it runs on this computer instead and says so, so
-/// a server that's gone never locks the app out.
+/// computer as the place to open next time. When a saved server can't be
+/// reached, it runs on this computer instead and says so, so a server
+/// that's gone never locks the app out.
 /// `seekd` is the daemon to start in the background when Seek runs on this
 /// computer and none is running yet; see [`super::find_seekd`].
 pub fn launch(
@@ -171,7 +171,9 @@ pub fn launch(
                 server: Some(server),
             })
         }
-        Err(err) if !remember => {
+        // A saved server that's gone never locks the app out: it runs on
+        // this computer and says why, and leaves the saved choice as it was.
+        Err(err) => {
             let notice = format!(
                 "Could not reach {}, so Seek runs on this computer. {err}",
                 server.name
@@ -184,7 +186,6 @@ pub fn launch(
                 server: None,
             })
         }
-        Err(err) => Err(err),
     }
 }
 
@@ -291,10 +292,19 @@ mod tests {
                 .shutdown(std::time::Duration::from_secs(5))
         );
 
-        assert!(matches!(
-            launch(&paths, Launch::Server("Gone".into()), &store, None),
-            Err(AttachError::Remote { .. })
-        ));
+        drop(launched.session);
+
+        let switched = launch(&paths, Launch::Server("Gone".into()), &store, None).unwrap();
+        assert!(switched.session.lock.is_some());
+        assert!(switched.notice.is_some());
+        assert!(switched.server.is_none());
+        assert!(
+            switched
+                .session
+                .client
+                .shutdown(std::time::Duration::from_secs(5))
+        );
+        drop(switched);
         assert!(matches!(
             launch(&paths, Launch::Server("Nope".into()), &store, None),
             Err(AttachError::Saved(_))

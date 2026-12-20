@@ -247,8 +247,16 @@ fn update_seekd_beside(archive: &Path, format: Format, folder: &Path, os: &str) 
         return;
     }
     let staged = staged.into_temp_path();
+    // A running seekd.exe can't be replaced on Windows, but it can be
+    // renamed, so the old copy steps aside first.
+    let aside = folder.join(format!("{name}.old"));
+    let _ = std::fs::remove_file(&aside);
+    let _ = std::fs::rename(&target, &aside);
     if install::replace_file(&staged, &target).is_ok() {
         install::strip_quarantine(&target);
+        let _ = std::fs::remove_file(&aside);
+    } else {
+        let _ = std::fs::rename(&aside, &target);
     }
 }
 

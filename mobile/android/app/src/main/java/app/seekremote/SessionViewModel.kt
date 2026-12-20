@@ -43,6 +43,8 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     val servers = ServerStore(application)
     private var session: RemoteSession? = null
     private var seenNotices = 0
+    /** Bumped by every connect or switch, so an older attempt that answers late is dropped. */
+    private var attempt = 0
 
     var phase by mutableStateOf<Phase>(Phase.Unpaired)
         private set
@@ -65,6 +67,26 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         private set
     var savedServers by mutableStateOf(servers.all)
         private set
+    /** A pairing link another app opened, waiting for the user to accept it. */
+    var offeredLink by mutableStateOf<String?>(null)
+        private set
+
+    fun offer(link: String) {
+        parsePairingLink(link)
+        offeredLink = link
+    }
+
+    fun answerOffer(accept: Boolean) {
+        val link = offeredLink ?: return
+        offeredLink = null
+        if (accept) {
+            try {
+                pair(link)
+            } catch (_: SeekException) {
+                // It parsed when offered; a store failure leaves things as they were.
+            }
+        }
+    }
 
     init {
         servers.current?.let(::connect)
@@ -83,6 +105,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     fun connect(server: ServerEntry) {
         session?.disconnect()
         session = null
+        val mine = ++attempt
         savedServers = servers.all
         servers.current = server
         phase = Phase.Connecting(server)
@@ -102,11 +125,15 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                 val connected = withContext(Dispatchers.IO) {
                     RemoteSession.connect(server.url, token, listener)
                 }
+                if (mine != attempt) {
+                    connected.disconnect()
+                    return@launch
+                }
                 session = connected
                 phase = Phase.Connected(server)
                 refresh(Area.entries.toSet())
             } catch (error: SeekException) {
-                phase = Phase.Failed(server, error.message ?: "seekd can't be reached.")
+                if (mine == attempt) phase = Phase.Failed(server, error.message ?: "seekd can't be reached.")
             }
         }
     }
@@ -121,6 +148,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun switchServer() {
+        attempt++
         session?.disconnect()
         session = null
         servers.current = null

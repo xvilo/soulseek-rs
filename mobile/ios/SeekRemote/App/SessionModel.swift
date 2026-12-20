@@ -28,6 +28,9 @@ final class SessionModel {
     let servers = ServerStore()
     private var session: RemoteSession?
     private var seenNotices = 0
+    /// Bumped by every connect or switch, so an older attempt that answers
+    /// late is dropped instead of replacing the newer one.
+    private var attempt = 0
 
     init() {
         if let server = servers.current {
@@ -60,6 +63,8 @@ final class SessionModel {
     func connect(to server: ServerEntry) {
         session?.disconnect()
         session = nil
+        attempt += 1
+        let attempt = attempt
         phase = .connecting(server)
         servers.current = server
         guard let token = servers.token(for: server) else {
@@ -70,9 +75,9 @@ final class SessionModel {
         Task.detached {
             do {
                 let session = try RemoteSession.connect(url: server.url, token: token, listener: listener)
-                await self.attached(session, to: server)
+                await self.attached(session, to: server, attempt: attempt)
             } catch {
-                await self.failed(server, error)
+                await self.failed(server, error, attempt: attempt)
             }
         }
     }
@@ -88,27 +93,31 @@ final class SessionModel {
 
     func forget(_ server: ServerEntry) {
         if servers.current == server {
-            session?.disconnect()
-            session = nil
-            phase = .unpaired
+            switchServer()
         }
         servers.remove(server)
     }
 
     func switchServer() {
+        attempt += 1
         session?.disconnect()
         session = nil
         servers.current = nil
         phase = .unpaired
     }
 
-    private func attached(_ session: RemoteSession, to server: ServerEntry) {
+    private func attached(_ session: RemoteSession, to server: ServerEntry, attempt: Int) {
+        guard attempt == self.attempt else {
+            session.disconnect()
+            return
+        }
         self.session = session
         phase = .connected(server)
         refresh(Set(Area.allCases))
     }
 
-    private func failed(_ server: ServerEntry, _ error: Error) {
+    private func failed(_ server: ServerEntry, _ error: Error, attempt: Int) {
+        guard attempt == self.attempt else { return }
         phase = .failed(server, (error as? SeekError).map(\.message) ?? error.localizedDescription)
     }
 

@@ -20,7 +20,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        openLink(intent)
+        // After a rotation the activity still holds the same intent.
+        if (savedInstanceState == null) openLink(intent)
         setContent {
             val accent = Color(0xFFF2B33D)
             val colors = if (isSystemInDarkTheme()) {
@@ -39,12 +40,16 @@ class MainActivity : ComponentActivity() {
         openLink(intent)
     }
 
-    /** seek://pair?… from a QR code app, a message or the browser. */
+    /**
+     * seek://pair?… from a QR code app, a message or the browser. A link from
+     * a stranger would point the app at their seekd, which sees the password
+     * at the next login, so the user is asked first.
+     */
     private fun openLink(intent: Intent?) {
         val link = intent?.data?.toString() ?: return
         if (!link.startsWith("seek://")) return
         try {
-            model.pair(link)
+            model.offer(link)
         } catch (_: SeekException) {
             // A broken link leaves the app where it was.
         }

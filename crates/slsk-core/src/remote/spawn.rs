@@ -46,9 +46,21 @@ pub fn spawn_seekd(exe: &Path, paths: &Paths) -> Result<LocalDaemon, String> {
     // Whoever calls this held the data folder a moment ago, so any
     // daemon.json is left over from a seekd that is gone.
     LocalDaemon::remove(paths);
-    let log = std::fs::File::create(paths.data_dir.join("seekd.log"))
-        .map_err(|err| format!("could not create seekd.log: {err}"))?;
+    // Appended to, since a seekd another app started at the same moment
+    // may already be writing it.
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(paths.data_dir.join("seekd.log"))
+        .map_err(|err| format!("could not open seekd.log: {err}"))?;
     let mut command = Command::new(exe);
+    // Settings meant for a hosted seekd (another data folder, shares,
+    // listen address) must not leak into the one serving this app.
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("SEEK_") {
+            command.env_remove(name);
+        }
+    }
     command
         .args(["--listen", "127.0.0.1:0", "--no-web", "--tray"])
         .stdin(Stdio::null())
@@ -84,8 +96,8 @@ fn wait_until_listening(child: &mut Child, paths: &Paths) -> Result<LocalDaemon,
         }
         if let Ok(Some(status)) = child.try_wait() {
             // Another app may have started one at the same moment; that
-            // one holds the folder now.
-            return LocalDaemon::read(paths).ok_or_else(|| {
+            // one holds the folder, and writes daemon.json once it listens.
+            return wait_for_other(paths, started).ok_or_else(|| {
                 format!(
                     "seekd stopped ({status}); see {}",
                     paths.data_dir.join("seekd.log").display()
@@ -98,6 +110,20 @@ fn wait_until_listening(child: &mut Child, paths: &Paths) -> Result<LocalDaemon,
                 START_TIMEOUT.as_secs(),
                 paths.data_dir.join("seekd.log").display()
             ));
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+fn wait_for_other(paths: &Paths, started: Instant) -> Option<LocalDaemon> {
+    loop {
+        if let Some(daemon) = LocalDaemon::read(paths) {
+            return Some(daemon);
+        }
+        if started.elapsed() > START_TIMEOUT
+            || slsk_config::instance::InstanceLock::acquire(paths).is_ok()
+        {
+            return None;
         }
         std::thread::sleep(POLL);
     }

@@ -154,8 +154,14 @@ fn in_process_or_attach(paths: &Paths) -> Result<Session, AttachError> {
             let daemon = LocalDaemon::read(paths).ok_or(AttachError::AlreadyRunning)?;
             // daemon.json can outlive a daemon that crashed while another
             // app took the folder; then the attempt fails and the app is
-            // simply already running.
-            attach(daemon.url, Some(&daemon.token), true).map_err(|_| AttachError::AlreadyRunning)
+            // simply already running. A seekd from another version says so.
+            attach(daemon.url, Some(&daemon.token), true).map_err(|err| match err {
+                AttachError::Remote {
+                    error: RemoteError::Version(_),
+                    ..
+                } => err,
+                _ => AttachError::AlreadyRunning,
+            })
         }
         Err(LockError::Io(err)) => Err(AttachError::Lock(err)),
     }

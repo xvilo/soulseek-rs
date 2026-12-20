@@ -93,7 +93,17 @@ fn stop_running(options: &Options) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let Some(daemon) = slsk_core::remote::LocalDaemon::read(&paths) else {
+    // daemon.json outlives a seekd that crashed, and its pid may belong to
+    // another process by now; only a held lock means seekd still runs.
+    let running = matches!(
+        slsk_config::instance::InstanceLock::acquire(&paths),
+        Err(slsk_config::instance::LockError::AlreadyRunning)
+    );
+    let daemon = slsk_core::remote::LocalDaemon::read(&paths).filter(|_| running);
+    let Some(daemon) = daemon else {
+        if !running {
+            slsk_core::remote::LocalDaemon::remove(&paths);
+        }
         eprintln!("No seekd runs with {}.", paths.data_dir.display());
         return ExitCode::FAILURE;
     };

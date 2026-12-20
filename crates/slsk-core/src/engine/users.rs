@@ -100,6 +100,12 @@ impl Engine {
 
     pub(super) fn update_settings(&mut self, mut settings: Settings) {
         settings.validate();
+        // A front-end that hasn't heard the settings yet sends the model's
+        // defaults, which leave the server's address to this crate.
+        if settings.network.server_host.trim().is_empty() {
+            slsk_config::settings::DEFAULT_SERVER_HOST
+                .clone_into(&mut settings.network.server_host);
+        }
         let old = std::mem::replace(&mut self.settings, settings);
         let new = &self.settings.network;
         let port_changed = new.listen_port != old.network.listen_port;

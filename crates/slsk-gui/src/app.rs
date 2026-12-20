@@ -538,16 +538,18 @@ impl SeekApp {
         }
     }
 
-    /// Pairing links the OS opened Seek with: each is saved, and Seek
-    /// switches to the last one.
+    /// Pairing links the OS opened Seek with. Each is saved and the
+    /// Servers page opens, but Seek doesn't switch by itself: a link from a
+    /// web page could otherwise move it to a stranger's seekd, which would
+    /// then see the account password at the next login.
     pub fn open_links(&mut self, links: &[String], cx: &mut Context<Self>) {
-        let mut chosen = None;
+        let Some(files) = self.server_files.clone() else {
+            return;
+        };
+        let mut saved = Vec::new();
         for text in links {
             let Ok(link) = PairingLink::parse(text) else {
                 continue;
-            };
-            let Some(files) = &self.server_files else {
-                return;
             };
             let (outcome, servers) = files.edit(|servers, tokens| {
                 let name = link.name.clone().unwrap_or_default();
@@ -557,12 +559,20 @@ impl SeekApp {
             });
             self.servers = Some(servers);
             match outcome {
-                Ok(server) => chosen = Some(server),
+                Ok(server) => saved.push(format!("{} ({})", server.name, server.url)),
                 Err(error) => self.notice(NoticeLevel::Error, error),
             }
         }
-        if let Some(server) = chosen {
-            self.switch_server(Some(&server), cx);
+        if !saved.is_empty() {
+            self.notice(
+                NoticeLevel::Info,
+                format!(
+                    "Saved {}. Switch to it here if you trust it.",
+                    saved.join(", ")
+                ),
+            );
+            self.ui.settings_page = SettingsPage::Servers;
+            self.select_section(Section::Settings, cx);
         }
         cx.notify();
     }

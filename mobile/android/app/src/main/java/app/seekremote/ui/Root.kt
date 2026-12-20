@@ -10,7 +10,9 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,9 +40,20 @@ import app.seekremote.SessionViewModel
 import kotlinx.coroutines.delay
 import uniffi.seek_remote.Connection
 import uniffi.seek_remote.TransferStatus
+import uniffi.seek_remote.parsePairingLink
 
 @Composable
 fun Root(model: SessionViewModel) {
+    model.offeredLink?.let { link ->
+        val host = android.net.Uri.parse(parsePairingLink(link).url).host ?: link
+        AlertDialog(
+            onDismissRequest = { model.answerOffer(false) },
+            title = { Text("Connect to $host?") },
+            text = { Text("Only connect to a Seek server you run yourself. It sees your password when you log in.") },
+            confirmButton = { TextButton(onClick = { model.answerOffer(true) }) { Text("Connect") } },
+            dismissButton = { TextButton(onClick = { model.answerOffer(false) }) { Text("Cancel") } },
+        )
+    }
     when (val phase = model.phase) {
         Phase.Unpaired -> PairScreen(model)
         is Phase.Connecting -> Centered {
