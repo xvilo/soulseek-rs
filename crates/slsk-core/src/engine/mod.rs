@@ -27,6 +27,7 @@ mod upload_status;
 mod user_info;
 mod users;
 
+use slsk_config::settings::SettingsFiles;
 use std::collections::BTreeSet;
 use std::net::SocketAddrV4;
 

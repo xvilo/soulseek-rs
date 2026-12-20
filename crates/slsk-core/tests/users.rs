@@ -2,6 +2,7 @@ mod support;
 
 use slsk_config::paths::Paths;
 use slsk_config::settings::Settings;
+use slsk_config::settings::SettingsFiles;
 use slsk_core::Client;
 use slsk_core::api::{Command, Event, NoticeLevel};
 use slsk_proto::server::{FromServer, ToServer};

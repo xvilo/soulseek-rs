@@ -1,5 +1,6 @@
 mod support;
 
+use slsk_config::settings::SettingsFiles;
 use std::time::Duration;
 
 use slsk_config::settings::Settings;

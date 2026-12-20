@@ -134,6 +134,7 @@ fn attach(url: String, token: Option<&str>, found_locally: bool) -> Result<Sessi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use slsk_config::settings::SettingsFiles;
 
     fn parse(args: &[&str], env: Option<&str>) -> Result<Option<RemoteTarget>, String> {
         RemoteTarget::from_args(

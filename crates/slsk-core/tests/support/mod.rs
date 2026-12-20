@@ -4,6 +4,7 @@
 pub mod fake_peer;
 pub mod fake_server;
 
+use slsk_config::settings::SettingsFiles;
 use std::collections::VecDeque;
 use std::net::Ipv4Addr;
 use std::time::Duration;

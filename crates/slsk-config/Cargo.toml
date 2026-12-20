@@ -14,10 +14,10 @@ serde.workspace = true
 toml.workspace = true
 notify.workspace = true
 thiserror.workspace = true
-ts-rs = { workspace = true, optional = true }
+slsk-model = { path = "../slsk-model" }
 
 [features]
-ts = ["dep:ts-rs"]
+ts = ["slsk-model/ts"]
 
 [dev-dependencies]
 tempfile.workspace = true

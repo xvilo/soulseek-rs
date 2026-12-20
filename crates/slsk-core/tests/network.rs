@@ -1,5 +1,6 @@
 mod support;
 
+use slsk_config::settings::SettingsFiles;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 

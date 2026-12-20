@@ -2,278 +2,13 @@
 //! field has a default, so an older or partly hand-written file still loads.
 
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use directories::UserDirs;
-use serde::{Deserialize, Serialize};
 
 use crate::paths::Paths;
-use crate::theme::Color;
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(default)]
-pub struct Settings {
-    pub account: Account,
-    pub network: Network,
-    pub shares: Shares,
-    pub downloads: Downloads,
-    pub limits: Limits,
-    pub appearance: Appearance,
-    pub chat: Chat,
-    pub users: Users,
-    pub profile: Profile,
-    pub updates: Updates,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(default)]
-pub struct Account {
-    pub username: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(default)]
-pub struct Network {
-    pub server_host: String,
-    pub server_port: u16,
-    pub listen_port: u16,
-    pub port_mapping: bool,
-}
-
-pub const DEFAULT_LISTEN_PORT: u16 = 2234;
-
-impl Default for Network {
-    fn default() -> Self {
-        Self {
-            server_host: "server.slsknet.org".into(),
-            server_port: 2242,
-            listen_port: DEFAULT_LISTEN_PORT,
-            port_mapping: true,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(default)]
-pub struct Shares {
-    pub folders: Vec<PathBuf>,
-    pub rescan_on_start: bool,
-}
-
-impl Default for Shares {
-    fn default() -> Self {
-        Self {
-            folders: Vec::new(),
-            rescan_on_start: true,
-        }
-    }
-}
-
-/// The folder paths depend on the machine, so they start empty here and are
-/// filled in by `Settings::fill_path_defaults`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(default)]
-pub struct Downloads {
-    pub folder: PathBuf,
-    pub incomplete_folder: PathBuf,
-    pub per_user_folders: bool,
-}
-
-impl Default for Downloads {
-    fn default() -> Self {
-        Self {
-            folder: PathBuf::new(),
-            incomplete_folder: PathBuf::new(),
-            per_user_folders: true,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(default)]
-pub struct Limits {
-    pub upload_slots: u32,
-    pub max_upload_kib_s: Option<u32>,
-    pub max_download_kib_s: Option<u32>,
-    pub max_queued_files_per_user: u32,
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            upload_slots: 3,
-            max_upload_kib_s: None,
-            max_download_kib_s: None,
-            max_queued_files_per_user: 500,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(rename_all = "lowercase")]
-pub enum Density {
-    Compact,
-    #[default]
-    Cozy,
-    Roomy,
-}
-
-/// How far apart the theme's background, surfaces and muted text sit.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(rename_all = "lowercase")]
-pub enum Contrast {
-    Soft,
-    #[default]
-    Standard,
-    High,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(rename_all = "lowercase")]
-pub enum Corners {
-    Square,
-    #[default]
-    Soft,
-    Round,
-}
-
-/// The desktop app's typeface. `Custom` names any installed family.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(rename_all = "lowercase")]
-pub enum Font {
-    #[default]
-    Bundled,
-    System,
-    Custom(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(default)]
-pub struct Appearance {
-    pub theme: String,
-    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
-    pub accent: Option<Color>,
-    pub density: Density,
-    pub font_scale: f32,
-    pub reduce_motion: bool,
-    pub contrast: Contrast,
-    pub corners: Corners,
-    pub font: Font,
-    pub terminal: Terminal,
-}
-
-impl Default for Appearance {
-    fn default() -> Self {
-        Self {
-            theme: "dark".into(),
-            accent: None,
-            density: Density::Cozy,
-            font_scale: 1.0,
-            reduce_motion: false,
-            contrast: Contrast::Standard,
-            corners: Corners::Soft,
-            font: Font::Bundled,
-            terminal: Terminal::default(),
-        }
-    }
-}
-
-/// Options only the terminal app reads.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(default)]
-pub struct Terminal {
-    pub colors: TerminalColors,
-    pub borders: Borders,
-    pub glyphs: Glyphs,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(rename_all = "lowercase")]
-pub enum TerminalColors {
-    /// Truecolour when the terminal says it has it, otherwise 256 colours.
-    #[default]
-    Auto,
-    Truecolor,
-    #[serde(rename = "256")]
-    Ansi256,
-    /// The terminal's own 16 colours and background, so its scheme shows.
-    Terminal,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(rename_all = "lowercase")]
-pub enum Borders {
-    #[default]
-    Rules,
-    Boxes,
-    None,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(rename_all = "lowercase")]
-pub enum Glyphs {
-    #[default]
-    Unicode,
-    Ascii,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(default)]
-pub struct Chat {
-    pub auto_join_rooms: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(default)]
-pub struct Users {
-    pub buddies: Vec<String>,
-    pub banned: Vec<String>,
-    pub ignored: Vec<String>,
-}
-
-/// What other users see when they ask for our user info.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(default)]
-pub struct Profile {
-    pub description: String,
-    /// An image file sent along with the description.
-    pub picture: Option<PathBuf>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(default)]
-pub struct Updates {
-    /// Release builds look for a newer version on GitHub at start and
-    /// install it for the next start.
-    pub check_on_start: bool,
-}
-
-impl Default for Updates {
-    fn default() -> Self {
-        Self {
-            check_on_start: true,
-        }
-    }
-}
+pub use slsk_model::settings::*;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadOutcome {
@@ -282,9 +17,18 @@ pub struct LoadOutcome {
     pub warning: Option<String>,
 }
 
-impl Settings {
+/// Reading and writing [`Settings`] as `settings.toml`.
+pub trait SettingsFiles: Sized {
     #[must_use]
-    pub fn default_for(paths: &Paths) -> Self {
+    fn default_for(paths: &Paths) -> Self;
+    #[must_use]
+    fn load(paths: &Paths) -> LoadOutcome;
+    fn save(&self, paths: &Paths) -> io::Result<()>;
+    fn fill_path_defaults(&mut self, paths: &Paths);
+}
+
+impl SettingsFiles for Settings {
+    fn default_for(paths: &Paths) -> Self {
         let mut settings = Self::default();
         settings.fill_path_defaults(paths);
         settings
@@ -292,8 +36,7 @@ impl Settings {
 
     /// A broken file is kept as `settings.toml.bad` so the user's edits
     /// aren't lost when the defaults are saved over it.
-    #[must_use]
-    pub fn load(paths: &Paths) -> LoadOutcome {
+    fn load(paths: &Paths) -> LoadOutcome {
         let file = paths.settings_file();
         let (mut settings, warning) = match std::fs::read_to_string(&file) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => (Self::default(), None),
@@ -324,7 +67,7 @@ impl Settings {
 
     /// Writes to a temporary file first, so a crash mid-save leaves the
     /// previous settings intact.
-    pub fn save(&self, paths: &Paths) -> io::Result<()> {
+    fn save(&self, paths: &Paths) -> io::Result<()> {
         let file = paths.settings_file();
         let temp = file.with_extension("toml.tmp");
         let text = toml::to_string_pretty(self).map_err(io::Error::other)?;
@@ -334,18 +77,10 @@ impl Settings {
         Ok(())
     }
 
-    pub fn validate(&mut self) {
-        self.appearance.font_scale = self.appearance.font_scale.clamp(0.75, 1.5);
-        self.limits.upload_slots = self.limits.upload_slots.clamp(1, 50);
-        if self.network.listen_port == 0 {
-            self.network.listen_port = DEFAULT_LISTEN_PORT;
-        }
-    }
-
     /// A relative folder, e.g. typed into the file by hand, would be
     /// resolved against wherever the app happened to start, so it is
     /// replaced like a missing one.
-    pub fn fill_path_defaults(&mut self, paths: &Paths) {
+    fn fill_path_defaults(&mut self, paths: &Paths) {
         if !self.downloads.folder.is_absolute() {
             self.downloads.folder = UserDirs::new()
                 .and_then(|dirs| dirs.download_dir().map(|dir| dir.join("Seek")))
@@ -379,6 +114,7 @@ fn sync_folder_of(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Color;
 
     fn temp_paths() -> (tempfile::TempDir, Paths) {
         let root = tempfile::tempdir().unwrap();

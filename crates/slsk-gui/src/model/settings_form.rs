@@ -2,6 +2,7 @@
 //! text is checked and written back into `Settings`.
 
 use slsk_config::paths::Paths;
+use slsk_config::settings::SettingsFiles;
 use slsk_config::settings::{Downloads, Settings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

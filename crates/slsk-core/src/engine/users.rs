@@ -2,6 +2,7 @@
 //! changes from the front-end.
 
 use slsk_config::settings::Settings;
+use slsk_config::settings::SettingsFiles;
 use slsk_proto::server::ToServer;
 use slsk_proto::types::{UserStats, UserStatus};
 

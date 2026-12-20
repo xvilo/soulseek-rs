@@ -12,19 +12,16 @@ pub struct Spacing {
     pub gap: f32,
 }
 
-impl Density {
-    #[must_use]
-    pub fn spacing(self) -> Spacing {
-        let (unit, row_height, gap) = match self {
-            Self::Compact => (4.0, 28.0, 6.0),
-            Self::Cozy => (6.0, 34.0, 10.0),
-            Self::Roomy => (8.0, 42.0, 14.0),
-        };
-        Spacing {
-            unit,
-            row_height,
-            gap,
-        }
+fn spacing(density: Density) -> Spacing {
+    let (unit, row_height, gap) = match density {
+        Density::Compact => (4.0, 28.0, 6.0),
+        Density::Cozy => (6.0, 34.0, 10.0),
+        Density::Roomy => (8.0, 42.0, 14.0),
+    };
+    Spacing {
+        unit,
+        row_height,
+        gap,
     }
 }
 
@@ -50,45 +47,39 @@ pub struct ResolvedTheme {
     pub terminal: Terminal,
 }
 
-impl Corners {
-    #[must_use]
-    pub fn radius(self) -> f32 {
-        match self {
-            Self::Square => 2.0,
-            Self::Soft => 6.0,
-            Self::Round => 10.0,
-        }
+fn corner_radius(corners: Corners) -> f32 {
+    match corners {
+        Corners::Square => 2.0,
+        Corners::Soft => 6.0,
+        Corners::Round => 10.0,
     }
 }
 
-impl Contrast {
-    /// Spreads or narrows the steps between the background and the colours
-    /// drawn on it. Soft never touches text, so it can't break legibility.
-    #[must_use]
-    pub fn apply(self, palette: Palette) -> Palette {
-        let (step, muted_toward_text) = match self {
-            Self::Soft => (0.6, 0.0),
-            Self::Standard => return palette,
-            Self::High => (1.6, 0.4),
-        };
-        let bg = palette.background;
-        let spread = |color: Color| bg.mix(color, step);
-        let extreme = if bg.luminance() < 0.5 { WHITE } else { BLACK };
-        let text = if self == Self::High {
-            palette.text.mix(extreme, 0.5)
-        } else {
-            palette.text
-        };
-        Palette {
-            chrome: spread(palette.chrome),
-            surface: spread(palette.surface),
-            surface_hover: spread(palette.surface_hover),
-            border: spread(palette.border),
-            selection: spread(palette.selection),
-            text,
-            text_muted: palette.text_muted.mix(text, muted_toward_text),
-            ..palette
-        }
+/// Spreads or narrows the steps between the background and the colours
+/// drawn on it. Soft never touches text, so it can't break legibility.
+fn apply_contrast(contrast: Contrast, palette: Palette) -> Palette {
+    let (step, muted_toward_text) = match contrast {
+        Contrast::Soft => (0.6, 0.0),
+        Contrast::Standard => return palette,
+        Contrast::High => (1.6, 0.4),
+    };
+    let bg = palette.background;
+    let spread = |color: Color| bg.mix(color, step);
+    let extreme = if bg.luminance() < 0.5 { WHITE } else { BLACK };
+    let text = if contrast == Contrast::High {
+        palette.text.mix(extreme, 0.5)
+    } else {
+        palette.text
+    };
+    Palette {
+        chrome: spread(palette.chrome),
+        surface: spread(palette.surface),
+        surface_hover: spread(palette.surface_hover),
+        border: spread(palette.border),
+        selection: spread(palette.selection),
+        text,
+        text_muted: palette.text_muted.mix(text, muted_toward_text),
+        ..palette
     }
 }
 
@@ -104,7 +95,7 @@ impl ResolvedTheme {
             .get(&appearance.theme)
             .or_else(|| library.get(FALLBACK_THEME))
             .expect("the theme library always contains dark");
-        let mut palette = appearance.contrast.apply(theme.palette);
+        let mut palette = apply_contrast(appearance.contrast, theme.palette);
         if let Some(accent) = appearance.accent {
             palette.accent = accent;
             palette.accent_text = readable_text_on(accent);
@@ -112,10 +103,10 @@ impl ResolvedTheme {
         Self {
             id: theme.id.clone(),
             palette,
-            spacing: appearance.density.spacing(),
+            spacing: spacing(appearance.density),
             font_scale: appearance.font_scale,
             reduce_motion: appearance.reduce_motion,
-            radius: appearance.corners.radius(),
+            radius: corner_radius(appearance.corners),
             font: appearance.font.clone(),
             terminal: appearance.terminal,
         }

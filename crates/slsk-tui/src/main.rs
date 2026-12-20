@@ -2,6 +2,7 @@
 //! engine (or attaches to `seekd`, see `slsk_core::remote::start_or_attach`),
 //! and runs the draw/input loop until the user quits.
 
+use slsk_config::settings::SettingsFiles;
 use std::io::{self, stdout};
 use std::process::ExitCode;
 use std::sync::Arc;
