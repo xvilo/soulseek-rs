@@ -6,7 +6,7 @@ use crate::Message;
 use crate::compress::{deflate, inflate_limited};
 use crate::error::DecodeError;
 use crate::frame::CodeWidth;
-use crate::types::{FileEntry, SharedFolder, TransferDirection};
+use crate::types::{FileEntry, SharedFolder, TransferDirection, Wire};
 use crate::wire::{Reader, Writer};
 
 mod code {

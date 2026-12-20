@@ -1,10 +1,10 @@
 use proptest::prelude::*;
-use slsk_proto::Message;
 use slsk_proto::compress::{deflate, inflate, inflate_limited};
 use slsk_proto::error::DecodeError;
 use slsk_proto::peer::{PeerMessage, TransferReply};
 use slsk_proto::types::{FileAttributes, FileEntry, SharedFolder, TransferDirection};
 use slsk_proto::wire::{Reader, Writer};
+use slsk_proto::{Message, Wire};
 
 fn decode_frame(frame: &[u8]) -> Result<PeerMessage, DecodeError> {
     let code = u32::from_le_bytes(frame[4..8].try_into().unwrap());

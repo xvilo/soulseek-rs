@@ -7186,6 +7186,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "slsk-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "ts-rs",
+]
+
+[[package]]
 name = "slsk-proto"
 version = "0.1.0"
 dependencies = [
@@ -7194,9 +7203,8 @@ dependencies = [
  "hex-literal",
  "md-5 0.10.6",
  "proptest",
- "serde",
+ "slsk-model",
  "thiserror 2.0.21",
- "ts-rs",
 ]
 
 [[package]]

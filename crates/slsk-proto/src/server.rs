@@ -6,7 +6,7 @@ use std::net::Ipv4Addr;
 use crate::Message;
 use crate::error::DecodeError;
 use crate::frame::CodeWidth;
-use crate::types::{ConnectionType, UserStats, UserStatus};
+use crate::types::{ConnectionType, UserStats, UserStatus, Wire};
 use crate::wire::{Reader, Writer};
 
 mod code {
@@ -459,7 +459,7 @@ impl Message for ToServer {
                 query: r.get_string()?,
             },
             code::SET_STATUS => Self::SetStatus {
-                status: UserStatus::from_u32(r.get_i32()?.cast_unsigned())?,
+                status: crate::types::user_status_from_u32(r.get_i32()?.cast_unsigned())?,
             },
             code::SHARED_FOLDERS_FILES => Self::SharedFoldersFiles {
                 folders: r.get_u32()?,

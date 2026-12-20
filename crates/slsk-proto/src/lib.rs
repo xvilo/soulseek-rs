@@ -9,6 +9,7 @@ pub mod frame;
 pub mod login;
 pub mod server;
 pub mod types;
+pub use types::Wire;
 pub mod wire;
 
 use error::DecodeError;

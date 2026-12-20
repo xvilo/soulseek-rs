@@ -12,11 +12,10 @@ bytes.workspace = true
 flate2.workspace = true
 md-5.workspace = true
 thiserror.workspace = true
-serde.workspace = true
-ts-rs = { workspace = true, optional = true }
+slsk-model = { path = "../slsk-model" }
 
 [features]
-ts = ["dep:ts-rs"]
+ts = ["slsk-model/ts"]
 
 [dev-dependencies]
 proptest.workspace = true
