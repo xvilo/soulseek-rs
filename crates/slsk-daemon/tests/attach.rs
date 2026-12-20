@@ -321,3 +321,18 @@ async fn front_ends_cannot_stop_the_daemon_or_borrow_search_ids() {
     setup.server.expect_message(ToServer::GetRoomList).await;
     setup.daemon.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_hears_that_seekd_stopped_rather_than_lost_it() {
+    let setup = logged_in_daemon().await;
+    let (client, mut events) = attach(&setup.daemon, TOKEN).await.unwrap();
+    expect_attached(&mut events).await;
+    setup.daemon.stop().await;
+    expect_event(&mut events, |event| {
+        slsk_core::remote::daemon_stopped(event).then_some(())
+    })
+    .await;
+    tokio::task::spawn_blocking(move || client.shutdown(Duration::from_secs(5)))
+        .await
+        .unwrap();
+}

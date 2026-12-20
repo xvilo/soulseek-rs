@@ -68,6 +68,7 @@ fn open_with(
         servers,
         current_server: None,
         notice: None,
+        quit_with_daemon: false,
     };
     let (app, cx) = cx.add_window_view(|window, cx| SeekApp::new(startup, window, cx));
     cx.run_until_parked();
@@ -427,6 +428,7 @@ fn the_keychain_is_read_once_per_username(cx: &mut TestAppContext) {
         servers: None,
         current_server: None,
         notice: None,
+        quit_with_daemon: false,
     };
     let (_app, cx) = cx.add_window_view(|window, cx| SeekApp::new(startup, window, cx));
     cx.run_until_parked();

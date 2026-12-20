@@ -17,6 +17,21 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// The path of the WebSocket on the daemon's HTTP port.
 pub const WEBSOCKET_PATH: &str = "/api/ws";
 
+/// The reason in the close frame seekd sends when it stops, so an app can
+/// tell a daemon that quit from a connection that broke.
+pub const STOPPING: &str = "seekd stopped";
+
+/// True for the event an attached app gets when its seekd stopped, as
+/// opposed to a connection that broke and may come back.
+#[must_use]
+pub fn daemon_stopped(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Connection(crate::api::ConnectionState::Disconnected { reason: Some(reason) })
+            if reason.ends_with(STOPPING)
+    )
+}
+
 /// Search ids are split into ranges of this size, one per attached
 /// front-end, so two front-ends never pick the same id. Range 0 belongs to
 /// an engine a front-end runs itself.

@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use slsk_core::api::{Command, Event};
+use slsk_core::api::{Command, ConnectionState, Event};
 use slsk_core::remote::MAX_RANGES;
 use slsk_core::state::AppState;
 use slsk_core::{Client, EventReceiver};
@@ -27,6 +27,12 @@ struct Inner {
     state: AppState,
     /// Search id ranges in use. Range 0 is never handed out.
     ranges: BTreeSet<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Status {
+    pub logged_in_as: Option<String>,
+    pub active_transfers: usize,
 }
 
 /// What a front-end gets when it attaches, or catches up after falling
@@ -62,6 +68,26 @@ impl Hub {
             .map_or_else(slsk_config::settings::Appearance::default, |settings| {
                 settings.appearance.clone()
             })
+    }
+
+    /// What the tray icon shows.
+    #[must_use]
+    pub fn status(&self) -> Status {
+        let inner = self.inner();
+        let logged_in_as = match &inner.state.connection {
+            ConnectionState::LoggedIn { username, .. } => Some(username.clone()),
+            _ => None,
+        };
+        let active_transfers = inner
+            .state
+            .transfers
+            .values()
+            .filter(|transfer| !transfer.state.is_finished())
+            .count();
+        Status {
+            logged_in_as,
+            active_transfers,
+        }
     }
 
     pub fn client(&self) -> &Client {

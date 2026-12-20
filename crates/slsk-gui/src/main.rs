@@ -17,7 +17,7 @@ use slsk_config::credentials::{CredentialStore, KeychainStore, MemoryStore};
 use slsk_config::paths::Paths;
 use slsk_config::servers::ServerFiles;
 use slsk_config::settings::{Settings, SettingsFiles};
-use slsk_core::remote::{AttachError, Launch, Launched, launch};
+use slsk_core::remote::{AttachError, Launch, Launched, find_seekd, launch};
 use slsk_gui::app::{SeekApp, Startup};
 use slsk_gui::components::button::{Variant, button};
 use slsk_gui::demo;
@@ -47,18 +47,19 @@ fn main() {
     let mut remote = false;
     let mut notice = None;
     let mut current_server = None;
+    let mut quit_with_daemon = false;
     let (client, events, credentials, lock): (_, _, Arc<dyn CredentialStore>, _) = if demo_mode {
         let (client, events) = demo::start();
         (client, events, Arc::new(MemoryStore::default()), None)
     } else {
-        match launch(&paths, choice, &KeychainStore) {
-            // Attached to a daemon, the password belongs to the daemon's machine.
+        match launch(&paths, choice, &KeychainStore, find_seekd().as_deref()) {
+            // Attached to a daemon elsewhere, the password belongs to that machine.
             Ok(Launched {
                 session,
                 notice: launched_notice,
                 server,
-            }) if session.remote.is_some() => {
-                remote = session.paths_are_elsewhere();
+            }) if session.paths_are_elsewhere() => {
+                remote = true;
                 notice = launched_notice;
                 current_server = server.map(|server| server.url);
                 (
@@ -71,9 +72,11 @@ fn main() {
             Ok(Launched {
                 session,
                 notice: launched_notice,
-                ..
+                server,
             }) => {
                 notice = launched_notice;
+                quit_with_daemon = session.found_locally;
+                current_server = server.map(|server| server.url);
                 (
                     session.client,
                     session.events,
@@ -117,6 +120,7 @@ fn main() {
         }),
         current_server,
         notice,
+        quit_with_daemon,
     };
 
     // macOS hands over seek:// links to a running app as events, not

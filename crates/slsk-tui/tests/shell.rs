@@ -242,3 +242,24 @@ fn the_deck_keeps_the_connection_when_space_runs_out() {
     assert!(deck.contains("↓"), "{deck}");
     assert!(!deck.contains("shared"), "{deck}");
 }
+
+#[test]
+fn the_app_quits_with_the_seekd_on_this_computer_but_not_with_a_broken_link() {
+    use slsk_core::api::{ConnectionState, Event};
+    let lost = |reason: &str| {
+        Event::Connection(ConnectionState::Disconnected {
+            reason: Some(format!("Lost the connection to seekd: {reason}")),
+        })
+    };
+    let mut harness = Harness::logged_in();
+    harness.app.quit_with_daemon();
+    harness.event(lost("seekd stopped answering"));
+    assert!(!harness.app.should_quit());
+    harness.event(lost(slsk_core::remote::STOPPING));
+    assert!(harness.app.should_quit());
+    assert!(harness.app.daemon_stopped());
+
+    let mut elsewhere = Harness::logged_in();
+    elsewhere.event(lost(slsk_core::remote::STOPPING));
+    assert!(!elsewhere.app.should_quit());
+}

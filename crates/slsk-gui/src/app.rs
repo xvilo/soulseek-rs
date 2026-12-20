@@ -222,6 +222,10 @@ impl Default for UiState {
 }
 
 /// Everything `main` (or a test) hands to the root view.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches main sets once at start"
+)]
 pub struct Startup {
     pub client: Client,
     pub events: EventReceiver,
@@ -240,12 +244,16 @@ pub struct Startup {
     /// Shown once the window is up, such as why Seek didn't attach to the
     /// server it was on last.
     pub notice: Option<String>,
+    /// Attached to a seekd on this computer: quit when it is quit from
+    /// its menu-bar icon.
+    pub quit_with_daemon: bool,
 }
 
 pub struct SeekApp {
     pub client: Client,
     pub remote: bool,
     server_files: Option<ServerFiles>,
+    quit_with_daemon: bool,
     pub servers: Option<Vec<SavedServer>>,
     pub current_server: Option<String>,
     can_update: bool,
@@ -306,6 +314,7 @@ impl SeekApp {
             client: startup.client,
             remote: startup.remote,
             server_files: startup.servers,
+            quit_with_daemon: startup.quit_with_daemon,
             servers,
             current_server: startup.current_server,
             can_update: startup.can_update,
@@ -613,6 +622,10 @@ impl SeekApp {
     }
 
     pub fn handle_event(&mut self, event: &Event, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quit_with_daemon && slsk_core::remote::daemon_stopped(event) {
+            cx.quit();
+            return;
+        }
         let was_logged_in = self.state.is_logged_in();
         self.state.apply(event);
         match event {

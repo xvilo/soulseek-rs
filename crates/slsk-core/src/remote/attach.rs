@@ -6,6 +6,9 @@ use slsk_config::instance::{InstanceLock, LockError};
 use slsk_config::paths::Paths;
 use thiserror::Error;
 
+use std::path::Path;
+
+use super::spawn::spawn_seekd;
 use super::{LocalDaemon, RemoteError};
 use crate::{Client, EventReceiver};
 
@@ -95,9 +98,47 @@ pub fn start_or_attach(
     paths: &Paths,
     target: Option<RemoteTarget>,
 ) -> Result<Session, AttachError> {
+    start_or_attach_with(paths, target, None).map(|(session, _)| session)
+}
+
+/// Like [`start_or_attach`], but with no Seek running, starts `seekd` from
+/// `seekd` in the background and attaches to it, so the next app joins the
+/// same session. Falls back to running the engine itself when that fails,
+/// and returns why as a notice.
+pub fn start_or_attach_with(
+    paths: &Paths,
+    target: Option<RemoteTarget>,
+    seekd: Option<&Path>,
+) -> Result<(Session, Option<String>), AttachError> {
     if let Some(target) = target {
-        return attach(target.url, target.token.as_deref(), false);
+        return attach(target.url, target.token.as_deref(), false).map(|session| (session, None));
     }
+    let mut notice = None;
+    if let Some(seekd) = seekd {
+        match InstanceLock::acquire(paths) {
+            Ok(lock) => {
+                drop(lock);
+                match spawn_seekd(seekd, paths) {
+                    Ok(daemon) => match attach(daemon.url, Some(&daemon.token), true) {
+                        Ok(session) => return Ok((session, None)),
+                        Err(err) => {
+                            notice =
+                                Some(format!("Could not attach to the background Seek: {err}"));
+                        }
+                    },
+                    Err(err) => {
+                        notice = Some(format!("Could not start Seek in the background: {err}"));
+                    }
+                }
+            }
+            Err(LockError::AlreadyRunning) => {}
+            Err(LockError::Io(err)) => return Err(AttachError::Lock(err)),
+        }
+    }
+    in_process_or_attach(paths).map(|session| (session, notice))
+}
+
+fn in_process_or_attach(paths: &Paths) -> Result<Session, AttachError> {
     match InstanceLock::acquire(paths) {
         Ok(lock) => {
             let (client, events) = crate::start_engine(paths.clone());

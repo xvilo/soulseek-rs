@@ -21,7 +21,11 @@ INFO seekd: no token was set, so seekd made one up and wrote it to /Users/YOU/Li
 
 Open <http://127.0.0.1:2280>, paste the `token` from `daemon.json`, and log in. The token isn't logged, so it doesn't end up wherever your logs go. `seekd` uses the same data folder as the apps, so it finds your settings, shares and download queue.
 
-While `seekd` runs, starting `slsk-tui` or `slsk-gui` attaches them to it instead of refusing to run, using the address and token in `daemon.json`. That's how you run the terminal and desktop apps side by side. It only works when `seekd` starts first: an app that started its own engine holds the data folder, and `seekd` then refuses to start:
+While `seekd` runs, starting `slsk-tui` or `slsk-gui` attaches them to it instead of refusing to run, using the address and token in `daemon.json`.
+
+You rarely need to start it yourself, though. When an app starts and finds no Seek running, it starts the `seekd` that came with it (next to its executable, inside `Seek.app` on macOS, or on `PATH`) in the background, without the web UI, and attaches to it. The next app attaches to the same one, which is how the terminal and desktop apps run side by side on one connection. Quitting the apps leaves `seekd` and its downloads running; it shows an icon in the menu bar (macOS) or notification area (Windows) that says who is logged in and how many transfers run, with "Open Seek" and "Quit Seek". Quitting it there saves the download queue and quits the apps attached to it. On Linux there is no icon; stop it with `seekd stop`. Its log is `seekd.log` in the data folder. Set `SEEK_IN_PROCESS=1` to have an app run the engine itself as before.
+
+An app that runs its engine itself holds the data folder, and `seekd` then refuses to start:
 
 ```
 ERROR seekd: another Seek already uses /Users/YOU/Library/Application Support/org.soulseek-rs.Seek

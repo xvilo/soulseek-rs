@@ -19,7 +19,9 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use slsk_model::api::{Command, ConnectionState, Event, NoticeLevel};
 use slsk_model::client::{Client, EventReceiver};
-use slsk_model::remote::{ClientMessage, PROTOCOL_VERSION, SEARCH_IDS_PER_RANGE, ServerMessage};
+use slsk_model::remote::{
+    ClientMessage, PROTOCOL_VERSION, SEARCH_IDS_PER_RANGE, STOPPING, ServerMessage,
+};
 use slsk_model::state::AppState;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -319,6 +321,9 @@ impl Bridge {
                             }
                             Err(err) => tracing::warn!("unreadable message from seekd: {err}"),
                         },
+                        Message::Close(Some(frame)) if frame.reason.as_str() == STOPPING => {
+                            return Ended::Lost(STOPPING.into());
+                        }
                         Message::Close(_) => return Ended::Lost("seekd closed the connection".into()),
                         _ => {}
                     }

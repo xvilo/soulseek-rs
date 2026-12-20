@@ -17,7 +17,7 @@ use slsk_config::settings::Font;
 use slsk_config::theme::ThemeLibrary;
 use slsk_core::api::{Command, Event, NoticeLevel, SearchId};
 use slsk_core::remote::{
-    ClientMessage, PROTOCOL_VERSION, ServerMessage, WEBSOCKET_PATH, search_range,
+    ClientMessage, PROTOCOL_VERSION, STOPPING, ServerMessage, WEBSOCKET_PATH, search_range,
 };
 use slsk_model::pairing::{PairingLink, websocket_url};
 use subtle::ConstantTimeEq;
@@ -302,7 +302,11 @@ impl Session {
         loop {
             tokio::select! {
                 _ = closing.changed() => {
-                    let _ = sink.send(Message::Close(None)).await;
+                    let frame = axum::extract::ws::CloseFrame {
+                        code: axum::extract::ws::close_code::AWAY,
+                        reason: STOPPING.into(),
+                    };
+                    let _ = sink.send(Message::Close(Some(frame))).await;
                     break;
                 }
                 message = stream.next() => {

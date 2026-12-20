@@ -103,8 +103,9 @@ jobs:
         run: |
           $dir = "target/${{ matrix.target }}/release"
           New-Item -ItemType Directory -Force dist | Out-Null
-          Compress-Archive -Path "$dir/slsk-gui.exe", README.md -DestinationPath "dist/seek-gui-$env:VERSION-${{ matrix.name }}.zip"
-          Compress-Archive -Path "$dir/slsk-tui.exe", README.md -DestinationPath "dist/seek-tui-$env:VERSION-${{ matrix.name }}.zip"
+          # The apps start seekd from beside them when no Seek runs yet.
+          Compress-Archive -Path "$dir/slsk-gui.exe", "$dir/seekd.exe", README.md -DestinationPath "dist/seek-gui-$env:VERSION-${{ matrix.name }}.zip"
+          Compress-Archive -Path "$dir/slsk-tui.exe", "$dir/seekd.exe", README.md -DestinationPath "dist/seek-tui-$env:VERSION-${{ matrix.name }}.zip"
           Compress-Archive -Path "$dir/seekd.exe", README.md -DestinationPath "dist/seekd-$env:VERSION-${{ matrix.name }}.zip"
 
       - name: Package for Linux
@@ -112,8 +113,9 @@ jobs:
         run: |
           dir=target/${{ matrix.target }}/release
           mkdir -p dist gui tui daemon
-          cp "$dir/slsk-gui" README.md gui/
-          cp "$dir/slsk-tui" README.md tui/
+          # The apps start seekd from beside them when no Seek runs yet.
+          cp "$dir/slsk-gui" "$dir/seekd" README.md gui/
+          cp "$dir/slsk-tui" "$dir/seekd" README.md tui/
           cp "$dir/seekd" README.md daemon/
           tar -czf "dist/seek-gui-$VERSION-${{ matrix.name }}.tar.gz" -C gui .
           tar -czf "dist/seek-tui-$VERSION-${{ matrix.name }}.tar.gz" -C tui .
@@ -152,14 +154,17 @@ jobs:
           cp README.md tui/
           lipo -create -output daemon/seekd arm/seekd x86/seekd
           cp README.md daemon/
+          # The apps start seekd from beside them when no Seek runs yet.
+          cp daemon/seekd tui/
 
           app=arm/Seek.app
           exe=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
           lipo -create -output "$app/Contents/MacOS/$exe" arm/slsk-gui x86/slsk-gui
+          cp daemon/seekd "$app/Contents/MacOS/seekd"
           # Replacing the binary breaks the bundle's ad-hoc signature, and
           # Apple silicon refuses to run arm64 code without a valid one.
           codesign --force --deep --sign - "$app"
-          codesign --force --sign - tui/slsk-tui
+          codesign --force --sign - tui/slsk-tui tui/seekd
           codesign --force --sign - daemon/seekd
           lipo -archs tui/slsk-tui
           lipo -archs daemon/seekd

@@ -114,6 +114,15 @@ pub struct App {
     quit: bool,
     server_files: Option<ServerFiles>,
     relaunch: Option<Vec<String>>,
+    daemon: DaemonTie,
+}
+
+/// Whether the app quits along with the seekd it runs against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DaemonTie {
+    None,
+    QuitsWithIt,
+    Stopped,
 }
 
 impl App {
@@ -157,6 +166,7 @@ impl App {
             quit: false,
             server_files: None,
             relaunch: None,
+            daemon: DaemonTie::None,
         }
     }
 
@@ -166,6 +176,18 @@ impl App {
         let servers = Servers::load(&files.paths).servers;
         self.settings.servers = Some(ServerList { servers, current });
         self.server_files = Some(files);
+    }
+
+    /// Quits along with the seekd this app started or found on this
+    /// computer, when that one is quit from its icon.
+    pub fn quit_with_daemon(&mut self) {
+        self.daemon = DaemonTie::QuitsWithIt;
+    }
+
+    /// True when the app quit because its seekd stopped.
+    #[must_use]
+    pub fn daemon_stopped(&self) -> bool {
+        self.daemon == DaemonTie::Stopped
     }
 
     /// The arguments to start Seek again with after quitting, when the
@@ -259,6 +281,10 @@ impl App {
     }
 
     pub fn handle_event(&mut self, event: &Event) {
+        if self.daemon == DaemonTie::QuitsWithIt && slsk_core::remote::daemon_stopped(event) {
+            self.daemon = DaemonTie::Stopped;
+            self.quit = true;
+        }
         let was_logged_in = self.state.is_logged_in();
         self.state.apply(event);
         match event {

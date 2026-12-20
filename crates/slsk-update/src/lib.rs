@@ -210,6 +210,7 @@ impl Updater {
                     install::replace_file(&staged, exe)?;
                 }
                 install::strip_quarantine(exe);
+                update_seekd_beside(archive.path(), format, folder, &self.os);
                 Ok(())
             }
         }
@@ -220,6 +221,34 @@ impl Updater {
             &self.target;
         path.parent()
             .ok_or_else(|| not_found(format!("{} has no folder", path.display())))
+    }
+}
+
+/// The apps start the `seekd` that sits next to them, so it is updated
+/// along with them when the download has one. It may be running, which
+/// Windows won't let it be replaced while; then it stays as it was until
+/// the next update.
+fn update_seekd_beside(archive: &Path, format: Format, folder: &Path, os: &str) {
+    let name = if os == "windows" {
+        "seekd.exe"
+    } else {
+        "seekd"
+    };
+    let target = folder.join(name);
+    if !target.is_file() {
+        return;
+    }
+    let Ok(mut staged) = NamedTempFile::with_prefix_in(STAGING_PREFIX, folder) else {
+        return;
+    };
+    if archive::extract_file(archive, format, name, staged.as_file_mut()).is_err()
+        || staged.as_file_mut().sync_all().is_err()
+    {
+        return;
+    }
+    let staged = staged.into_temp_path();
+    if install::replace_file(&staged, &target).is_ok() {
+        install::strip_quarantine(&target);
     }
 }
 

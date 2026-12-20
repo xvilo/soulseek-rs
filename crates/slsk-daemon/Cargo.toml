@@ -30,6 +30,16 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+# The menu-bar or tray icon an app-started seekd shows. Linux would need
+# GTK and an appindicator library, so it has none there.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+tray-icon = { version = "0.28", optional = true, default-features = false }
+tao = { version = "0.38", optional = true, default-features = false }
+
+[features]
+default = ["tray"]
+tray = ["dep:tray-icon", "dep:tao"]
+
 [dev-dependencies]
 slsk-core = { path = "../slsk-core", features = ["remote"] }
 slsk-proto = { path = "../slsk-proto" }

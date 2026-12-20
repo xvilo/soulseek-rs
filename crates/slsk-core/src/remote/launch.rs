@@ -7,7 +7,9 @@ use slsk_config::paths::Paths;
 use slsk_config::servers::{SavedServer, Servers};
 use slsk_remote::PairingLink;
 
-use super::attach::{AttachError, RemoteTarget, Session, start_or_attach};
+use std::path::Path;
+
+use super::attach::{AttachError, RemoteTarget, Session, start_or_attach, start_or_attach_with};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Launch {
@@ -108,10 +110,13 @@ pub struct Launched {
 /// computer as the place to open next time. When the server the app was on
 /// last can't be reached, it runs on this computer instead and says so, so
 /// a server that's gone never locks the app out.
+/// `seekd` is the daemon to start in the background when Seek runs on this
+/// computer and none is running yet; see [`super::find_seekd`].
 pub fn launch(
     paths: &Paths,
     launch: Launch,
     store: &dyn CredentialStore,
+    seekd: Option<&Path>,
 ) -> Result<Launched, AttachError> {
     let mut servers = Servers::load(paths);
     let (server, remember) = match launch {
@@ -143,9 +148,9 @@ pub fn launch(
         if remember && servers.current.take().is_some() {
             let _ = servers.save(paths);
         }
-        return start_or_attach(paths, None).map(|session| Launched {
+        return start_or_attach_with(paths, None, seekd).map(|(session, notice)| Launched {
             session,
-            notice: None,
+            notice,
             server: None,
         });
     };
@@ -171,9 +176,11 @@ pub fn launch(
                 "Could not reach {}, so Seek runs on this computer. {err}",
                 server.name
             );
-            start_or_attach(paths, None).map(|session| Launched {
+            start_or_attach_with(paths, None, seekd).map(|(session, spawn_notice)| Launched {
                 session,
-                notice: Some(notice),
+                notice: Some(
+                    spawn_notice.map_or(notice.clone(), |more| format!("{notice} {more}")),
+                ),
                 server: None,
             })
         }
@@ -273,7 +280,7 @@ mod tests {
         servers.current = Some(url.clone());
         servers.save(&paths).unwrap();
 
-        let launched = launch(&paths, Launch::Last, &store).unwrap();
+        let launched = launch(&paths, Launch::Last, &store, None).unwrap();
         assert!(launched.session.lock.is_some());
         assert!(launched.notice.unwrap().contains("Could not reach Gone"));
         assert_eq!(Servers::load(&paths).current, Some(url.clone()));
@@ -285,11 +292,11 @@ mod tests {
         );
 
         assert!(matches!(
-            launch(&paths, Launch::Server("Gone".into()), &store),
+            launch(&paths, Launch::Server("Gone".into()), &store, None),
             Err(AttachError::Remote { .. })
         ));
         assert!(matches!(
-            launch(&paths, Launch::Server("Nope".into()), &store),
+            launch(&paths, Launch::Server("Nope".into()), &store, None),
             Err(AttachError::Saved(_))
         ));
     }
@@ -303,7 +310,7 @@ mod tests {
         servers.add("Home", "ws://h/api/ws", "t", &store).unwrap();
         servers.current = Some("ws://h/api/ws".into());
         servers.save(&paths).unwrap();
-        let launched = launch(&paths, Launch::Local, &store).unwrap();
+        let launched = launch(&paths, Launch::Local, &store, None).unwrap();
         assert_eq!(Servers::load(&paths).current, None);
         assert!(
             launched

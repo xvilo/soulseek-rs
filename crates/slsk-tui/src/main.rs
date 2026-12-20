@@ -18,7 +18,7 @@ use slsk_config::theme::ThemeLibrary;
 use slsk_config::watch::watch_themes;
 use slsk_core::EventReceiver;
 use slsk_core::api::NoticeLevel;
-use slsk_core::remote::{AttachError, Launch, Launched, Session, launch};
+use slsk_core::remote::{AttachError, Launch, Launched, Session, find_seekd, launch};
 use slsk_tui::app::{App, ServerFiles};
 use slsk_tui::theme::ColorMode;
 use slsk_tui::{platform, ui};
@@ -59,7 +59,7 @@ fn main() -> ExitCode {
         session,
         notice: launch_notice,
         server,
-    } = match launch(&paths, choice, &KeychainStore) {
+    } = match launch(&paths, choice, &KeychainStore, find_seekd().as_deref()) {
         Ok(launched) => launched,
         Err(AttachError::AlreadyRunning) => {
             eprintln!("Seek is already running. Switch to the open window, or quit it first.");
@@ -71,15 +71,15 @@ fn main() -> ExitCode {
         }
     };
     let paths_are_elsewhere = session.paths_are_elsewhere();
+    let found_locally = session.found_locally;
     let Session {
         client,
         events,
         lock,
-        remote,
         ..
     } = session;
-    // Attached to a daemon, the password belongs to the daemon's machine.
-    let credentials: Arc<dyn CredentialStore> = if remote.is_some() {
+    // Attached to a daemon elsewhere, the password belongs to that machine.
+    let credentials: Arc<dyn CredentialStore> = if paths_are_elsewhere {
         Arc::new(MemoryStore::default())
     } else {
         Arc::new(KeychainStore)
@@ -93,6 +93,9 @@ fn main() -> ExitCode {
     let mut app = App::new(client.clone(), credentials, themes, color_mode, utc_offset);
     if paths_are_elsewhere {
         app.hide_local_settings();
+    }
+    if found_locally {
+        app.quit_with_daemon();
     }
     app.enable_servers(
         ServerFiles {
@@ -141,6 +144,9 @@ fn main() -> ExitCode {
     }
     drop(lock);
 
+    if app.daemon_stopped() {
+        println!("Seek was quit from its icon in the menu bar.");
+    }
     match result {
         Ok(()) => match app.take_relaunch() {
             Some(args) => relaunch(&args),

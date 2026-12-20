@@ -83,6 +83,12 @@ pub struct Options {
     #[arg(long, env = "SEEK_PUBLIC_URL")]
     pub public_url: Option<String>,
 
+    /// Shows an icon in the menu bar (macOS) or the notification area
+    /// (Windows) to see what seekd is doing and to quit it. The apps start
+    /// seekd with it when they find no Seek running.
+    #[arg(long)]
+    pub tray: bool,
+
     #[command(subcommand)]
     pub command: Option<DaemonCommand>,
 }
@@ -97,6 +103,9 @@ pub enum DaemonCommand {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Stops the seekd running with the same data folder, as Ctrl-C would:
+    /// it saves the download queue first.
+    Stop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

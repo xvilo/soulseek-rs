@@ -22,7 +22,7 @@ use slsk_model::pairing::{PairingLink, websocket_url};
 use thiserror::Error;
 use tokio::net::TcpListener;
 
-pub use hub::Hub;
+pub use hub::{Hub, Status};
 pub use options::Options;
 
 /// Long enough for the engine to save the download queue and release the
@@ -79,6 +79,17 @@ pub struct Running {
 }
 
 impl Running {
+    #[must_use]
+    pub fn status(&self) -> Status {
+        self.hub.status()
+    }
+
+    /// For watching the status after [`Running::wait`] has taken `self`.
+    #[must_use]
+    pub fn hub(&self) -> Arc<Hub> {
+        self.hub.clone()
+    }
+
     /// Where local apps find this seekd's address and token.
     #[must_use]
     pub fn daemon_file(&self) -> std::path::PathBuf {
@@ -88,10 +99,7 @@ impl Running {
 
 /// Starts the engine and the HTTP server. Returns once both are up.
 pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Running, DaemonError> {
-    let paths = match &options.data_dir {
-        Some(dir) => Paths::under(dir),
-        None => Paths::platform().ok_or(DaemonError::NoHome)?,
-    };
+    let paths = paths_for(options)?;
     paths.ensure_dirs().map_err(DaemonError::Folders)?;
     let lock = InstanceLock::acquire(&paths).map_err(|err| match err {
         LockError::AlreadyRunning => {
@@ -194,14 +202,19 @@ impl Running {
     }
 }
 
+/// The data folders these options point at.
+pub fn paths_for(options: &Options) -> Result<Paths, DaemonError> {
+    match &options.data_dir {
+        Some(dir) => Ok(Paths::under(dir)),
+        None => Paths::platform().ok_or(DaemonError::NoHome),
+    }
+}
+
 /// The pairing link for the seekd these options describe: its token and
 /// public URL when given, otherwise what the running seekd with the same
 /// data folder wrote to `daemon.json`.
 pub fn pairing_link(options: &Options, name: Option<String>) -> Result<PairingLink, DaemonError> {
-    let paths = match &options.data_dir {
-        Some(dir) => Paths::under(dir),
-        None => Paths::platform().ok_or(DaemonError::NoHome)?,
-    };
+    let paths = paths_for(options)?;
     let running = LocalDaemon::read(&paths);
     let token = match (&options.token, &options.token_file) {
         (None, None) => running.as_ref().map(|daemon| daemon.token.clone()),

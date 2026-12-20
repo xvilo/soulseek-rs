@@ -5,11 +5,15 @@ use slsk_core::EngineConfig;
 use slsk_daemon::options::{DaemonCommand, LogFormat, Options};
 use tracing_subscriber::EnvFilter;
 
-#[tokio::main]
-async fn main() -> ExitCode {
+#[cfg(all(feature = "tray", any(target_os = "macos", target_os = "windows")))]
+mod tray;
+
+fn main() -> ExitCode {
     let options = Options::parse();
-    if let Some(DaemonCommand::Pair { name }) = &options.command {
-        return print_pairing(&options, name.clone());
+    match &options.command {
+        Some(DaemonCommand::Pair { name }) => return print_pairing(&options, name.clone()),
+        Some(DaemonCommand::Stop) => return stop_running(&options),
+        None => {}
     }
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     match options.log_format {
@@ -19,7 +23,30 @@ async fn main() -> ExitCode {
             .with_env_filter(filter)
             .init(),
     }
+    #[cfg(all(feature = "tray", any(target_os = "macos", target_os = "windows")))]
+    if options.tray {
+        return tray::run(options);
+    }
+    if options.tray {
+        tracing::info!("this seekd has no tray icon; stop it with `seekd stop`");
+    }
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("seekd could not start its async runtime: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(serve(options, std::future::pending(), |_| {}))
+}
 
+/// Runs seekd until `stop` resolves or the engine stops. `started` sees it
+/// once it listens.
+pub(crate) async fn serve(
+    options: Options,
+    stop: impl std::future::Future<Output = ()>,
+    started: impl FnOnce(&slsk_daemon::Running),
+) -> ExitCode {
     let running = match slsk_daemon::start(&options, EngineConfig::default()).await {
         Ok(running) => running,
         Err(err) => {
@@ -42,12 +69,52 @@ async fn main() -> ExitCode {
             running.daemon_file().display()
         );
     }
-    match running.wait(stop_signal()).await {
+    started(&running);
+    let stop = async move {
+        tokio::select! {
+            () = stop => {}
+            () = stop_signal() => {}
+        }
+    };
+    match running.wait(stop).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!("{err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn stop_running(options: &Options) -> ExitCode {
+    let paths = match slsk_daemon::paths_for(options) {
+        Ok(paths) => paths,
+        Err(err) => {
+            eprintln!("{err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let Some(daemon) = slsk_core::remote::LocalDaemon::read(&paths) else {
+        eprintln!("No seekd runs with {}.", paths.data_dir.display());
+        return ExitCode::FAILURE;
+    };
+    #[cfg(unix)]
+    let stopped = std::process::Command::new("kill")
+        .args(["-TERM", &daemon.pid.to_string()])
+        .status()
+        .is_ok_and(|status| status.success());
+    #[cfg(not(unix))]
+    let stopped = {
+        eprintln!(
+            "Quit seekd from its icon in the notification area, or end process {}.",
+            daemon.pid
+        );
+        false
+    };
+    if stopped {
+        println!("Asked seekd (process {}) to stop.", daemon.pid);
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 
