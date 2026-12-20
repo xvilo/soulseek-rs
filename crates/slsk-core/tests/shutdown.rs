@@ -1,8 +1,8 @@
 mod support;
 
-use slsk_config::settings::SettingsFiles;
 use std::time::Duration;
 
+use slsk_config::settings::SettingsFiles;
 use slsk_core::Client;
 use slsk_core::api::{Command, Event, RemoteFile};
 use slsk_proto::types::FileAttributes;
@@ -72,7 +72,7 @@ async fn shutdown_does_not_wait_for_share_work_that_is_stuck() {
         .status()
         .unwrap();
     assert!(made.success());
-    let (client, mut events) = Client::start_with(paths, fast_config());
+    let (client, mut events) = slsk_core::start_engine_with(paths, fast_config());
     assert!(matches!(
         events.recv().await,
         Some(Event::SettingsChanged(_))

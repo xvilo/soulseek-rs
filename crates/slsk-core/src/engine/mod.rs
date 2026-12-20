@@ -27,12 +27,11 @@ mod upload_status;
 mod user_info;
 mod users;
 
-use slsk_config::settings::SettingsFiles;
 use std::collections::BTreeSet;
 use std::net::SocketAddrV4;
 
 use slsk_config::paths::Paths;
-use slsk_config::settings::Settings;
+use slsk_config::settings::{Settings, SettingsFiles};
 use slsk_proto::login::{CLIENT_MAJOR_VERSION, CLIENT_MINOR_VERSION, login_hash};
 use slsk_proto::server::{FromServer, ToServer};
 use slsk_proto::types::UserStatus;

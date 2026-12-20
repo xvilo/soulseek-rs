@@ -1,9 +1,7 @@
 mod support;
 
 use slsk_config::paths::Paths;
-use slsk_config::settings::Settings;
-use slsk_config::settings::SettingsFiles;
-use slsk_core::Client;
+use slsk_config::settings::{Settings, SettingsFiles};
 use slsk_core::api::{Command, Event, NoticeLevel};
 use slsk_proto::server::{FromServer, ToServer};
 use slsk_proto::types::{UserStats, UserStatus};
@@ -174,7 +172,7 @@ async fn broken_settings_file_raises_a_warning() {
     paths.ensure_dirs().unwrap();
     std::fs::write(paths.settings_file(), "not = [valid").unwrap();
 
-    let (_client, mut events) = Client::start_with(paths, support::fast_config());
+    let (_client, mut events) = slsk_core::start_engine_with(paths, support::fast_config());
 
     assert!(matches!(
         events.recv().await,

@@ -30,6 +30,7 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 slsk-core = { path = "../slsk-core", features = ["remote"] }
 slsk-proto = { path = "../slsk-proto" }
+slsk-remote = { path = "../slsk-remote" }
 tempfile.workspace = true
 tokio-tungstenite.workspace = true
 bytes.workspace = true

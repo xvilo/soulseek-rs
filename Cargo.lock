@@ -7125,21 +7125,19 @@ name = "slsk-core"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "futures-util",
  "igd-next",
  "rlimit",
- "rustls",
  "serde",
  "serde_json",
  "slsk-config",
+ "slsk-model",
  "slsk-proto",
+ "slsk-remote",
  "slsk-shares",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-tungstenite 0.30.0",
  "tracing",
- "ts-rs",
 ]
 
 [[package]]
@@ -7157,6 +7155,7 @@ dependencies = [
  "slsk-config",
  "slsk-core",
  "slsk-proto",
+ "slsk-remote",
  "subtle",
  "tempfile",
  "thiserror 2.0.21",
@@ -7191,6 +7190,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tokio",
  "ts-rs",
 ]
 
@@ -7205,6 +7205,20 @@ dependencies = [
  "proptest",
  "slsk-model",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "slsk-remote"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "rustls",
+ "serde_json",
+ "slsk-model",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tracing",
 ]
 
 [[package]]

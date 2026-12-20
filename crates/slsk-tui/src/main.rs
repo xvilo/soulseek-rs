@@ -2,7 +2,6 @@
 //! engine (or attaches to `seekd`, see `slsk_core::remote::start_or_attach`),
 //! and runs the draw/input loop until the user quits.
 
-use slsk_config::settings::SettingsFiles;
 use std::io::{self, stdout};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -14,7 +13,7 @@ use crossterm::execute;
 use ratatui::DefaultTerminal;
 use slsk_config::credentials::{CredentialStore, KeychainStore, MemoryStore};
 use slsk_config::paths::Paths;
-use slsk_config::settings::Settings;
+use slsk_config::settings::{Settings, SettingsFiles};
 use slsk_config::theme::ThemeLibrary;
 use slsk_config::watch::watch_themes;
 use slsk_core::EventReceiver;

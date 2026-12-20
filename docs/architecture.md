@@ -1,6 +1,6 @@
 # Architecture
 
-This page describes the eight crates in the workspace and the web UI, how the engine talks to the two front-ends, and the path three common actions take through the code. The wire format itself is in [Protocol notes](protocol.md). File paths that start with `engine/` are under `crates/slsk-core/src/`.
+This page describes the ten crates in the workspace and the web UI, how the engine talks to the two front-ends, and the path three common actions take through the code. The wire format itself is in [Protocol notes](protocol.md). File paths that start with `engine/` are under `crates/slsk-core/src/`.
 
 ## The crates
 
@@ -11,18 +11,25 @@ This page describes the eight crates in the workspace and the web UI, how the en
         slsk-core               the engine: every socket, file and timer
         /        \
        v          v
- slsk-shares    slsk-config     shares index; settings, themes, keychain
-       |
-       v
-  slsk-proto                    message types and their encoding, no I/O
+ slsk-shares    slsk-config     shares index; settings files, themes, keychain
+       |          |
+       v          |
+  slsk-proto      |             Soulseek messages and their encoding, no I/O
+            \     |
+             v    v
+           slsk-model  <-- slsk-remote   what front-ends share; the seekd client
 ```
 
-An arrow means "depends on". Dependencies only point down. The diagram leaves out a few edges to keep it readable: `slsk-core` also uses `slsk-proto` directly, and both front-ends use `slsk-config` (themes, the keychain, the instance lock) and `slsk-proto` (the types inside events). Both front-ends also use `slsk-update`, which depends on none of the other crates.
+An arrow means "depends on". Dependencies only point down, and `slsk-remote` sits beside the engine rather than under it. The diagram leaves out a few edges to keep it readable: `slsk-core` also uses `slsk-proto` directly, and both front-ends use `slsk-config` (themes, the keychain, the instance lock) and `slsk-proto` (the types inside events). Both front-ends also use `slsk-update`, which depends on none of the other crates. `slsk-core` uses `slsk-remote` behind its `remote` feature.
+
+`slsk-model` and `slsk-remote` link no Soulseek protocol or engine code, so a front-end that only ever attaches to `seekd` can use them alone. `scripts/check-remote-deps.sh` fails CI if either starts depending on `slsk-proto`, `slsk-config`, `slsk-shares` or `slsk-core`.
 
 | Crate | What it owns |
 |---|---|
-| `slsk-proto` | Message types, encoding and decoding |
-| `slsk-config` | `settings.toml`, themes and their reload, the keychain, folder paths, the single-copy lock |
+| `slsk-model` | `Command`, `Event`, `AppState`, `Settings`, the data types inside them, the seekd protocol messages, and the `Client` handle |
+| `slsk-remote` | Attaching a `Client` to `seekd` over a WebSocket |
+| `slsk-proto` | Soulseek message types, encoding and decoding |
+| `slsk-config` | Reading and writing `settings.toml`, themes and their reload, the keychain, folder paths, the single-copy lock |
 | `slsk-shares` | Scanning shared folders, the search index, browse listings, resolving requested paths, the scan cache |
 | `slsk-core` | Server and peer connections, the listening port, port mapping, searches, transfers, the distributed network |
 | `slsk-tui` | The terminal app (ratatui, crossterm) |
@@ -35,7 +42,7 @@ An arrow means "depends on". Dependencies only point down. The diagram leaves ou
 
 ## The engine and the front-ends
 
-A front-end calls `Client::start` (`crates/slsk-core/src/client.rs`). That starts a thread named `slsk-engine` with its own tokio runtime and returns a `Client` handle plus an `EventReceiver`. The front-end sends `Command`s through the handle and reads `Event`s from the receiver. Both types are in `crates/slsk-core/src/api.rs`.
+A front-end calls `slsk_core::start_engine` (`crates/slsk-core/src/client.rs`). That starts a thread named `slsk-engine` with its own tokio runtime and returns a `Client` handle plus an `EventReceiver`. The front-end sends `Command`s through the handle and reads `Event`s from the receiver. Both types are in `crates/slsk-model/src/api.rs`.
 
 The engine has its own thread so that neither front-end needs an async runtime. The terminal app runs a plain loop that polls the keyboard and the receiver every 50 ms (`crates/slsk-tui/src/main.rs`). The desktop app reads events on GPUI's executor (`SeekApp::pump_events` in `crates/slsk-gui/src/app.rs`). Front-ends never open a socket or write to the downloads folder. Anything they want done is a `Command`, so whatever the engine can do is open to both apps.
 
@@ -45,7 +52,7 @@ Each piece of news carries the id of the connection or transfer attempt it belon
 
 ### AppState
 
-`AppState` (`crates/slsk-core/src/state.rs`) holds what both apps show: the connection, searches and their results, transfers, rooms, private chats, browsed shares, settings and notices. Each front-end keeps one and passes every event to `AppState::apply`. Because the reducer lives in the engine crate, both apps draw from the same state built the same way, and the reducer has its own unit tests.
+`AppState` (`crates/slsk-model/src/state.rs`) holds what both apps show: the connection, searches and their results, transfers, rooms, private chats, browsed shares, settings and notices. Each front-end keeps one and passes every event to `AppState::apply`. Because the reducer lives in the shared model, both apps draw from the same state built the same way, and the reducer has its own unit tests.
 
 A few changes start in the front-end. `AppState::start_search` opens a search tab, and the front-end calls it when it sends `Command::Search`; `apply` drops results for an id with no tab. `start_browse`, `close_search`, `mark_room_read` and the other methods next to them work the same way. State that only matters to one app, such as which pane has focus, stays in that app: `App` in `crates/slsk-tui/src/app.rs`, `SeekApp` and `UiState` in `crates/slsk-gui/src/app.rs`.
 
@@ -53,15 +60,15 @@ Settings go round the same loop. The engine loads `settings.toml` and sends `Eve
 
 ## seekd and attached apps
 
-`seekd` (`crates/slsk-daemon`) runs one engine and lets any number of apps attach to it over a WebSocket at `/api/ws`. [Hosting](hosting.md) covers running it. Each message is a JSON text frame holding a `ClientMessage` or `ServerMessage` (`crates/slsk-core/src/remote/mod.rs`), which wrap the same `Command` and `Event` the apps use in-process.
+`seekd` (`crates/slsk-daemon`) runs one engine and lets any number of apps attach to it over a WebSocket at `/api/ws`. [Hosting](hosting.md) covers running it. Each message is a JSON text frame holding a `ClientMessage` or `ServerMessage` (`crates/slsk-model/src/remote.rs`), which wrap the same `Command` and `Event` the apps use in-process.
 
 On the daemon side, `Hub` (`crates/slsk-daemon/src/hub.rs`) reads the engine's events, folds each into its own `AppState`, and passes it to every attached app. When an app attaches, it gets `ServerMessage::Hello` with that state and a search id range, then every event after it; the hub holds one lock for both so none is missed or repeated. An app that falls behind by more than 4096 events gets a new `Hello` instead of the events it missed.
 
 Search tabs, browsed shares and user info belong to the app that asked. The hub leaves them out of the shared state, and `Session` in `crates/slsk-daemon/src/http.rs` sends search results only to the app whose id range the search is in, and browse and user-info answers only to the app that asked for them. Each app gets its own range of 2^20 search ids so two apps never pick the same one; range 0 is for an app running its own engine.
 
-On the app side, `Client::connect_remote` (`crates/slsk-core/src/remote/client.rs`) returns the same `Client` and event receiver as `Client::start`, with a thread named `slsk-remote` in place of the engine thread. It turns `Hello` into `Event::StateReplaced`, which `AppState::apply` takes as everything but the app's own tabs and the connection, followed by `SettingsChanged` and `Connection` so the app reacts as it would to a local engine. `start_or_attach` (`crates/slsk-core/src/remote/attach.rs`) decides between running an engine and attaching: `--remote` names a daemon, and an app that finds the data folder locked by `seekd` attaches to it through `daemon.json`.
+On the app side, `slsk_remote::connect` (`crates/slsk-remote/src/client.rs`) returns the same `Client` and event receiver as `start_engine`, with a thread named `slsk-remote` in place of the engine thread. It turns `Hello` into `Event::StateReplaced`, which `AppState::apply` takes as everything but the app's own tabs and the connection, followed by `SettingsChanged` and `Connection` so the app reacts as it would to a local engine. `start_or_attach` (`crates/slsk-core/src/remote/attach.rs`) decides between running an engine and attaching: `--remote` names a daemon, and an app that finds the data folder locked by `seekd` attaches to it through `daemon.json`.
 
-The web UI (`web/`) speaks the same protocol. Its TypeScript types are generated from the Rust ones with `ts-rs` (`cargo test -p slsk-core --features ts --lib export_bindings`), and `web/src/api/reducer.ts` copies `AppState::apply`. `crates/slsk-core/tests/web_fixture.rs` writes a list of events and the state the Rust reducer builds from them to `web/src/api/fixtures/golden.json`, and the web UI's tests replay it, so the two reducers can't drift apart.
+The web UI (`web/`) speaks the same protocol. Its TypeScript types are generated from the Rust ones with `ts-rs` (`cargo test -p slsk-model --features ts --lib export_bindings`), and `web/src/api/reducer.ts` copies `AppState::apply`. `crates/slsk-model/tests/web_fixture.rs` writes a list of events and the state the Rust reducer builds from them to `web/src/api/fixtures/golden.json`, and the web UI's tests replay it, so the two reducers can't drift apart.
 
 Tests: `two_front_ends_share_one_session`, `a_wrong_token_is_refused` and `front_ends_cannot_stop_the_daemon_or_borrow_search_ids` in `crates/slsk-daemon/tests/attach.rs`.
 

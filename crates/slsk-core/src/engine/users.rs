@@ -1,8 +1,7 @@
 //! Watching other users, the buddy, ban and ignore lists, and settings
 //! changes from the front-end.
 
-use slsk_config::settings::Settings;
-use slsk_config::settings::SettingsFiles;
+use slsk_config::settings::{Settings, SettingsFiles};
 use slsk_proto::server::ToServer;
 use slsk_proto::types::{UserStats, UserStatus};
 

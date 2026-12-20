@@ -1,10 +1,9 @@
 mod support;
 
-use slsk_config::settings::SettingsFiles;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use slsk_config::settings::Settings;
+use slsk_config::settings::{Settings, SettingsFiles};
 use slsk_core::api::{Command, PortStatus};
 use slsk_core::{EngineConfig, PortMappingMode};
 use slsk_proto::peer::PeerMessage;

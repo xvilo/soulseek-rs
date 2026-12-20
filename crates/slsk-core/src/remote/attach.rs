@@ -7,7 +7,7 @@ use slsk_config::paths::Paths;
 use thiserror::Error;
 
 use super::{LocalDaemon, RemoteError};
-use crate::client::{Client, EventReceiver};
+use crate::{Client, EventReceiver};
 
 /// A daemon named on the command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,7 +98,7 @@ pub fn start_or_attach(
     }
     match InstanceLock::acquire(paths) {
         Ok(lock) => {
-            let (client, events) = Client::start(paths.clone());
+            let (client, events) = crate::start_engine(paths.clone());
             Ok(Session {
                 client,
                 events,
@@ -119,7 +119,7 @@ pub fn start_or_attach(
 }
 
 fn attach(url: String, token: Option<&str>, found_locally: bool) -> Result<Session, AttachError> {
-    match Client::connect_remote(&url, token) {
+    match slsk_remote::connect(&url, token) {
         Ok((client, events)) => Ok(Session {
             client,
             events,

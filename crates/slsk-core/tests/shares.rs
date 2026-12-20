@@ -1,10 +1,8 @@
 mod support;
 
-use slsk_config::settings::SettingsFiles;
 use std::time::Duration;
 
-use slsk_config::settings::Settings;
-use slsk_core::Client;
+use slsk_config::settings::{Settings, SettingsFiles};
 use slsk_core::api::{Command, Event, NoticeLevel};
 use slsk_proto::peer::PeerMessage;
 use slsk_proto::peer_init::PeerInit;
@@ -202,7 +200,8 @@ async fn the_cached_scan_is_used_when_rescanning_at_start_is_off() {
     let mut settings = Settings::load(&first.paths).settings;
     settings.network.listen_port = support::free_port();
     settings.save(&first.paths).unwrap();
-    let (_second, mut events) = Client::start_with(first.paths.clone(), support::fast_config());
+    let (_second, mut events) =
+        slsk_core::start_engine_with(first.paths.clone(), support::fast_config());
 
     let counts = loop {
         if let Event::SharesScanned { folders, files } =

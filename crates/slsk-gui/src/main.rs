@@ -4,7 +4,6 @@
 // Without this, Windows opens a console window next to the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use slsk_config::settings::SettingsFiles;
 use std::sync::Arc;
 
 use gpui::{
@@ -16,8 +15,7 @@ use gpui_component::Root;
 use gpui_kit_assets::AllAssets;
 use slsk_config::credentials::{CredentialStore, KeychainStore, MemoryStore};
 use slsk_config::paths::Paths;
-use slsk_config::settings::Settings;
-use slsk_core::Client;
+use slsk_config::settings::{Settings, SettingsFiles};
 use slsk_core::remote::{AttachError, RemoteTarget, start_or_attach};
 use slsk_gui::app::{SeekApp, Startup};
 use slsk_gui::components::button::{Variant, button};
@@ -76,7 +74,7 @@ fn main() {
             }
             Err(AttachError::Lock(error)) => {
                 eprintln!("Seek could not create its lock file, continuing without it: {error}");
-                let (client, events) = Client::start(paths.clone());
+                let (client, events) = slsk_core::start_engine(paths.clone());
                 (client, events, Arc::new(KeychainStore), None)
             }
             Err(error) => {

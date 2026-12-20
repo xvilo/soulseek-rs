@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 serde.workspace = true
+tokio = { version = "1", default-features = false, features = ["sync"] }
 ts-rs = { workspace = true, optional = true }
 
 [features]

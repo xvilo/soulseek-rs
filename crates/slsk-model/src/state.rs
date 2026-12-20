@@ -4,9 +4,9 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use crate::settings::Settings;
+use crate::types::{SharedFolder, UserStats, UserStatus};
 use serde::{Deserialize, Serialize};
-use slsk_config::settings::Settings;
-use slsk_proto::types::{SharedFolder, UserStats, UserStatus};
 
 use crate::api::{
     ChatLine, ConnectionState, Event, NoticeLevel, PortStatus, RoomMember, RoomSummary, SearchId,
@@ -365,7 +365,7 @@ impl AppState {
 mod tests {
     use std::time::SystemTime;
 
-    use slsk_proto::types::{FileAttributes, UserStats, UserStatus};
+    use crate::types::{FileAttributes, UserStats, UserStatus};
 
     use super::*;
     use crate::api::*;

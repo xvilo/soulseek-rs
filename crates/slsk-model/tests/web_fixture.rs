@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
-use slsk_core::api::*;
-use slsk_core::state::AppState;
+use slsk_model::api::*;
+use slsk_model::state::AppState;
 
 #[derive(Serialize)]
 #[serde(tag = "op")]

@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use slsk_config::instance::{InstanceLock, LockError};
 use slsk_config::paths::Paths;
+use slsk_core::EngineConfig;
 use slsk_core::api::Command;
 use slsk_core::remote::{LocalDaemon, WEBSOCKET_PATH};
-use slsk_core::{Client, EngineConfig};
 use thiserror::Error;
 use tokio::net::TcpListener;
 
@@ -103,7 +103,7 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
         .local_addr()
         .map_err(|err| DaemonError::Listen(options.listen, err))?;
 
-    let (client, events) = Client::start_with(paths.clone(), engine_config);
+    let (client, events) = slsk_core::start_engine_with(paths.clone(), engine_config);
     let hub = Hub::new(client);
     let engine = tokio::spawn(hub.clone().run(events));
     tokio::spawn(prepare_engine(hub.clone(), options.clone(), credentials));

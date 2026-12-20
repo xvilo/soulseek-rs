@@ -2,8 +2,7 @@
 //! text is checked and written back into `Settings`.
 
 use slsk_config::paths::Paths;
-use slsk_config::settings::SettingsFiles;
-use slsk_config::settings::{Downloads, Settings};
+use slsk_config::settings::{Downloads, Settings, SettingsFiles};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Field {

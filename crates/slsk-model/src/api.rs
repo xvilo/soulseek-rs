@@ -4,9 +4,9 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use crate::settings::Settings;
+pub use crate::types::{FileAttributes, FileEntry, SharedFolder, UserStats, UserStatus};
 use serde::{Deserialize, Serialize};
-use slsk_config::settings::Settings;
-pub use slsk_proto::types::{FileAttributes, FileEntry, SharedFolder, UserStats, UserStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]

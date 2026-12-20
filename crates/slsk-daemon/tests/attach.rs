@@ -1,13 +1,12 @@
 mod support;
 
-use slsk_config::settings::SettingsFiles;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use clap::Parser;
 use futures_util::{SinkExt, StreamExt};
 use slsk_config::paths::Paths;
-use slsk_config::settings::Settings;
+use slsk_config::settings::{Settings, SettingsFiles};
 use slsk_core::api::{Command, ConnectionState, Event, NoticeLevel, RoomSummary};
 use slsk_core::remote::{LocalDaemon, RemoteError, SEARCH_IDS_PER_RANGE, ServerMessage};
 use slsk_core::{Client, EngineConfig, EventReceiver, PortMappingMode};
@@ -91,7 +90,7 @@ fn url(daemon: &Running) -> String {
 async fn attach(daemon: &Running, token: &str) -> Result<(Client, EventReceiver), RemoteError> {
     let url = url(daemon);
     let token = token.to_owned();
-    tokio::task::spawn_blocking(move || Client::connect_remote(&url, Some(&token)))
+    tokio::task::spawn_blocking(move || slsk_remote::connect(&url, Some(&token)))
         .await
         .unwrap()
 }

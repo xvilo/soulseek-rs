@@ -4,13 +4,12 @@
 pub mod fake_peer;
 pub mod fake_server;
 
-use slsk_config::settings::SettingsFiles;
 use std::collections::VecDeque;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use slsk_config::paths::Paths;
-use slsk_config::settings::Settings;
+use slsk_config::settings::{Settings, SettingsFiles};
 use slsk_core::api::{Command, ConnectionState, Event, PortStatus};
 use slsk_core::{Client, EngineConfig, EventReceiver, PortMappingMode};
 use tempfile::TempDir;
@@ -104,7 +103,7 @@ impl TestClient {
         settings.save(&paths).unwrap();
         let listen_port = settings.network.listen_port;
 
-        let (client, events) = Client::start_with(paths.clone(), config);
+        let (client, events) = slsk_core::start_engine_with(paths.clone(), config);
         let mut test_client = Self {
             client,
             events,

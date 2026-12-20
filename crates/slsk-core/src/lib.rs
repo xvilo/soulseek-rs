@@ -1,14 +1,13 @@
 //! The Soulseek client engine. Front-ends talk to it through [`Client`],
 //! sending [`api::Command`]s and folding the [`api::Event`]s they receive
-//! into an [`state::AppState`].
+//! into an [`state::AppState`]. Those types live in `slsk-model`, so a
+//! front-end that only attaches to `seekd` doesn't need this crate.
 
-pub mod api;
-pub mod client;
+mod client;
 mod engine;
 pub mod remote;
-mod serde_time;
-pub mod state;
-pub mod throughput;
 
-pub use client::{Client, DetachedClient, EventReceiver};
+pub use client::{start_engine, start_engine_with};
 pub use engine::{EngineConfig, PortMappingMode};
+pub use slsk_model::client::{Client, DetachedClient, EventReceiver};
+pub use slsk_model::{api, state, throughput};

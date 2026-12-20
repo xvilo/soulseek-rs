@@ -1,4 +1,4 @@
-//! A [`Client`] whose engine runs in a daemon. A thread named `slsk-remote`
+//! A [`Client`] whose engine runs in a daemon (`seekd`). A thread named `slsk-remote`
 //! keeps the WebSocket open, sends commands over it and turns what arrives
 //! into the same events a local engine sends, so a front-end can't tell the
 //! two apart.
@@ -17,10 +17,10 @@ use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode, header};
 use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-use super::{ClientMessage, PROTOCOL_VERSION, SEARCH_IDS_PER_RANGE, ServerMessage};
-use crate::api::{Command, ConnectionState, Event, NoticeLevel};
-use crate::client::{Client, EventReceiver};
-use crate::state::AppState;
+use slsk_model::api::{Command, ConnectionState, Event, NoticeLevel};
+use slsk_model::client::{Client, EventReceiver};
+use slsk_model::remote::{ClientMessage, PROTOCOL_VERSION, SEARCH_IDS_PER_RANGE, ServerMessage};
+use slsk_model::state::AppState;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -57,80 +57,75 @@ struct Hello {
     state: AppState,
 }
 
-impl Client {
-    /// Attaches to a daemon at `url` (`ws://host:port/api/ws`, or `wss://`
-    /// behind TLS). Returns once the daemon has answered, so a wrong token
-    /// or address is an error here rather than a notice later. The first
-    /// events carry the daemon's state; after that the client behaves like
-    /// one from [`Client::start`]. If the daemon goes away, the client keeps
-    /// trying to reach it again and catches up when it does.
-    ///
-    /// [`Client::shutdown`] closes the connection; the daemon keeps running.
-    ///
-    /// # Panics
-    /// If the OS refuses to start a thread or an async runtime.
-    pub fn connect_remote(
-        url: &str,
-        token: Option<&str>,
-    ) -> Result<(Self, EventReceiver), RemoteError> {
-        let request = build_request(url, token)?;
-        // rustls needs a crypto provider for `wss://`; installing fails
-        // harmlessly when one is set already. ring is deprecated in favour of
-        // aws-lc-rs for post-quantum key exchange, but aws-lc-rs needs CMake
-        // (and NASM on Windows) in every build of the apps.
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let (command_tx, command_rx) = mpsc::unbounded_channel();
-        let (event_tx, event_rx) = mpsc::unbounded_channel();
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-        let next_search_id = Arc::new(AtomicU32::new(1));
-        let mut search_ids = SearchIds {
-            next: next_search_id.clone(),
-            range: None,
-            stopped_at: HashMap::new(),
-        };
-        let (stopped_tx, stopped_rx) = std::sync::mpsc::channel();
-        std::thread::Builder::new()
-            .name("slsk-remote".into())
-            .spawn(move || {
-                tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("failed to start the async runtime")
-                    .block_on(async move {
-                        let first = connect(request.clone()).await;
-                        let socket = match first {
-                            Ok((socket, hello)) => {
-                                start_session(&hello, &mut search_ids, &event_tx);
-                                let _ = ready_tx.send(Ok(()));
-                                socket
-                            }
-                            Err(err) => {
-                                let _ = ready_tx.send(Err(err));
-                                return;
-                            }
-                        };
-                        Bridge {
-                            request,
-                            command_rx,
-                            event_tx,
-                            search_ids,
+/// Attaches to a daemon at `url` (`ws://host:port/api/ws`, or `wss://`
+/// behind TLS). Returns once the daemon has answered, so a wrong token
+/// or address is an error here rather than a notice later. The first
+/// events carry the daemon's state; after that the client behaves like
+/// one running its own engine. If the daemon goes away, the client keeps
+/// trying to reach it again and catches up when it does.
+///
+/// [`Client::shutdown`] closes the connection; the daemon keeps running.
+///
+/// # Panics
+/// If the OS refuses to start a thread or an async runtime.
+pub fn connect(url: &str, token: Option<&str>) -> Result<(Client, EventReceiver), RemoteError> {
+    let request = build_request(url, token)?;
+    // rustls needs a crypto provider for `wss://`; installing fails
+    // harmlessly when one is set already. ring is deprecated in favour of
+    // aws-lc-rs for post-quantum key exchange, but aws-lc-rs needs CMake
+    // (and NASM on Windows) in every build of the apps.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (command_tx, command_rx) = mpsc::unbounded_channel();
+    let (event_tx, event_rx) = mpsc::unbounded_channel();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let next_search_id = Arc::new(AtomicU32::new(1));
+    let mut search_ids = SearchIds {
+        next: next_search_id.clone(),
+        range: None,
+        stopped_at: HashMap::new(),
+    };
+    let (stopped_tx, stopped_rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("slsk-remote".into())
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("failed to start the async runtime")
+                .block_on(async move {
+                    let first = open_socket(request.clone()).await;
+                    let socket = match first {
+                        Ok((socket, hello)) => {
+                            start_session(&hello, &mut search_ids, &event_tx);
+                            let _ = ready_tx.send(Ok(()));
+                            socket
                         }
-                        .run(socket)
-                        .await;
-                    });
-                let _ = stopped_tx.send(());
-            })
-            .expect("failed to start the remote thread");
-        match ready_rx.recv() {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) => return Err(err),
-            Err(_) => return Err(RemoteError::Protocol("the remote thread stopped".into())),
-        }
-        let client = Self::with_search_ids(command_tx, next_search_id);
-        client.set_stopped(stopped_rx);
-        Ok((client, event_rx))
+                        Err(err) => {
+                            let _ = ready_tx.send(Err(err));
+                            return;
+                        }
+                    };
+                    Bridge {
+                        request,
+                        command_rx,
+                        event_tx,
+                        search_ids,
+                    }
+                    .run(socket)
+                    .await;
+                });
+            let _ = stopped_tx.send(());
+        })
+        .expect("failed to start the remote thread");
+    match ready_rx.recv() {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => return Err(err),
+        Err(_) => return Err(RemoteError::Protocol("the remote thread stopped".into())),
     }
+    let client = Client::with_search_ids(command_tx, next_search_id);
+    client.set_stopped(stopped_rx);
+    Ok((client, event_rx))
 }
 
 fn build_request(
@@ -152,7 +147,7 @@ fn build_request(
     Ok(request)
 }
 
-async fn connect(
+async fn open_socket(
     request: tungstenite::handshake::client::Request,
 ) -> Result<(Socket, Hello), RemoteError> {
     tokio::time::timeout(CONNECT_TIMEOUT, connect_now(request))
@@ -383,7 +378,7 @@ impl Bridge {
                     },
                 }
             }
-            let connected = connect(self.request.clone()).await;
+            let connected = open_socket(self.request.clone()).await;
             if !self.refuse_queued_commands() {
                 return None;
             }
@@ -451,7 +446,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        let result = Client::connect_remote(&format!("ws://127.0.0.1:{port}/api/ws"), None);
+        let result = connect(&format!("ws://127.0.0.1:{port}/api/ws"), None);
         assert!(matches!(result, Err(RemoteError::Unreachable(_))));
     }
 }
