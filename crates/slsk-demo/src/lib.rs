@@ -1,18 +1,19 @@
-//! `--demo`: a pretend engine on its own thread that answers commands with
-//! made-up but realistic events, so the UI can be tried without a network.
-//! Nothing is written to disk and no password is stored.
+//! A pretend engine on its own thread that answers commands with made-up but
+//! realistic events, so a front-end can be tried without a network: the
+//! desktop app's `--demo` and Seek Remote's "Try the demo". Nothing is
+//! written to disk and no password is stored.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use slsk_config::settings::Settings;
-use slsk_core::api::{
+use slsk_model::api::{
     ChatLine, Command, ConnectionState, Direction, Event, PortStatus, RemoteFile, RoomMember,
     RoomSummary, SearchResult, Transfer, TransferId, TransferState,
 };
-use slsk_core::{Client, EventReceiver};
-use slsk_proto::types::{FileAttributes, FileEntry, SharedFolder, UserStats, UserStatus};
+use slsk_model::client::{Client, EventReceiver};
+use slsk_model::settings::{Settings, Users};
+use slsk_model::types::{FileAttributes, FileEntry, SharedFolder, UserStats, UserStatus};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 pub const DEMO_USERNAME: &str = "seek-demo";
@@ -32,6 +33,7 @@ const TICK: Duration = Duration::from_millis(250);
 
 /// # Panics
 /// If the OS refuses to start a thread.
+#[must_use]
 pub fn start() -> (Client, EventReceiver) {
     let detached = Client::detached();
     let events = detached.events;
@@ -118,6 +120,7 @@ fn album_files(folder: &str, lossless: bool, seed: &str) -> Vec<RemoteFile> {
 
 /// Pretend answers to a search: a few users, each with an album or two
 /// named after the query.
+#[must_use]
 pub fn fake_results(query: &str) -> Vec<SearchResult> {
     let artist = title_case(query.trim());
     let mut results = Vec::new();
@@ -270,9 +273,10 @@ impl DemoEngine {
         loop {
             loop {
                 match commands.try_recv() {
+                    Ok(Command::Shutdown)
+                    | Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return,
                     Ok(command) => self.handle(command),
                     Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
-                    Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return,
                 }
             }
             self.deliver_due();
@@ -660,7 +664,7 @@ impl DemoEngine {
         }
     }
 
-    fn edit_users(&mut self, edit: impl FnOnce(&mut slsk_config::settings::Users)) {
+    fn edit_users(&mut self, edit: impl FnOnce(&mut Users)) {
         edit(&mut self.settings.users);
         self.send(Event::SettingsChanged(Box::new(self.settings.clone())));
     }

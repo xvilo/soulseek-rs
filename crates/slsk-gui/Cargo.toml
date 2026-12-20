@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 slsk-core = { path = "../slsk-core", features = ["remote"] }
 slsk-config = { path = "../slsk-config" }
+slsk-demo = { path = "../slsk-demo" }
 slsk-proto = { path = "../slsk-proto" }
 slsk-update = { path = "../slsk-update" }
 gpui.workspace = true

@@ -7374,6 +7374,7 @@ dependencies = [
  "slsk-config",
  "slsk-core",
  "slsk-daemon",
+ "slsk-demo",
  "slsk-model",
  "slsk-proto",
  "slsk-remote",
@@ -7806,6 +7807,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "slsk-demo"
+version = "0.1.0"
+dependencies = [
+ "slsk-model",
+ "tokio",
+]
+
+[[package]]
 name = "slsk-gui"
 version = "0.1.0"
 dependencies = [
@@ -7818,6 +7827,7 @@ dependencies = [
  "notify",
  "slsk-config",
  "slsk-core",
+ "slsk-demo",
  "slsk-proto",
  "slsk-update",
  "tempfile",

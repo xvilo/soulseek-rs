@@ -1,7 +1,7 @@
 //! The Rust core of Seek Remote: attaches to a `seekd` over its WebSocket,
 //! keeps the shared `AppState`, and hands the iOS and Android apps plain
-//! views of it through `UniFFI`. It links `slsk-model` and `slsk-remote`
-//! only, so the apps carry no Soulseek protocol or engine code.
+//! views of it through `UniFFI`. It links `slsk-model`, `slsk-remote` and
+//! `slsk-demo` only, so the apps carry no Soulseek protocol or engine code.
 
 // UniFFI hands every argument over owned, and Swift and Kotlin can't see
 // Rust's must_use.
@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use slsk_model::api::{Command, Event, RemoteFile, SearchId, TransferId};
-use slsk_model::client::Client;
+use slsk_model::client::{Client, EventReceiver};
 use slsk_model::pairing::{PairingLink, websocket_url};
 use slsk_model::state::AppState;
 
@@ -89,29 +89,18 @@ impl RemoteSession {
         token: String,
         listener: Arc<dyn StateListener>,
     ) -> Result<Arc<Self>, SeekError> {
-        let (client, mut events) = slsk_remote::connect(&url, Some(&token))
+        let (client, events) = slsk_remote::connect(&url, Some(&token))
             .map_err(|err| SeekError::Unreachable(err.to_string()))?;
-        let state = Arc::new(Mutex::new(AppState::default()));
-        let shared = state.clone();
-        std::thread::Builder::new()
-            .name("seek-remote-events".into())
-            .spawn(move || {
-                while let Some(first) = events.blocking_recv() {
-                    let mut areas = BTreeSet::new();
-                    {
-                        let mut state = lock(&shared);
-                        for event in std::iter::once(first)
-                            .chain(std::iter::from_fn(|| events.try_recv().ok()))
-                        {
-                            areas.extend(areas_of(&event));
-                            state.apply(&event);
-                        }
-                    }
-                    listener.changed(areas.into_iter().collect());
-                }
-            })
-            .map_err(|err| SeekError::Unreachable(err.to_string()))?;
-        Ok(Arc::new(Self { client, state }))
+        Self::attach(client, events, listener)
+    }
+
+    /// A session with a pretend server behind it that makes up results,
+    /// transfers and chats, so the app can be tried without a seekd. It
+    /// logs in by itself.
+    #[uniffi::constructor]
+    pub fn demo(listener: Arc<dyn StateListener>) -> Result<Arc<Self>, SeekError> {
+        let (client, events) = slsk_demo::start();
+        Self::attach(client, events, listener)
     }
 
     /// Closes the connection. seekd and its downloads keep running.
@@ -301,6 +290,34 @@ impl RemoteSession {
 }
 
 impl RemoteSession {
+    fn attach(
+        client: Client,
+        mut events: EventReceiver,
+        listener: Arc<dyn StateListener>,
+    ) -> Result<Arc<Self>, SeekError> {
+        let state = Arc::new(Mutex::new(AppState::default()));
+        let shared = state.clone();
+        std::thread::Builder::new()
+            .name("seek-remote-events".into())
+            .spawn(move || {
+                while let Some(first) = events.blocking_recv() {
+                    let mut areas = BTreeSet::new();
+                    {
+                        let mut state = lock(&shared);
+                        for event in std::iter::once(first)
+                            .chain(std::iter::from_fn(|| events.try_recv().ok()))
+                        {
+                            areas.extend(areas_of(&event));
+                            state.apply(&event);
+                        }
+                    }
+                    listener.changed(areas.into_iter().collect());
+                }
+            })
+            .map_err(|err| SeekError::Unreachable(err.to_string()))?;
+        Ok(Arc::new(Self { client, state }))
+    }
+
     fn state(&self) -> MutexGuard<'_, AppState> {
         lock(&self.state)
     }

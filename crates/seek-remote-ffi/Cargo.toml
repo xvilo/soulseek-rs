@@ -20,6 +20,7 @@ required-features = ["bindgen"]
 [dependencies]
 slsk-model = { path = "../slsk-model" }
 slsk-remote = { path = "../slsk-remote" }
+slsk-demo = { path = "../slsk-demo" }
 thiserror.workspace = true
 uniffi = { version = "0.33" }
 
