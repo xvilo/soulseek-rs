@@ -67,6 +67,14 @@ fun Root(model: SessionViewModel) {
             TextButton(onClick = model::switchServer) { Text("Choose another server") }
         }
         is Phase.Connected -> if (model.connection is Connection.LoggedIn) Main(model) else LoginScreen(model)
+        Phase.Demo -> if (model.connection is Connection.LoggedIn) {
+            Main(model)
+        } else {
+            Centered {
+                CircularProgressIndicator()
+                Text("Starting the demo…")
+            }
+        }
     }
 }
 

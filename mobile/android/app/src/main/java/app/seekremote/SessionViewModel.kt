@@ -32,6 +32,7 @@ sealed interface Phase {
     data class Connecting(val server: ServerEntry) : Phase
     data class Connected(val server: ServerEntry) : Phase
     data class Failed(val server: ServerEntry, val message: String) : Phase
+    data object Demo : Phase
 }
 
 /**
@@ -114,16 +115,10 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
             phase = Phase.Failed(server, "The token for ${server.name} is missing. Pair again.")
             return
         }
-        val listener = object : StateListener {
-            override fun changed(areas: List<Area>) {
-                val changed = areas.toSet()
-                viewModelScope.launch { refresh(changed) }
-            }
-        }
         viewModelScope.launch {
             try {
                 val connected = withContext(Dispatchers.IO) {
-                    RemoteSession.connect(server.url, token, listener)
+                    RemoteSession.connect(server.url, token, listener())
                 }
                 if (mine != attempt) {
                     connected.disconnect()
@@ -143,7 +138,25 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
             is Phase.Connecting -> connect(current.server)
             is Phase.Connected -> connect(current.server)
             is Phase.Failed -> connect(current.server)
-            Phase.Unpaired -> Unit
+            Phase.Unpaired, Phase.Demo -> Unit
+        }
+    }
+
+    /** Starts a session with a pretend server behind it. Nothing is saved, so leaving it goes back to pairing. */
+    fun startDemo() {
+        session?.disconnect()
+        session = null
+        attempt++
+        servers.current = null
+        session = RemoteSession.demo(listener())
+        phase = Phase.Demo
+        refresh(Area.entries.toSet())
+    }
+
+    private fun listener(): StateListener = object : StateListener {
+        override fun changed(areas: List<Area>) {
+            val changed = areas.toSet()
+            viewModelScope.launch { refresh(changed) }
         }
     }
 

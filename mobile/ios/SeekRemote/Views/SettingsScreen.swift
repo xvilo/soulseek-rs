@@ -9,15 +9,28 @@ struct SettingsScreen: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Server") {
-                    if case .connected(let server) = model.phase {
-                        LabeledContent("Connected to", value: server.name)
+                if model.phase == .demo {
+                    Section {
+                        if case .loggedIn(let username, _) = model.connection {
+                            LabeledContent("Logged in as", value: username)
+                        }
+                        Button("Leave the demo") { model.switchServer() }
+                    } header: {
+                        Text("Demo")
+                    } footer: {
+                        Text("Results, transfers and chats in the demo are made up. Nothing is downloaded.")
                     }
-                    if case .loggedIn(let username, _) = model.connection {
-                        LabeledContent("Logged in as", value: username)
+                } else {
+                    Section("Server") {
+                        if case .connected(let server) = model.phase {
+                            LabeledContent("Connected to", value: server.name)
+                        }
+                        if case .loggedIn(let username, _) = model.connection {
+                            LabeledContent("Logged in as", value: username)
+                        }
+                        Button("Log out of the network") { model.logOut() }
+                        Button("Switch server") { model.switchServer() }
                     }
-                    Button("Log out of the network") { model.logOut() }
-                    Button("Switch server") { model.switchServer() }
                 }
                 if model.limits != nil {
                     Section {

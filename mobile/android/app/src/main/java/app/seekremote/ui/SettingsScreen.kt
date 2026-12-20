@@ -38,10 +38,12 @@ fun SettingsScreen(model: SessionViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
+        val demo = model.phase == Phase.Demo
+        if (demo) Text("This is the demo. Results, transfers and chats are made up, and nothing is downloaded.")
         (model.phase as? Phase.Connected)?.let { Text("Connected to ${it.server.name}") }
         (model.connection as? Connection.LoggedIn)?.let { Text("Logged in as ${it.username}") }
-        OutlinedButton(onClick = { model.logOut() }) { Text("Log out of the network") }
-        OutlinedButton(onClick = model::switchServer) { Text("Switch server") }
+        if (!demo) OutlinedButton(onClick = { model.logOut() }) { Text("Log out of the network") }
+        OutlinedButton(onClick = model::switchServer) { Text(if (demo) "Leave the demo" else "Switch server") }
 
         if (limits != null) {
             HorizontalDivider()

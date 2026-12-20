@@ -12,6 +12,7 @@ final class SessionModel {
         case connecting(ServerEntry)
         case connected(ServerEntry)
         case failed(ServerEntry, String)
+        case demo
     }
 
     private(set) var phase: Phase = .unpaired
@@ -86,9 +87,21 @@ final class SessionModel {
         switch phase {
         case .failed(let server, _), .connecting(let server), .connected(let server):
             connect(to: server)
-        case .unpaired:
+        case .unpaired, .demo:
             break
         }
+    }
+
+    /// Starts a session with a pretend server behind it. Nothing is saved,
+    /// so leaving it, or reopening the app, goes back to pairing.
+    func startDemo() throws {
+        attempt += 1
+        session?.disconnect()
+        session = nil
+        servers.current = nil
+        session = try RemoteSession.demo(listener: Listener(model: self))
+        phase = .demo
+        refresh(Set(Area.allCases))
     }
 
     func forget(_ server: ServerEntry) {

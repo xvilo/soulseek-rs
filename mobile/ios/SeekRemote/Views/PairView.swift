@@ -26,6 +26,11 @@ struct PairView: View {
                         }
                     }
                 }
+                Section {
+                    Button("Try the demo") { attempt { try model.startDemo() } }
+                } footer: {
+                    Text("No server needed. Everything in the demo is made up, and nothing is saved.")
+                }
                 if !model.servers.all.isEmpty {
                     Section("Paired servers") {
                         ForEach(model.servers.all) { server in

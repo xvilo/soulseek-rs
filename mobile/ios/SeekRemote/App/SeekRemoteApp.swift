@@ -76,6 +76,12 @@ struct RootView: View {
             } else {
                 LoginView()
             }
+        case .demo:
+            if case .loggedIn = model.connection {
+                MainView()
+            } else {
+                ProgressView("Starting the demo…")
+            }
         }
     }
 }

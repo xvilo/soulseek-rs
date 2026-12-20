@@ -84,6 +84,14 @@ fun PairScreen(model: SessionViewModel) {
                 if (granted) scanning = true else askCamera.launch(Manifest.permission.CAMERA)
             },
         ) { Text("Scan pairing code") }
+        OutlinedButton(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { attempt { model.startDemo() } },
+        ) { Text("Try the demo") }
+        Text(
+            "No server needed. Everything in the demo is made up, and nothing is saved.",
+            style = MaterialTheme.typography.bodySmall,
+        )
 
         if (model.savedServers.isNotEmpty()) {
             Text("Paired servers", style = MaterialTheme.typography.titleSmall)
