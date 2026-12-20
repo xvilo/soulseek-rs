@@ -4,9 +4,11 @@
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent};
+use slsk_config::servers::SavedServer;
 use slsk_config::settings::{Borders, Contrast, Density, Glyphs, Settings, TerminalColors};
 use slsk_config::theme::{Color, ThemeLibrary};
 use slsk_core::api::Command;
+use slsk_core::remote::PairingLink;
 
 use crate::app::{Action, Context};
 use crate::screens::list::move_selection;
@@ -17,12 +19,15 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Enter", "Edit, or run an action"),
     ("Space", "Turn a switch on or off"),
     ("← →", "Pick the previous / next choice"),
-    ("x", "Remove a shared folder"),
+    ("x", "Remove a shared folder or a server"),
     ("Esc", "Cancel an edit"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
+    ThisComputer,
+    Server(usize),
+    AddServer,
     Username,
     ListenPort,
     PortMapping,
@@ -62,6 +67,7 @@ impl Item {
     #[must_use]
     pub fn group(self) -> &'static str {
         match self {
+            Self::ThisComputer | Self::Server(_) | Self::AddServer => "Servers",
             Self::Username => "Account",
             Self::ListenPort | Self::PortMapping => "Network",
             Self::SharedFolder(_) | Self::AddShare | Self::Rescan => "Shares",
@@ -82,8 +88,15 @@ impl Item {
     }
 
     #[must_use]
-    pub fn label(self, settings: &Settings) -> String {
+    pub fn label(self, settings: &Settings, servers: Option<&ServerList>) -> String {
         let label = match self {
+            Self::ThisComputer => "This computer",
+            Self::Server(index) => {
+                return servers
+                    .and_then(|list| list.servers.get(index))
+                    .map_or_else(String::new, |server| server.name.clone());
+            }
+            Self::AddServer => "Add a server…",
             Self::Username => "Username",
             Self::ListenPort => "Listen port",
             Self::PortMapping => "Port mapping (UPnP / NAT-PMP)",
@@ -130,9 +143,12 @@ impl Item {
             | Self::Colors
             | Self::Borders
             | Self::Glyphs => Kind::Choice,
-            Self::SharedFolder(_) | Self::Rescan => Kind::Button,
+            Self::SharedFolder(_) | Self::Rescan | Self::ThisComputer | Self::Server(_) => {
+                Kind::Button
+            }
             Self::FontScale => Kind::Disabled,
             Self::Username
+            | Self::AddServer
             | Self::ListenPort
             | Self::AddShare
             | Self::DownloadFolder
@@ -147,12 +163,34 @@ impl Item {
 
     /// The value as shown next to the label.
     #[must_use]
-    pub fn value(self, settings: &Settings, themes: &ThemeLibrary) -> String {
+    pub fn value(
+        self,
+        settings: &Settings,
+        themes: &ThemeLibrary,
+        servers: Option<&ServerList>,
+    ) -> String {
         let switch = |on: bool| if on { "On" } else { "Off" }.to_owned();
         let limit = |kib: Option<u32>| {
             kib.map_or_else(|| "Unlimited".to_owned(), |kib| format!("{kib} KiB/s"))
         };
+        let current = servers.and_then(|list| list.current.as_deref());
+        let server_state = |url: Option<&str>| {
+            if url == current {
+                "In use".to_owned()
+            } else if url.is_some() {
+                "Enter to switch, x to forget".to_owned()
+            } else {
+                "Enter to switch".to_owned()
+            }
+        };
         match self {
+            Self::ThisComputer => server_state(None),
+            Self::Server(index) => server_state(
+                servers
+                    .and_then(|list| list.servers.get(index))
+                    .map(|server| server.url.as_str()),
+            ),
+            Self::AddServer => "Paste a seek://pair link".into(),
             Self::Username => settings.account.username.clone(),
             Self::ListenPort => settings.network.listen_port.to_string(),
             Self::PortMapping => switch(settings.network.port_mapping),
@@ -231,6 +269,9 @@ impl Item {
                 .accent
                 .map_or_else(String::new, Color::to_hex),
             Self::AddShare
+            | Self::ThisComputer
+            | Self::Server(_)
+            | Self::AddServer
             | Self::PortMapping
             | Self::SharedFolder(_)
             | Self::Rescan
@@ -303,7 +344,10 @@ impl Item {
                     )
                 };
             }
-            Self::PortMapping
+            Self::ThisComputer
+            | Self::Server(_)
+            | Self::AddServer
+            | Self::PortMapping
             | Self::SharedFolder(_)
             | Self::Rescan
             | Self::PerUserFolders
@@ -340,12 +384,30 @@ fn full_path(text: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// Every row, in the order shown.
+/// The `seekd` servers this app knows, and the one it runs against.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerList {
+    pub servers: Vec<SavedServer>,
+    /// The URL of the server in use; `None` is this computer.
+    pub current: Option<String>,
+}
+
+/// Every row, in the order shown. `settings_elsewhere` leaves out what only
+/// this machine's settings file controls, for a front-end attached to a
+/// `seekd` with its own. Without `servers` the app can't switch.
 #[must_use]
-/// `settings_elsewhere` leaves out what only this machine's settings file
-/// controls, for a front-end attached to a `seekd` with its own.
-pub fn items(settings: &Settings, settings_elsewhere: bool) -> Vec<Item> {
-    let mut items = vec![Item::Username, Item::ListenPort, Item::PortMapping];
+pub fn items(
+    settings: &Settings,
+    settings_elsewhere: bool,
+    servers: Option<&ServerList>,
+) -> Vec<Item> {
+    let mut items = Vec::new();
+    if let Some(list) = servers {
+        items.push(Item::ThisComputer);
+        items.extend((0..list.servers.len()).map(Item::Server));
+        items.push(Item::AddServer);
+    }
+    items.extend([Item::Username, Item::ListenPort, Item::PortMapping]);
     items.extend((0..settings.shares.folders.len()).map(Item::SharedFolder));
     items.extend([
         Item::AddShare,
@@ -380,6 +442,7 @@ pub struct SettingsScreen {
     pub editing: Option<TextField>,
     pub error: Option<String>,
     pub settings_elsewhere: bool,
+    pub servers: Option<ServerList>,
 }
 
 impl SettingsScreen {
@@ -392,10 +455,20 @@ impl SettingsScreen {
         let Some(mut settings) = cx.state.settings.clone() else {
             return;
         };
-        let items = items(&settings, self.settings_elsewhere);
+        let items = items(&settings, self.settings_elsewhere, self.servers.as_ref());
         if let Some(field) = &mut self.editing {
             let item = items[self.selected.min(items.len() - 1)];
             match key.code {
+                KeyCode::Enter if item == Item::AddServer => {
+                    match PairingLink::parse(field.value()) {
+                        Ok(link) => {
+                            self.editing = None;
+                            self.error = None;
+                            cx.act(Action::AddServer(link));
+                        }
+                        Err(error) => self.error = Some(format!("That link won't do: {error}.")),
+                    }
+                }
                 KeyCode::Enter => match item.apply_text(&mut settings, field.value()) {
                     Ok(()) => {
                         self.editing = None;
@@ -440,10 +513,26 @@ impl SettingsScreen {
                 cx.send(Command::RescanShares);
                 false
             }
+            (Kind::Button, KeyCode::Enter) if item == Item::ThisComputer => {
+                cx.act(Action::SwitchServer(None));
+                false
+            }
+            (Kind::Button, KeyCode::Enter) => {
+                if let Some(server) = self.server_at(item) {
+                    cx.act(Action::SwitchServer(Some(server)));
+                }
+                false
+            }
             (Kind::Button, KeyCode::Char('x') | KeyCode::Delete) => match item {
                 Item::SharedFolder(index) => {
                     settings.shares.folders.remove(index);
                     true
+                }
+                Item::Server(_) => {
+                    if let Some(server) = self.server_at(item) {
+                        cx.act(Action::ForgetServer(server));
+                    }
+                    false
                 }
                 _ => false,
             },
@@ -452,6 +541,15 @@ impl SettingsScreen {
         if changed {
             cx.act(Action::SaveSettings(Box::new(settings)));
         }
+    }
+}
+
+impl SettingsScreen {
+    fn server_at(&self, item: Item) -> Option<SavedServer> {
+        let Item::Server(index) = item else {
+            return None;
+        };
+        self.servers.as_ref()?.servers.get(index).cloned()
     }
 }
 

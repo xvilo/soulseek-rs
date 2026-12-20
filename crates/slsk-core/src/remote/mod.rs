@@ -3,6 +3,8 @@
 
 #[cfg(feature = "remote")]
 mod attach;
+#[cfg(feature = "remote")]
+mod launch;
 
 use std::io;
 use std::path::Path;
@@ -12,9 +14,13 @@ use slsk_config::paths::Paths;
 
 #[cfg(feature = "remote")]
 pub use attach::{AttachError, RemoteTarget, Session, start_or_attach};
+#[cfg(feature = "remote")]
+pub use launch::{Launch, Launched, launch};
 pub use slsk_model::remote::*;
 #[cfg(feature = "remote")]
 pub use slsk_remote::RemoteError;
+#[cfg(feature = "remote")]
+pub use slsk_remote::{PairingError, PairingLink};
 
 /// What a daemon on this machine writes to `daemon.json` in the data folder,
 /// so a front-end started later can attach to it instead of refusing to run.

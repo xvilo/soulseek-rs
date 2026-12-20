@@ -5,6 +5,7 @@ pub mod credentials;
 pub mod instance;
 pub mod paths;
 pub mod resolved;
+pub mod servers;
 pub mod settings;
 pub mod theme;
 pub mod watch;

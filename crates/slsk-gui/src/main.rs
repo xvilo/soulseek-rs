@@ -15,8 +15,9 @@ use gpui_component::Root;
 use gpui_kit_assets::AllAssets;
 use slsk_config::credentials::{CredentialStore, KeychainStore, MemoryStore};
 use slsk_config::paths::Paths;
+use slsk_config::servers::ServerFiles;
 use slsk_config::settings::{Settings, SettingsFiles};
-use slsk_core::remote::{AttachError, RemoteTarget, start_or_attach};
+use slsk_core::remote::{AttachError, Launch, Launched, launch};
 use slsk_gui::app::{SeekApp, Startup};
 use slsk_gui::components::button::{Variant, button};
 use slsk_gui::demo;
@@ -32,26 +33,34 @@ fn main() {
         std::process::exit(1);
     };
 
-    let target =
-        match RemoteTarget::from_args(std::env::args().skip(1), std::env::var("SEEK_TOKEN").ok()) {
-            Ok(target) => target,
-            Err(error) => {
-                show_message("Seek could not start", error);
-                return;
-            }
-        };
+    let choice = match Launch::from_args(std::env::args().skip(1), std::env::var("SEEK_TOKEN").ok())
+    {
+        Ok(choice) => choice,
+        Err(error) => {
+            show_message("Seek could not start", error);
+            return;
+        }
+    };
 
     // The demo never touches the real data folder, so it can run next to a
     // real session.
     let mut remote = false;
+    let mut notice = None;
+    let mut current_server = None;
     let (client, events, credentials, lock): (_, _, Arc<dyn CredentialStore>, _) = if demo_mode {
         let (client, events) = demo::start();
         (client, events, Arc::new(MemoryStore::default()), None)
     } else {
-        match start_or_attach(&paths, target) {
+        match launch(&paths, choice, &KeychainStore) {
             // Attached to a daemon, the password belongs to the daemon's machine.
-            Ok(session) if session.remote.is_some() => {
+            Ok(Launched {
+                session,
+                notice: launched_notice,
+                server,
+            }) if session.remote.is_some() => {
                 remote = session.paths_are_elsewhere();
+                notice = launched_notice;
+                current_server = server.map(|server| server.url);
                 (
                     session.client,
                     session.events,
@@ -59,12 +68,19 @@ fn main() {
                     None,
                 )
             }
-            Ok(session) => (
-                session.client,
-                session.events,
-                Arc::new(KeychainStore),
-                session.lock,
-            ),
+            Ok(Launched {
+                session,
+                notice: launched_notice,
+                ..
+            }) => {
+                notice = launched_notice;
+                (
+                    session.client,
+                    session.events,
+                    Arc::new(KeychainStore),
+                    session.lock,
+                )
+            }
             Err(AttachError::AlreadyRunning) => {
                 show_message(
                     "Seek is already running",
@@ -95,54 +111,77 @@ fn main() {
         watch_themes: !demo_mode,
         remote,
         can_update: !demo_mode,
+        servers: (!demo_mode).then(|| ServerFiles {
+            paths: paths.clone(),
+            tokens: Arc::new(KeychainStore),
+        }),
+        current_server,
+        notice,
     };
 
-    gpui_platform::application()
-        .with_assets(AllAssets)
-        .run(move |cx: &mut App| {
-            gpui_component::init(cx);
-            slsk_gui::menus::handle_app_actions(cx);
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
-            // GPUI gives quit handlers only 200 ms, too little for releasing
-            // the router port mapping, so this blocks the closing app instead.
-            cx.on_app_quit(move |_| {
-                if !engine.shutdown(ENGINE_STOP_TIMEOUT) {
-                    eprintln!("Seek quit before it finished saving the download queue.");
+    // macOS hands over seek:// links to a running app as events, not
+    // arguments.
+    let (link_sender, mut links) = tokio::sync::mpsc::unbounded_channel::<Vec<String>>();
+    let application = gpui_platform::application().with_assets(AllAssets);
+    application.on_open_urls(move |urls| {
+        let _ = link_sender.send(urls);
+    });
+    application.run(move |cx: &mut App| {
+        gpui_component::init(cx);
+        slsk_gui::menus::handle_app_actions(cx);
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        // GPUI gives quit handlers only 200 ms, too little for releasing
+        // the router port mapping, so this blocks the closing app instead.
+        cx.on_app_quit(move |_| {
+            if !engine.shutdown(ENGINE_STOP_TIMEOUT) {
+                eprintln!("Seek quit before it finished saving the download queue.");
+            }
+            async {}
+        })
+        .detach();
+        let bounds = Bounds::centered(None, size(px(1280.0), px(820.0)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Seek".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(14.0), px(16.0))),
+            }),
+            window_min_size: Some(size(px(900.0), px(560.0))),
+            ..WindowOptions::default()
+        };
+        let opened = cx.open_window(options, |window, cx| {
+            let app = SeekApp::new_entity(startup, window, cx);
+            // After the app has bound its keys, so the menus show them.
+            if cfg!(target_os = "macos") {
+                cx.set_menus(slsk_gui::menus::menus());
+            }
+            if let Some(updater) = updater {
+                app.update(cx, |app, cx| app.check_for_update(updater, cx));
+            }
+            let weak = app.downgrade();
+            cx.spawn(async move |cx| {
+                while let Some(urls) = links.recv().await {
+                    if weak
+                        .update(cx, |app, cx| app.open_links(&urls, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
-                async {}
             })
             .detach();
-            let bounds = Bounds::centered(None, size(px(1280.0), px(820.0)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Seek".into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(px(14.0), px(16.0))),
-                }),
-                window_min_size: Some(size(px(900.0), px(560.0))),
-                ..WindowOptions::default()
-            };
-            let opened = cx.open_window(options, |window, cx| {
-                let app = SeekApp::new_entity(startup, window, cx);
-                // After the app has bound its keys, so the menus show them.
-                if cfg!(target_os = "macos") {
-                    cx.set_menus(slsk_gui::menus::menus());
-                }
-                if let Some(updater) = updater {
-                    app.update(cx, |app, cx| app.check_for_update(updater, cx));
-                }
-                cx.new(|cx| Root::new(app, window, cx))
-            });
-            cx.spawn(async move |_| {
-                if let Err(error) = opened.await {
-                    eprintln!("Seek could not open its window: {error:#}");
-                    std::process::exit(1);
-                }
-            })
-            .detach();
-            cx.activate(true);
+            cx.new(|cx| Root::new(app, window, cx))
         });
+        cx.spawn(async move |_| {
+            if let Err(error) = opened.await {
+                eprintln!("Seek could not open its window: {error:#}");
+                std::process::exit(1);
+            }
+        })
+        .detach();
+        cx.activate(true);
+    });
     drop(lock);
 }
 

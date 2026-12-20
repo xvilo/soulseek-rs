@@ -278,3 +278,84 @@ fn download_folders_may_start_at_home() {
     let home = std::env::home_dir().unwrap();
     assert_eq!(saved(&mut harness).downloads.folder, home.join("Seek"));
 }
+
+fn with_servers(
+    root: &std::path::Path,
+) -> (
+    Harness,
+    std::sync::Arc<slsk_config::credentials::MemoryStore>,
+) {
+    use slsk_config::servers::Servers;
+    let paths = slsk_config::paths::Paths::under(root);
+    let tokens = std::sync::Arc::new(slsk_config::credentials::MemoryStore::default());
+    let mut servers = Servers::default();
+    servers
+        .add(
+            "Home",
+            "ws://nas.local:2280/api/ws",
+            "secret",
+            tokens.as_ref(),
+        )
+        .unwrap();
+    servers.save(&paths).unwrap();
+    let mut harness = on_settings();
+    harness.app.enable_servers(
+        slsk_tui::app::ServerFiles {
+            paths,
+            tokens: tokens.clone(),
+        },
+        None,
+    );
+    (harness, tokens)
+}
+
+#[test]
+fn choosing_a_saved_server_restarts_seek_attached_to_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut harness, _) = with_servers(root.path());
+    select(&mut harness, "This computer");
+    harness.key(KeyCode::Enter);
+    assert_eq!(harness.app.take_relaunch(), None);
+    select(&mut harness, "Home");
+    harness.key(KeyCode::Enter);
+    assert!(harness.app.should_quit());
+    assert_eq!(
+        harness.app.take_relaunch(),
+        Some(vec![
+            "--server".to_owned(),
+            "ws://nas.local:2280/api/ws".to_owned()
+        ])
+    );
+}
+
+#[test]
+fn a_pasted_pairing_link_saves_a_server_and_x_forgets_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut harness, tokens) = with_servers(root.path());
+    select(&mut harness, "Add a server");
+    harness.key(KeyCode::Enter);
+    harness.type_text("not a link");
+    harness.key(KeyCode::Enter);
+    assert!(harness.render(120, 60).contains("That link won't do"));
+    clear_and_type(
+        &mut harness,
+        "seek://pair?url=wss%3A%2F%2Fseek.example.com%2Fapi%2Fws&token=abc&name=Office",
+    );
+    harness.key(KeyCode::Enter);
+    let paths = slsk_config::paths::Paths::under(root.path());
+    let saved = slsk_config::servers::Servers::load(&paths);
+    let office = saved.find("Office").unwrap().clone();
+    assert_eq!(
+        slsk_config::servers::Servers::token(&office, tokens.as_ref())
+            .unwrap()
+            .as_deref(),
+        Some("abc")
+    );
+    select(&mut harness, "Office");
+    harness.char('x');
+    assert!(
+        slsk_config::servers::Servers::load(&paths)
+            .find("Office")
+            .is_none()
+    );
+}

@@ -26,6 +26,7 @@ pub struct Inputs {
     pub add_user: Entity<InputState>,
     pub room_filter: Entity<InputState>,
     pub accent_hex: Entity<InputState>,
+    pub pair_link: Entity<InputState>,
     pub custom_font: Entity<InputState>,
     pub font_scale: Entity<SliderState>,
     pub settings_fields: Vec<(Field, Entity<InputState>)>,
@@ -92,6 +93,7 @@ impl Inputs {
             add_user: input("Username", window, cx),
             room_filter: input("Find a room", window, cx),
             accent_hex: input("#f2b33d", window, cx),
+            pair_link: input("seek://pair?url=…", window, cx),
             custom_font: input("Font name, like Inter", window, cx),
             font_scale: cx.new(|_| {
                 SliderState::new()
@@ -142,6 +144,7 @@ impl Inputs {
             }),
             on_change(&inputs.room_filter, window, cx, |_, _, cx| cx.notify()),
             on_enter(&inputs.accent_hex, window, cx, SeekApp::apply_accent_hex),
+            on_enter(&inputs.pair_link, window, cx, SeekApp::add_server_from_link),
             on_enter(&inputs.custom_font, window, cx, SeekApp::apply_custom_font),
         ];
         subscriptions.push(cx.subscribe_in(

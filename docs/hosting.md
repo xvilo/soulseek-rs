@@ -53,6 +53,8 @@ Or pair it with a link instead of typing the address and token (see [Pair a devi
 slsk-tui --pair 'seek://pair?url=wss%3A%2F%2Fseek.example.com%2Fapi%2Fws&token=YOUR_TOKEN'
 ```
 
+Paired servers are saved: their names and addresses in `servers.toml` in the config folder, their tokens in the keychain. Settings → Servers (in both apps) lists them next to "This computer". Pick one to start Seek again attached to it, paste a pairing link to add one, or forget one. The apps open wherever they ran last, and fall back to this computer with a notice when that server can't be reached. `--server NAME` picks a saved server from the command line and `--local` this computer. On macOS, clicking a `seek://` link opens the desktop app and switches to that server.
+
 If the connection drops later, the app shows a notice, keeps trying every few seconds, and catches up when it's back. Folder paths in an attached app are paths on the machine `seekd` runs on, so "open folder" buttons don't open anything locally.
 
 ## Pair a device

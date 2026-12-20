@@ -12,10 +12,13 @@ use crossterm::event::{
 };
 use slsk_config::credentials::CredentialStore;
 use slsk_config::resolved::ResolvedTheme;
+pub use slsk_config::servers::ServerFiles;
+use slsk_config::servers::{SavedServer, Servers};
 use slsk_config::settings::Settings;
 use slsk_config::theme::ThemeLibrary;
 use slsk_core::Client;
 use slsk_core::api::{Command, ConnectionState, Event, NoticeLevel};
+use slsk_core::remote::{Launch, PairingLink};
 use slsk_core::state::{AppState, Notice};
 use slsk_core::throughput::{Speeds, ThroughputHistory};
 
@@ -25,7 +28,7 @@ use crate::screens::chat::ChatScreen;
 use crate::screens::login::{LoginForm, LoginRequest};
 use crate::screens::rooms::RoomsScreen;
 use crate::screens::search::SearchScreen;
-use crate::screens::settings::SettingsScreen;
+use crate::screens::settings::{ServerList, SettingsScreen};
 use crate::screens::transfers::TransfersScreen;
 use crate::screens::users::UsersScreen;
 use crate::theme::{ColorMode, Theme};
@@ -42,6 +45,10 @@ pub enum Action {
     OpenPrivateChat(String),
     OpenFolder(PathBuf),
     SaveSettings(Box<Settings>),
+    /// Restart attached to this server, or on this computer for `None`.
+    SwitchServer(Option<SavedServer>),
+    AddServer(PairingLink),
+    ForgetServer(SavedServer),
 }
 
 /// What a screen's key handler may touch.
@@ -105,6 +112,8 @@ pub struct App {
     has_logged_in: bool,
     open_folder_requests: Vec<PathBuf>,
     quit: bool,
+    server_files: Option<ServerFiles>,
+    relaunch: Option<Vec<String>>,
 }
 
 impl App {
@@ -146,6 +155,53 @@ impl App {
             has_logged_in: false,
             open_folder_requests: Vec::new(),
             quit: false,
+            server_files: None,
+            relaunch: None,
+        }
+    }
+
+    /// Lets the user switch between this computer and saved servers in the
+    /// settings. `current` is the URL of the server in use.
+    pub fn enable_servers(&mut self, files: ServerFiles, current: Option<String>) {
+        let servers = Servers::load(&files.paths).servers;
+        self.settings.servers = Some(ServerList { servers, current });
+        self.server_files = Some(files);
+    }
+
+    /// The arguments to start Seek again with after quitting, when the
+    /// user switched servers.
+    pub fn take_relaunch(&mut self) -> Option<Vec<String>> {
+        self.relaunch.take()
+    }
+
+    fn switch_server(&mut self, server: Option<&SavedServer>) {
+        let current = self
+            .settings
+            .servers
+            .as_ref()
+            .and_then(|list| list.current.clone());
+        if server.map(|server| &server.url) == current.as_ref() {
+            return;
+        }
+        self.relaunch = Some(Launch::args(server));
+        self.request_quit();
+    }
+
+    /// Runs `edit` on the saved list and stores it, then shows the result.
+    fn edit_servers(
+        &mut self,
+        edit: impl FnOnce(&mut Servers, &dyn CredentialStore) -> Result<String, String>,
+    ) {
+        let Some(files) = &self.server_files else {
+            return;
+        };
+        let (outcome, servers) = files.edit(edit);
+        if let Some(list) = &mut self.settings.servers {
+            list.servers = servers;
+        }
+        match outcome {
+            Ok(message) => self.notify(NoticeLevel::Info, &message),
+            Err(error) => self.notify(NoticeLevel::Error, &error),
         }
     }
 
@@ -400,6 +456,20 @@ impl App {
             Action::Show(section) => self.section = section,
             Action::OpenFolder(path) => self.open_folder_requests.push(path),
             Action::SaveSettings(settings) => self.save_settings(*settings),
+            Action::SwitchServer(server) => self.switch_server(server.as_ref()),
+            Action::AddServer(link) => self.edit_servers(|servers, tokens| {
+                let name = link.name.clone().unwrap_or_default();
+                servers
+                    .add(&name, &link.url, &link.token, tokens)
+                    .map(|server| format!("Saved {}. Select it to switch to it.", server.name))
+                    .map_err(|err| err.to_string())
+            }),
+            Action::ForgetServer(server) => self.edit_servers(|servers, tokens| {
+                servers
+                    .remove(&server.url, tokens)
+                    .map(|()| format!("Forgot {}.", server.name))
+                    .map_err(|err| err.to_string())
+            }),
             Action::Browse(username) => {
                 self.client.send(Command::BrowseUser(username.clone()));
                 self.state.start_browse(&username);

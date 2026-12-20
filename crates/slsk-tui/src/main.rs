@@ -18,8 +18,8 @@ use slsk_config::theme::ThemeLibrary;
 use slsk_config::watch::watch_themes;
 use slsk_core::EventReceiver;
 use slsk_core::api::NoticeLevel;
-use slsk_core::remote::{AttachError, RemoteTarget, Session, start_or_attach};
-use slsk_tui::app::App;
+use slsk_core::remote::{AttachError, Launch, Launched, Session, launch};
+use slsk_tui::app::{App, ServerFiles};
 use slsk_tui::theme::ColorMode;
 use slsk_tui::{platform, ui};
 use slsk_update::asset::Variant;
@@ -39,14 +39,14 @@ fn main() -> ExitCode {
     if std::env::args().any(|arg| arg == "--check-update") {
         return check_update_now();
     }
-    let target =
-        match RemoteTarget::from_args(std::env::args().skip(1), std::env::var("SEEK_TOKEN").ok()) {
-            Ok(target) => target,
-            Err(err) => {
-                eprintln!("{err}");
-                return ExitCode::FAILURE;
-            }
-        };
+    let choice = match Launch::from_args(std::env::args().skip(1), std::env::var("SEEK_TOKEN").ok())
+    {
+        Ok(choice) => choice,
+        Err(err) => {
+            eprintln!("{err}");
+            return ExitCode::FAILURE;
+        }
+    };
     let Some(paths) = Paths::platform() else {
         eprintln!("Seek could not find your home folder.");
         return ExitCode::FAILURE;
@@ -55,8 +55,12 @@ fn main() -> ExitCode {
         eprintln!("Seek could not create its folders: {err}");
         return ExitCode::FAILURE;
     }
-    let session = match start_or_attach(&paths, target) {
-        Ok(session) => session,
+    let Launched {
+        session,
+        notice: launch_notice,
+        server,
+    } = match launch(&paths, choice, &KeychainStore) {
+        Ok(launched) => launched,
         Err(AttachError::AlreadyRunning) => {
             eprintln!("Seek is already running. Switch to the open window, or quit it first.");
             return ExitCode::FAILURE;
@@ -70,7 +74,7 @@ fn main() -> ExitCode {
     let Session {
         client,
         events,
-        lock: _lock,
+        lock,
         remote,
         ..
     } = session;
@@ -89,6 +93,16 @@ fn main() -> ExitCode {
     let mut app = App::new(client.clone(), credentials, themes, color_mode, utc_offset);
     if paths_are_elsewhere {
         app.hide_local_settings();
+    }
+    app.enable_servers(
+        ServerFiles {
+            paths: paths.clone(),
+            tokens: Arc::new(KeychainStore),
+        },
+        server.map(|server| server.url),
+    );
+    if let Some(notice) = launch_notice {
+        app.notify(NoticeLevel::Warning, &notice);
     }
     for error in theme_errors {
         app.notify(NoticeLevel::Warning, &error.to_string());
@@ -125,11 +139,45 @@ fn main() -> ExitCode {
     if !client.shutdown(ENGINE_STOP_TIMEOUT) {
         eprintln!("Seek quit before it finished saving the download queue.");
     }
+    drop(lock);
 
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => match app.take_relaunch() {
+            Some(args) => relaunch(&args),
+            None => ExitCode::SUCCESS,
+        },
         Err(err) => {
             eprintln!("Seek stopped because of a terminal error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Starts Seek again in this terminal with `args`, after the user switched
+/// servers.
+fn relaunch(args: &[String]) -> ExitCode {
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(err) => {
+            eprintln!("Seek could not start again: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut command = std::process::Command::new(exe);
+    command.args(args);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let err = command.exec();
+        eprintln!("Seek could not start again: {err}");
+        ExitCode::FAILURE
+    }
+    #[cfg(not(unix))]
+    match command.status() {
+        Ok(status) if status.success() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
+        Err(err) => {
+            eprintln!("Seek could not start again: {err}");
             ExitCode::FAILURE
         }
     }

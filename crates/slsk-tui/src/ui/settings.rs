@@ -8,7 +8,7 @@ use slsk_config::settings::Settings;
 
 use crate::app::App;
 use crate::screens::list::scroll_offset;
-use crate::screens::settings::{Item, Kind, items};
+use crate::screens::settings::{Item, Kind, ServerList, items};
 use crate::theme::Theme;
 use crate::widgets::chrome;
 use crate::widgets::input::{self, InputLook};
@@ -31,7 +31,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         chrome::empty(frame, body, "Loading settings…", "", &theme);
         return;
     };
-    let items = items(&settings, app.settings.settings_elsewhere);
+    let items = items(
+        &settings,
+        app.settings.settings_elsewhere,
+        app.settings.servers.as_ref(),
+    );
     let label_width = label_width(body.width);
     let value_width = usize::from(body.width).saturating_sub(label_width + 2);
 
@@ -57,11 +61,12 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
                 editing_line = Some(lines.len());
             }
         }
-        let value = item.value(&settings, &app.themes);
+        let value = item.value(&settings, &app.themes, app.settings.servers.as_ref());
         lines.push(row(
             *item,
             selected,
             &settings,
+            app.settings.servers.as_ref(),
             &truncate(&value, value_width),
             label_width,
             &theme,
@@ -116,6 +121,7 @@ fn row(
     item: Item,
     selected: bool,
     settings: &Settings,
+    servers: Option<&ServerList>,
     value: &str,
     label_width: usize,
     theme: &Theme,
@@ -128,7 +134,7 @@ fn row(
     } else {
         Span::raw("  ")
     };
-    let label = truncate(&item.label(settings), label_width - 2);
+    let label = truncate(&item.label(settings, servers), label_width - 2);
     let label_style = match item.kind() {
         Kind::Disabled => theme.muted(),
         Kind::Button if item == Item::Rescan => theme.accent(),
@@ -164,6 +170,9 @@ fn hint_for(item: Item, editing: bool) -> &'static str {
         (Item::AddShare, _) => "Enter, then type a folder path such as ~/Music",
         (Item::Rescan, _) => "Enter to scan the shared folders again",
         (Item::SharedFolder(_), _) => "x to stop sharing this folder",
+        (Item::ThisComputer, _) => "Enter to restart Seek on this computer",
+        (Item::Server(_), _) => "Enter to restart Seek attached to this server · x to forget it",
+        (Item::AddServer, _) => "Enter, then paste a pairing link from seekd or its web UI",
         (Item::UploadLimit | Item::DownloadLimit, _) => {
             "Enter to edit · leave it empty for no limit"
         }

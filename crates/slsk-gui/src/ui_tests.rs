@@ -46,6 +46,14 @@ fn open(cx: &mut TestAppContext) -> Harness<'_> {
 }
 
 fn open_with_themes(cx: &mut TestAppContext, themes_dir: PathBuf) -> Harness<'_> {
+    open_with(cx, themes_dir, None)
+}
+
+fn open_with(
+    cx: &mut TestAppContext,
+    themes_dir: PathBuf,
+    servers: Option<slsk_config::servers::ServerFiles>,
+) -> Harness<'_> {
     cx.update(gpui_component::init);
     let detached = Client::detached();
     let credentials = Arc::new(MemoryStore::default());
@@ -57,6 +65,9 @@ fn open_with_themes(cx: &mut TestAppContext, themes_dir: PathBuf) -> Harness<'_>
         watch_themes: false,
         remote: false,
         can_update: false,
+        servers,
+        current_server: None,
+        notice: None,
     };
     let (app, cx) = cx.add_window_view(|window, cx| SeekApp::new(startup, window, cx));
     cx.run_until_parked();
@@ -413,6 +424,9 @@ fn the_keychain_is_read_once_per_username(cx: &mut TestAppContext) {
         watch_themes: false,
         remote: false,
         can_update: false,
+        servers: None,
+        current_server: None,
+        notice: None,
     };
     let (_app, cx) = cx.add_window_view(|window, cx| SeekApp::new(startup, window, cx));
     cx.run_until_parked();
@@ -957,4 +971,58 @@ fn command_comma_opens_settings_with_nothing_focused(cx: &mut TestAppContext) {
     h.cx.run_until_parked();
     h.cx.simulate_keystrokes("cmd-,");
     assert_eq!(h.section(), Section::Settings);
+}
+
+#[gpui::test]
+fn a_pasted_pairing_link_saves_a_server_and_forget_removes_it(cx: &mut TestAppContext) {
+    use slsk_config::servers::{ServerFiles, Servers};
+
+    let root = tempfile::tempdir().unwrap();
+    let files = ServerFiles {
+        paths: slsk_config::paths::Paths::under(root.path()),
+        tokens: Arc::new(MemoryStore::default()),
+    };
+    let mut h = open_with(
+        cx,
+        PathBuf::from("/nonexistent/seek-themes"),
+        Some(files.clone()),
+    );
+    h.send(logged_in());
+    h.app.update_in(h.cx, |app, window, cx| {
+        app.ui.section = crate::app::Section::Settings;
+        app.ui.settings_page = crate::app::SettingsPage::Servers;
+        Inputs::set(&app.inputs.pair_link, "nonsense", window, cx);
+        app.add_server_from_link(window, cx);
+    });
+    assert!(
+        h.app
+            .read_with(h.cx, |app, _| app.ui.pair_link_error.is_some())
+    );
+    assert!(h.shows("pair-link"));
+
+    h.app.update_in(h.cx, |app, window, cx| {
+        Inputs::set(
+            &app.inputs.pair_link,
+            "seek://pair?url=ws%3A%2F%2Fnas.local%3A2280%2Fapi%2Fws&token=abc&name=NAS",
+            window,
+            cx,
+        );
+        app.add_server_from_link(window, cx);
+    });
+    let saved = Servers::load(&files.paths);
+    let nas = saved.find("NAS").unwrap().clone();
+    assert_eq!(
+        Servers::token(&nas, files.tokens.as_ref())
+            .unwrap()
+            .as_deref(),
+        Some("abc")
+    );
+    h.app.read_with(h.cx, |app, cx| {
+        assert_eq!(app.servers.as_ref().unwrap().len(), 1);
+        assert!(app.ui.pair_link_error.is_none());
+        assert_eq!(app.inputs.text(&app.inputs.pair_link, cx), "");
+    });
+
+    h.app.update(h.cx, |app, cx| app.forget_server(&nas, cx));
+    assert_eq!(Servers::load(&files.paths).servers, Vec::new());
 }

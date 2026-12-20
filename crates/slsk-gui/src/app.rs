@@ -14,12 +14,14 @@ use gpui::{
 };
 use slsk_config::credentials::CredentialStore;
 use slsk_config::resolved::ResolvedTheme;
+use slsk_config::servers::{SavedServer, ServerFiles, Servers};
 use slsk_config::settings::Settings;
 use slsk_config::theme::ThemeLibrary;
 use slsk_config::watch::watch_themes;
 use slsk_core::api::{
     Command, ConnectionState, Direction, Event, NoticeLevel, RemoteFile, SearchId,
 };
+use slsk_core::remote::{Launch, PairingLink};
 use slsk_core::state::AppState;
 use slsk_core::throughput::{Speeds, ThroughputHistory};
 use slsk_core::{Client, EventReceiver};
@@ -73,6 +75,7 @@ pub enum UsersTab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPage {
+    Servers,
     Account,
     Network,
     Shares,
@@ -82,17 +85,19 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Shares,
         Self::Downloads,
         Self::Network,
         Self::Limits,
         Self::Appearance,
         Self::Account,
+        Self::Servers,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::Servers => "Servers",
             Self::Account => "Account",
             Self::Network => "Network",
             Self::Shares => "Shares",
@@ -150,6 +155,7 @@ pub struct ContextMenu {
     reason = "independent switches on separate screens, not one state"
 )]
 pub struct UiState {
+    pub pair_link_error: Option<String>,
     pub section: Section,
     pub active_search: Option<SearchId>,
     pub search_views: HashMap<SearchId, SearchView>,
@@ -189,6 +195,7 @@ pub enum UpdateStatus {
 impl Default for UiState {
     fn default() -> Self {
         Self {
+            pair_link_error: None,
             section: Section::Search,
             active_search: None,
             search_views: HashMap::new(),
@@ -226,11 +233,21 @@ pub struct Startup {
     pub remote: bool,
     /// False for the demo, which must never replace the installed app.
     pub can_update: bool,
+    /// Where saved servers are kept; `None` hides switching, as in the demo.
+    pub servers: Option<ServerFiles>,
+    /// The URL of the saved server in use; `None` is this computer.
+    pub current_server: Option<String>,
+    /// Shown once the window is up, such as why Seek didn't attach to the
+    /// server it was on last.
+    pub notice: Option<String>,
 }
 
 pub struct SeekApp {
     pub client: Client,
     pub remote: bool,
+    server_files: Option<ServerFiles>,
+    pub servers: Option<Vec<SavedServer>>,
+    pub current_server: Option<String>,
     can_update: bool,
     pub credentials: Arc<dyn CredentialStore>,
     /// Each keychain read can show a macOS prompt, so it is read once per
@@ -281,9 +298,16 @@ impl SeekApp {
             .then(|| Self::watch_theme_files(&startup.themes_dir, window, cx))
             .flatten();
 
+        let servers = startup
+            .servers
+            .as_ref()
+            .map(|files| Servers::load(&files.paths).servers);
         let mut app = Self {
             client: startup.client,
             remote: startup.remote,
+            server_files: startup.servers,
+            servers,
+            current_server: startup.current_server,
             can_update: startup.can_update,
             credentials: startup.credentials,
             keychain_read_for: None,
@@ -304,6 +328,9 @@ impl SeekApp {
         };
         for error in theme_errors {
             app.notice(NoticeLevel::Warning, error.to_string());
+        }
+        if let Some(notice) = startup.notice {
+            app.notice(NoticeLevel::Warning, notice);
         }
         app
     }
@@ -477,6 +504,112 @@ impl SeekApp {
 
     fn notice(&mut self, level: NoticeLevel, text: String) {
         self.state.apply(&Event::Notice { level, text });
+    }
+
+    /// Starts Seek again attached to `server`, or on this computer for
+    /// `None`, and quits this copy.
+    pub fn switch_server(&mut self, server: Option<&SavedServer>, cx: &mut Context<Self>) {
+        if server.map(|server| &server.url) == self.current_server.as_ref() {
+            return;
+        }
+        let started = std::env::current_exe().and_then(|exe| {
+            std::process::Command::new(exe)
+                .args(Launch::args(server))
+                .spawn()
+        });
+        match started {
+            Ok(_) => cx.quit(),
+            Err(err) => {
+                self.notice(
+                    NoticeLevel::Error,
+                    format!("Seek could not start again: {err}"),
+                );
+                cx.notify();
+            }
+        }
+    }
+
+    /// Pairing links the OS opened Seek with: each is saved, and Seek
+    /// switches to the last one.
+    pub fn open_links(&mut self, links: &[String], cx: &mut Context<Self>) {
+        let mut chosen = None;
+        for text in links {
+            let Ok(link) = PairingLink::parse(text) else {
+                continue;
+            };
+            let Some(files) = &self.server_files else {
+                return;
+            };
+            let (outcome, servers) = files.edit(|servers, tokens| {
+                let name = link.name.clone().unwrap_or_default();
+                servers
+                    .add(&name, &link.url, &link.token, tokens)
+                    .map_err(|err| err.to_string())
+            });
+            self.servers = Some(servers);
+            match outcome {
+                Ok(server) => chosen = Some(server),
+                Err(error) => self.notice(NoticeLevel::Error, error),
+            }
+        }
+        if let Some(server) = chosen {
+            self.switch_server(Some(&server), cx);
+        }
+        cx.notify();
+    }
+
+    pub fn add_server_from_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.inputs.text(&self.inputs.pair_link, cx);
+        let link = match PairingLink::parse(&text) {
+            Ok(link) => link,
+            Err(error) => {
+                self.ui.pair_link_error = Some(format!("That link won't do: {error}."));
+                cx.notify();
+                return;
+            }
+        };
+        self.ui.pair_link_error = None;
+        Inputs::set(&self.inputs.pair_link, "", window, cx);
+        self.edit_servers(
+            |servers, tokens| {
+                let name = link.name.clone().unwrap_or_default();
+                servers
+                    .add(&name, &link.url, &link.token, tokens)
+                    .map(|server| format!("Saved {}.", server.name))
+                    .map_err(|err| err.to_string())
+            },
+            cx,
+        );
+    }
+
+    pub fn forget_server(&mut self, server: &SavedServer, cx: &mut Context<Self>) {
+        let server = server.clone();
+        self.edit_servers(
+            move |servers, tokens| {
+                servers
+                    .remove(&server.url, tokens)
+                    .map(|()| format!("Forgot {}.", server.name))
+                    .map_err(|err| err.to_string())
+            },
+            cx,
+        );
+    }
+
+    fn edit_servers(
+        &mut self,
+        edit: impl FnOnce(&mut Servers, &dyn CredentialStore) -> Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(files) = &self.server_files else {
+            return;
+        };
+        let (outcome, servers) = files.edit(edit);
+        self.servers = Some(servers);
+        match outcome {
+            Ok(message) => self.notice(NoticeLevel::Info, message),
+            Err(error) => self.notice(NoticeLevel::Error, error),
+        }
+        cx.notify();
     }
 
     pub fn handle_event(&mut self, event: &Event, window: &mut Window, cx: &mut Context<Self>) {

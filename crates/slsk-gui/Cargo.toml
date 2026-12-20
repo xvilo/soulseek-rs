@@ -37,3 +37,5 @@ copyright = "Licensed under GPL-3.0-or-later"
 
 [package.metadata.bundle.osx]
 minimum_system_version = "11.0"
+# Pairing links from seekd: seek://pair?url=…&token=…
+url_schemes = ["seek"]

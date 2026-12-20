@@ -17,16 +17,14 @@ pub struct RemoteTarget {
 }
 
 impl RemoteTarget {
-    /// Reads `--remote <url>` and `--token <token>`, or `--pair <link>`, from
-    /// `args` (without the program name). The token can also come from
-    /// `SEEK_TOKEN`.
+    /// Reads `--remote <url>` and `--token <token>` from `args` (without the
+    /// program name). The token can also come from `SEEK_TOKEN`.
     pub fn from_args(
         args: impl IntoIterator<Item = String>,
         env_token: Option<String>,
     ) -> Result<Option<Self>, String> {
         let mut url = None;
         let mut token = None;
-        let mut pair = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             let (name, inline) = match arg.split_once('=') {
@@ -36,23 +34,12 @@ impl RemoteTarget {
             let slot = match name.as_str() {
                 "--remote" => &mut url,
                 "--token" => &mut token,
-                "--pair" => &mut pair,
                 _ => continue,
             };
             let value = inline
                 .or_else(|| args.next())
                 .ok_or_else(|| format!("{name} needs a value"))?;
             *slot = Some(value);
-        }
-        if let Some(link) = pair {
-            if url.is_some() || token.is_some() {
-                return Err("--pair already names the daemon and its token".into());
-            }
-            let link = slsk_remote::PairingLink::parse(&link).map_err(|err| err.to_string())?;
-            return Ok(Some(Self {
-                url: link.url,
-                token: Some(link.token),
-            }));
         }
         // SEEK_TOKEN alone is fine: seekd reads it too, and the app then
         // finds a local seekd through daemon.json.
@@ -98,6 +85,8 @@ pub enum AttachError {
     Lock(std::io::Error),
     #[error("could not attach to {url}: {error}")]
     Remote { url: String, error: RemoteError },
+    #[error("{0}")]
+    Saved(String),
 }
 
 /// Attaches to `target` if given. Otherwise takes the data folder and
@@ -176,20 +165,6 @@ mod tests {
         assert!(parse(&["--remote"], None).is_err());
         assert_eq!(parse(&[], Some("env")), Ok(None));
         assert!(parse(&["--token", "t"], None).is_err());
-    }
-
-    #[test]
-    fn a_pairing_link_names_the_daemon_and_token() {
-        let link = "seek://pair?url=wss%3A%2F%2Fseek.example.com%2Fapi%2Fws&token=abc";
-        assert_eq!(
-            parse(&["--pair", link], Some("env")),
-            Ok(Some(RemoteTarget {
-                url: "wss://seek.example.com/api/ws".into(),
-                token: Some("abc".into())
-            }))
-        );
-        assert!(parse(&["--pair", link, "--remote", "ws://h/api/ws"], None).is_err());
-        assert!(parse(&["--pair", "https://example.com"], None).is_err());
     }
 
     #[test]

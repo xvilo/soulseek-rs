@@ -68,6 +68,7 @@ pub fn content(app: &mut SeekApp, window: &mut Window, cx: &mut Context<SeekApp>
     let theme = app.theme.clone();
     let page = app.ui.settings_page;
     let body = match page {
+        SettingsPage::Servers => servers(app, cx),
         SettingsPage::Account => account(app, cx),
         SettingsPage::Network => network(app, cx),
         SettingsPage::Shares => shares(app, window, cx),
@@ -354,6 +355,152 @@ fn folder_row(id: (&'static str, usize), path: &str, theme: &SeekTheme) -> gpui:
                 .text_color(theme.colors.text_muted),
         )
         .child(div().flex_1().truncate().child(path.to_owned()))
+}
+
+fn server_row(
+    id: (&'static str, usize),
+    name: &str,
+    detail: &str,
+    in_use: bool,
+    theme: &SeekTheme,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(theme.unit * 2.0)
+        .min_h(theme.row_height * 1.4)
+        .px(theme.unit * 2.0)
+        .rounded(theme.radius)
+        .bg(theme.colors.chrome)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .truncate()
+                        .child(name.to_owned()),
+                )
+                .child(
+                    div()
+                        .text_size(theme.text.small)
+                        .text_color(theme.colors.text_muted)
+                        .truncate()
+                        .child(detail.to_owned()),
+                ),
+        )
+        .when(in_use, |row| {
+            row.child(
+                div()
+                    .text_size(theme.text.small)
+                    .text_color(theme.colors.success)
+                    .child("In use"),
+            )
+        })
+}
+
+/// This computer and the `seekd` servers this app was paired with.
+/// Switching starts Seek again attached to the one chosen.
+fn servers(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
+    let theme = app.theme.clone();
+    let Some(saved) = app.servers.clone() else {
+        return note("This copy of Seek can't switch servers.", &theme).into_any_element();
+    };
+    let current = app.current_server.clone();
+    let local_in_use = current.is_none();
+    let local = server_row(
+        ("server", 0),
+        "This computer",
+        "Seek runs here and keeps its downloads in this computer's folders.",
+        local_in_use,
+        &theme,
+    )
+    .when(!local_in_use, |row| {
+        row.child(
+            button(
+                ("use-server", 0_usize),
+                "Switch",
+                Variant::Secondary,
+                &theme,
+            )
+            .on_click(cx.listener(|app, _, _, cx| app.switch_server(None, cx))),
+        )
+    });
+    let rows = saved.iter().enumerate().map(|(index, server)| {
+        let in_use = current.as_deref() == Some(server.url.as_str());
+        let use_it = server.clone();
+        let forget = server.clone();
+        server_row(
+            ("server", index + 1),
+            &server.name,
+            &server.url,
+            in_use,
+            &theme,
+        )
+        .when(!in_use, |row| {
+            row.child(
+                button(
+                    ("use-server", index + 1),
+                    "Switch",
+                    Variant::Secondary,
+                    &theme,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.switch_server(Some(&use_it), cx);
+                })),
+            )
+        })
+        .child(
+            button(("forget-server", index), "Forget", Variant::Ghost, &theme)
+                .on_click(cx.listener(move |app, _, _, cx| app.forget_server(&forget, cx))),
+        )
+    });
+    let list = group("Run Seek on", &theme)
+        .child(note(
+            "Switching starts Seek again. Downloads keep running wherever they were started.",
+            &theme,
+        ))
+        .child(local)
+        .children(rows);
+    let error = app.ui.pair_link_error.clone();
+    let add = group("Add a server", &theme)
+        .child(note(
+            "Paste a pairing link from seekd's web UI (Settings → Pair a device) or from `seekd pair`.",
+            &theme,
+        ))
+        .child(
+            div()
+                .flex()
+                .gap(theme.unit * 2.0)
+                .child(
+                    div()
+                        .flex_1()
+                        .debug_selector(|| "pair-link".to_owned())
+                        .child(text_field(&app.inputs.pair_link, &theme)),
+                )
+                .child(
+                    button("add-server", "Add", Variant::Primary, &theme).on_click(cx.listener(
+                        |app, _, window, cx| app.add_server_from_link(window, cx),
+                    )),
+                ),
+        )
+        .children(error.map(|error| {
+            div()
+                .text_size(theme.text.small)
+                .text_color(theme.colors.danger)
+                .child(error)
+        }));
+    div()
+        .flex()
+        .flex_col()
+        .gap(theme.gap * 2.0)
+        .child(list)
+        .child(add)
+        .into_any_element()
 }
 
 fn shares(app: &mut SeekApp, _window: &mut Window, cx: &mut Context<SeekApp>) -> AnyElement {
