@@ -1,6 +1,6 @@
 # Native remotes and Seek Remote — design
 
-Status: approved 2026-12-20.
+Status: approved 2026-12-20, implemented 2026-12-20.
 
 
 ## Context
@@ -135,4 +135,4 @@ Before Phase 1, write `docs/superpowers/specs/2026-12-20-native-remotes-design.m
   - The Rust-side `RemoteSession` gets tests against `seekd` with the fake server (reuse `slsk-daemon/tests` support).
 
 ## Open questions
-- `Network::default()` hard-codes `server.slsknet.org:2242`. It moves into `slsk-model` with `Settings` in Phase 1, which would put the string in the Seek Remote binary. Must be settled before Phase 5 (e.g. keep server defaults in `slsk-config` and have the model default to an empty host).
+- Settled: `Network::default()` in `slsk-model` leaves the server host empty, and `slsk-config` fills in `server.slsknet.org` when it loads or creates settings, so the Seek Remote binary doesn't carry it.
