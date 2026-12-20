@@ -10,7 +10,8 @@ pub struct EngineConfig {
     pub reconnect_delays: Vec<Duration>,
     pub keepalive_interval: Duration,
     /// How long the server may take to answer our login before the attempt
-    /// counts as failed.
+    /// counts as failed. The real server sometimes takes more than 30 seconds
+    /// to accept the connection and answer when it is busy.
     pub login_timeout: Duration,
     /// The server connection counts as lost when nothing has arrived on it
     /// for this long. The server answers every keepalive ping, so this
@@ -79,7 +80,7 @@ impl Default for EngineConfig {
         Self {
             reconnect_delays: [5, 10, 30, 60].map(Duration::from_secs).to_vec(),
             keepalive_interval: Duration::from_mins(5),
-            login_timeout: Duration::from_secs(30),
+            login_timeout: Duration::from_mins(2),
             server_silence_timeout: Duration::from_mins(7),
             listen_ip: Ipv4Addr::UNSPECIFIED,
             port_mapping: PortMappingMode::Upnp,
