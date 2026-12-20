@@ -1,0 +1,47 @@
+# Generates SeekRemote.xcodeproj: run `xcodegen` here after ../build-ios.sh.
+name: SeekRemote
+options:
+  bundleIdPrefix: app.seekremote
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+    SWIFT_VERSION: "5.0"
+targets:
+  SeekRemote:
+    type: application
+    platform: iOS
+    sources:
+      - path: SeekRemote
+      - path: Generated/seek_remote.swift
+    dependencies:
+      # The Rust core, built by ../build-ios.sh.
+      - framework: SeekRemoteCore.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_NAME: SeekRemote
+        # Placeholder: set it to a reverse domain you own before publishing.
+        PRODUCT_BUNDLE_IDENTIFIER: app.seekremote.ios
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: SeekRemote/Info.plist
+      properties:
+        CFBundleDisplayName: Seek Remote
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: app.seekremote.pair
+            CFBundleURLSchemes: [seek]
+        NSCameraUsageDescription: Seek Remote scans the pairing code your Seek server shows.
+        NSLocalNetworkUsageDescription: Seek Remote connects to your Seek server on your network.
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight

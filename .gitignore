@@ -2,3 +2,15 @@
 .DS_Store
 /.superpowers/
 /.claude/
+
+# Seek Remote build output (mobile/build-ios.sh, mobile/build-android.sh, xcodegen)
+/mobile/ios/SeekRemoteCore.xcframework
+/mobile/ios/Generated
+/mobile/ios/SeekRemote.xcodeproj
+/mobile/ios/SeekRemote/Info.plist
+/mobile/android/app/src/main/jniLibs
+/mobile/android/app/src/main/java/uniffi
+/mobile/android/.gradle
+/mobile/android/build
+/mobile/android/app/build
+/mobile/android/local.properties
