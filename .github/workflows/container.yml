@@ -114,7 +114,9 @@ jobs:
             version=${GITHUB_REF_NAME#v}
             app_version=$version
           else
-            version=0.0.0-sha.${GITHUB_SHA::7}
+            # Semver forbids a numeric identifier with a leading zero, which
+            # a short SHA can be, so it is joined with a hyphen.
+            version=0.0.0-sha-${GITHUB_SHA::7}
             app_version=sha-${GITHUB_SHA::7}
           fi
           helm package deploy/helm/seek --version "$version" --app-version "$app_version" -d dist

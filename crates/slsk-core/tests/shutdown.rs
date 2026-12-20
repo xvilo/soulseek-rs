@@ -2,7 +2,6 @@ mod support;
 
 use std::time::Duration;
 
-use slsk_config::settings::SettingsFiles;
 use slsk_core::Client;
 use slsk_core::api::{Command, Event, RemoteFile};
 use slsk_proto::types::FileAttributes;
@@ -55,7 +54,7 @@ fn shutdown_on_a_detached_client_sends_the_command() {
 #[tokio::test]
 async fn shutdown_does_not_wait_for_share_work_that_is_stuck() {
     use slsk_config::paths::Paths;
-    use slsk_config::settings::Settings;
+    use slsk_config::settings::{Settings, SettingsFiles};
     use support::free_port;
 
     let root = tempfile::tempdir().unwrap();

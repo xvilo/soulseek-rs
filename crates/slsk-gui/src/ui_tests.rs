@@ -81,6 +81,16 @@ fn open_with(
     }
 }
 
+/// The app binds its shortcuts to Command on macOS and Control elsewhere.
+fn primary(key: &str) -> String {
+    let modifier = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    format!("{modifier}-{key}")
+}
+
 fn logged_in() -> Event {
     Event::Connection(ConnectionState::LoggedIn {
         username: "me".into(),
@@ -929,15 +939,15 @@ fn the_browse_list_has_no_heading_until_someone_is_browsed(cx: &mut TestAppConte
 fn menu_shortcuts_switch_sections_once_logged_in(cx: &mut TestAppContext) {
     use crate::app::Section;
     let mut h = open(cx);
-    h.cx.simulate_keystrokes("cmd-,");
+    h.cx.simulate_keystrokes(&primary(","));
     assert!(h.shows("login-view"), "the login screen has no settings");
 
     h.send(logged_in());
-    h.cx.simulate_keystrokes("cmd-2");
+    h.cx.simulate_keystrokes(&primary("2"));
     assert_eq!(h.section(), Section::Transfers);
-    h.cx.simulate_keystrokes("cmd-,");
+    h.cx.simulate_keystrokes(&primary(","));
     assert_eq!(h.section(), Section::Settings);
-    h.cx.simulate_keystrokes("cmd-1");
+    h.cx.simulate_keystrokes(&primary("1"));
     assert_eq!(h.section(), Section::Search);
 }
 
@@ -971,7 +981,7 @@ fn command_comma_opens_settings_with_nothing_focused(cx: &mut TestAppContext) {
     h.send(logged_in());
     h.app.update_in(h.cx, |_, window, cx| window.blur(cx));
     h.cx.run_until_parked();
-    h.cx.simulate_keystrokes("cmd-,");
+    h.cx.simulate_keystrokes(&primary(","));
     assert_eq!(h.section(), Section::Settings);
 }
 
