@@ -228,7 +228,7 @@
           "network": {
             "listen_port": 2234,
             "port_mapping": true,
-            "server_host": "server.slsknet.org",
+            "server_host": "",
             "server_port": 2242
           },
           "profile": {

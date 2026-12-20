@@ -17,6 +17,8 @@ pub struct LoadOutcome {
     pub warning: Option<String>,
 }
 
+pub const DEFAULT_SERVER_HOST: &str = "server.slsknet.org";
+
 /// Reading and writing [`Settings`] as `settings.toml`.
 pub trait SettingsFiles: Sized {
     #[must_use]
@@ -79,8 +81,12 @@ impl SettingsFiles for Settings {
 
     /// A relative folder, e.g. typed into the file by hand, would be
     /// resolved against wherever the app happened to start, so it is
-    /// replaced like a missing one.
+    /// replaced like a missing one. The server's address is filled in here
+    /// too, so the shared model, which remote-only apps ship, doesn't name it.
     fn fill_path_defaults(&mut self, paths: &Paths) {
+        if self.network.server_host.trim().is_empty() {
+            DEFAULT_SERVER_HOST.clone_into(&mut self.network.server_host);
+        }
         if !self.downloads.folder.is_absolute() {
             self.downloads.folder = UserDirs::new()
                 .and_then(|dirs| dirs.download_dir().map(|dir| dir.join("Seek")))
@@ -139,6 +145,7 @@ mod tests {
         assert_eq!(outcome.warning, None);
         assert_eq!(outcome.settings.account.username, "x");
         assert_eq!(outcome.settings.network.server_port, 2242);
+        assert_eq!(outcome.settings.network.server_host, DEFAULT_SERVER_HOST);
         assert_eq!(outcome.settings.limits.upload_slots, 3);
         assert_eq!(outcome.settings.appearance.theme, "dark");
     }

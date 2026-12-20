@@ -46,7 +46,7 @@ pub const DEFAULT_LISTEN_PORT: u16 = 2234;
 impl Default for Network {
     fn default() -> Self {
         Self {
-            server_host: "server.slsknet.org".into(),
+            server_host: String::new(),
             server_port: 2242,
             listen_port: DEFAULT_LISTEN_PORT,
             port_mapping: true,

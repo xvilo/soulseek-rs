@@ -1,0 +1,40 @@
+[package]
+name = "seek-remote-ffi"
+description = "The Rust core of Seek Remote, the iOS and Android apps that control a seekd. Swift and Kotlin bindings through UniFFI. No Soulseek protocol or engine code."
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+name = "seek_remote"
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+# Writes the Swift and Kotlin bindings: see mobile/README.md.
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[dependencies]
+slsk-model = { path = "../slsk-model" }
+slsk-remote = { path = "../slsk-remote" }
+thiserror.workspace = true
+uniffi = { version = "0.33" }
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dev-dependencies]
+slsk-core = { path = "../slsk-core" }
+slsk-config = { path = "../slsk-config" }
+slsk-proto = { path = "../slsk-proto" }
+bytes.workspace = true
+slsk-daemon = { path = "../slsk-daemon", default-features = false }
+tempfile.workspace = true
+tokio.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true
