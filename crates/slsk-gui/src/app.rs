@@ -260,6 +260,7 @@ impl SeekApp {
     pub fn new(startup: Startup, window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::fonts::register(cx);
         crate::actions::bind_keys(cx);
+        crate::menus::handle_main_actions(&cx.weak_entity(), cx);
         let (library, theme_errors) = ThemeLibrary::load(&startup.themes_dir);
         let theme = SeekTheme::from_resolved(&ResolvedTheme::resolve(
             &library,

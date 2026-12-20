@@ -17,11 +17,8 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use crate::actions::{
-    About, CheckForUpdates, FocusSearch, MAIN_CONTEXT, OpenSettings, ShowBrowse, ShowMessages,
-    ShowRooms, ShowSearch, ShowTransfers, ShowUsers,
-};
-use crate::app::{Section, SeekApp, SettingsPage};
+use crate::actions::{FocusSearch, MAIN_CONTEXT};
+use crate::app::{Section, SeekApp};
 use crate::components::context_menu::context_menu;
 use crate::components::deck::deck;
 use crate::components::top_bar::top_bar;
@@ -85,34 +82,6 @@ fn main_layout(
         .key_context(MAIN_CONTEXT)
         .track_focus(&app.focus_handle)
         .on_action(cx.listener(|app, _: &FocusSearch, window, cx| app.focus_search(window, cx)))
-        .on_action(cx.listener(|app, _: &OpenSettings, _, cx| {
-            app.select_section(Section::Settings, cx);
-        }))
-        .on_action(cx.listener(|app, _: &About, _, cx| {
-            app.open_settings(SettingsPage::Account, cx);
-        }))
-        .on_action(cx.listener(|app, _: &CheckForUpdates, _, cx| {
-            app.open_settings(SettingsPage::Account, cx);
-            app.check_for_update_now(cx);
-        }))
-        .on_action(cx.listener(|app, _: &ShowSearch, _, cx| {
-            app.select_section(Section::Search, cx);
-        }))
-        .on_action(cx.listener(|app, _: &ShowTransfers, _, cx| {
-            app.select_section(Section::Transfers, cx);
-        }))
-        .on_action(cx.listener(|app, _: &ShowBrowse, _, cx| {
-            app.select_section(Section::Browse, cx);
-        }))
-        .on_action(cx.listener(|app, _: &ShowMessages, _, cx| {
-            app.select_section(Section::Chat, cx);
-        }))
-        .on_action(cx.listener(|app, _: &ShowRooms, _, cx| {
-            app.select_section(Section::Rooms, cx);
-        }))
-        .on_action(cx.listener(|app, _: &ShowUsers, _, cx| {
-            app.select_section(Section::Users, cx);
-        }))
         .size_full()
         .flex()
         .flex_col()

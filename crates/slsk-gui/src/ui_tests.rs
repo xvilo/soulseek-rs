@@ -947,3 +947,14 @@ fn check_for_updates_opens_the_account_page_and_reports_a_local_build(cx: &mut T
     assert_eq!(page, SettingsPage::Account);
     assert_eq!(status, Some(UpdateStatus::Unavailable));
 }
+
+#[gpui::test]
+fn command_comma_opens_settings_with_nothing_focused(cx: &mut TestAppContext) {
+    use crate::app::Section;
+    let mut h = open(cx);
+    h.send(logged_in());
+    h.app.update_in(h.cx, |_, window, cx| window.blur(cx));
+    h.cx.run_until_parked();
+    h.cx.simulate_keystrokes("cmd-,");
+    assert_eq!(h.section(), Section::Settings);
+}
