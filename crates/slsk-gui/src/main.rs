@@ -95,12 +95,14 @@ fn main() {
         themes_dir: paths.themes_dir(),
         watch_themes: !demo_mode,
         remote,
+        can_update: !demo_mode,
     };
 
     gpui_platform::application()
         .with_assets(AllAssets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
+            slsk_gui::menus::handle_app_actions(cx);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             // GPUI gives quit handlers only 200 ms, too little for releasing
             // the router port mapping, so this blocks the closing app instead.
@@ -124,6 +126,10 @@ fn main() {
             };
             let opened = cx.open_window(options, |window, cx| {
                 let app = SeekApp::new_entity(startup, window, cx);
+                // After the app has bound its keys, so the menus show them.
+                if cfg!(target_os = "macos") {
+                    cx.set_menus(slsk_gui::menus::menus());
+                }
                 if let Some(updater) = updater {
                     app.update(cx, |app, cx| app.check_for_update(updater, cx));
                 }

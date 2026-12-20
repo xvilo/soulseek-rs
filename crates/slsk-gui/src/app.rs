@@ -23,7 +23,7 @@ use slsk_core::api::{
 use slsk_core::state::AppState;
 use slsk_core::throughput::{Speeds, ThroughputHistory};
 use slsk_core::{Client, EventReceiver};
-use slsk_update::Updater;
+use slsk_update::{Outcome, Updater};
 
 use crate::inputs::Inputs;
 use crate::model::search::{ResultRow, SearchFilters, Sort, result_rows};
@@ -172,6 +172,18 @@ pub struct UiState {
     pub has_logged_in: bool,
     pub dismissed_notices: usize,
     pub form_errors: HashMap<crate::model::settings_form::Field, String>,
+    pub update_status: Option<UpdateStatus>,
+}
+
+/// How the last update check went, shown under Settings → Account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateStatus {
+    Checking,
+    UpToDate,
+    Installed(String),
+    Failed(String),
+    /// A local or demo build: there is no release to compare with.
+    Unavailable,
 }
 
 impl Default for UiState {
@@ -197,6 +209,7 @@ impl Default for UiState {
             has_logged_in: false,
             dismissed_notices: 0,
             form_errors: HashMap::new(),
+            update_status: None,
         }
     }
 }
@@ -211,11 +224,14 @@ pub struct Startup {
     /// Attached to a seekd: paths in settings and transfers are on the
     /// daemon's machine, so local folder pickers and Finder don't apply.
     pub remote: bool,
+    /// False for the demo, which must never replace the installed app.
+    pub can_update: bool,
 }
 
 pub struct SeekApp {
     pub client: Client,
     pub remote: bool,
+    can_update: bool,
     pub credentials: Arc<dyn CredentialStore>,
     /// Each keychain read can show a macOS prompt, so it is read once per
     /// username rather than on every settings change.
@@ -267,6 +283,7 @@ impl SeekApp {
         let mut app = Self {
             client: startup.client,
             remote: startup.remote,
+            can_update: startup.can_update,
             credentials: startup.credentials,
             keychain_read_for: None,
             pending_login: None,
@@ -386,29 +403,75 @@ impl SeekApp {
 
     /// Runs on its own thread, so a slow network or a long download never
     /// holds up the window.
+    /// The check Seek runs at start when the setting is on: it stays quiet
+    /// unless it installed something or failed in a way worth reporting.
     pub fn check_for_update(&mut self, updater: Updater, cx: &mut Context<Self>) {
+        self.run_update_check(updater, false, cx);
+    }
+
+    /// Check for Updates from the menu or Settings. The result shows under
+    /// Settings → Account.
+    pub fn check_for_update_now(&mut self, cx: &mut Context<Self>) {
+        let updater = self
+            .can_update
+            .then(|| Updater::for_running_app(slsk_update::asset::Variant::Gui))
+            .flatten();
+        if let Some(updater) = updater {
+            self.run_update_check(updater, true, cx);
+        } else {
+            self.ui.update_status = Some(UpdateStatus::Unavailable);
+            cx.notify();
+        }
+    }
+
+    fn run_update_check(&mut self, updater: Updater, manual: bool, cx: &mut Context<Self>) {
+        // A second run would download and install the same release again.
+        if self.ui.update_status == Some(UpdateStatus::Checking) {
+            return;
+        }
+        self.ui.update_status = Some(UpdateStatus::Checking);
+        cx.notify();
         let (sender, receiver) = tokio::sync::oneshot::channel();
         std::thread::spawn(move || {
             let _ = sender.send(updater.run());
         });
         cx.spawn(async move |this, cx| {
-            let notice = match receiver.await {
-                Ok(Ok(outcome)) => outcome.notice().map(|text| (NoticeLevel::Info, text)),
-                Ok(Err(error)) if error.is_quiet() => {
-                    eprintln!("{error}");
-                    None
+            let (status, notice) = match receiver.await {
+                Ok(Ok(outcome)) => {
+                    let notice = outcome.notice().map(|text| (NoticeLevel::Info, text));
+                    let status = match outcome {
+                        Outcome::UpToDate => UpdateStatus::UpToDate,
+                        Outcome::Installed { version } => UpdateStatus::Installed(version),
+                    };
+                    (Some(status), notice)
                 }
-                Ok(Err(error)) => Some((NoticeLevel::Warning, error.to_string())),
-                Err(_) => None,
+                Ok(Err(error)) => {
+                    let notice = if manual {
+                        None
+                    } else if error.is_quiet() {
+                        eprintln!("{error}");
+                        None
+                    } else {
+                        Some((NoticeLevel::Warning, error.to_string()))
+                    };
+                    (Some(UpdateStatus::Failed(error.to_string())), notice)
+                }
+                Err(_) => (None, None),
             };
-            if let Some((level, text)) = notice {
-                let _ = this.update(cx, |app, cx| {
+            let _ = this.update(cx, |app, cx| {
+                app.ui.update_status = status;
+                if let Some((level, text)) = notice {
                     app.notice(level, text);
-                    cx.notify();
-                });
-            }
+                }
+                cx.notify();
+            });
         })
         .detach();
+    }
+
+    pub fn open_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
+        self.ui.settings_page = page;
+        self.select_section(Section::Settings, cx);
     }
 
     fn notice(&mut self, level: NoticeLevel, text: String) {

@@ -18,7 +18,7 @@ use slsk_core::api::Command;
 use slsk_update::build::{BuildInfo, Channel};
 
 use super::{header, sidebar_body};
-use crate::app::{SeekApp, SettingsPage};
+use crate::app::{SeekApp, SettingsPage, UpdateStatus};
 use crate::components::button::{Variant, button};
 use crate::components::list_item::sidebar_item;
 use crate::components::text_field::{labelled_field, text_field};
@@ -208,11 +208,12 @@ fn account(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .child(card)
         .child(forget)
         .when(!app.remote, |column| column.child(updates))
-        .child(version(&theme))
+        .child(version(app, cx))
         .into_any_element()
 }
 
-fn version(theme: &SeekTheme) -> impl IntoElement {
+fn version(app: &SeekApp, cx: &mut Context<SeekApp>) -> impl IntoElement {
+    let theme = &app.theme;
     let row = div().flex().gap(theme.unit);
     let row = match BuildInfo::from_env() {
         Some(build) if build.channel == Channel::Stable => row.child(build.version),
@@ -234,7 +235,41 @@ fn version(theme: &SeekTheme) -> impl IntoElement {
         }
         None => row.child("Development build"),
     };
-    group("Version", theme).child(row)
+    let checking = app.ui.update_status == Some(UpdateStatus::Checking);
+    let label = if checking {
+        "Checking…"
+    } else {
+        "Check for updates"
+    };
+    let status = app
+        .ui
+        .update_status
+        .as_ref()
+        .and_then(|status| match status {
+            UpdateStatus::Checking => None,
+            UpdateStatus::UpToDate => Some("Seek is up to date.".to_owned()),
+            UpdateStatus::Installed(version) => {
+                Some(format!("Seek {version} is installed and starts next time."))
+            }
+            UpdateStatus::Failed(error) => Some(error.clone()),
+            UpdateStatus::Unavailable => Some(
+                "This copy of Seek wasn't installed from a release, so it can't update itself."
+                    .to_owned(),
+            ),
+        });
+    group("Version", theme)
+        .child(row)
+        .child(
+            div().flex().child(
+                button("check-for-updates-now", label, Variant::Secondary, theme).when(
+                    !checking,
+                    |button| {
+                        button.on_click(cx.listener(|app, _, _, cx| app.check_for_update_now(cx)))
+                    },
+                ),
+            ),
+        )
+        .children(status.map(|text| note(text, theme)))
 }
 
 fn switch_row(

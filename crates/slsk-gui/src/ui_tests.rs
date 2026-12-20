@@ -56,6 +56,7 @@ fn open_with_themes(cx: &mut TestAppContext, themes_dir: PathBuf) -> Harness<'_>
         themes_dir,
         watch_themes: false,
         remote: false,
+        can_update: false,
     };
     let (app, cx) = cx.add_window_view(|window, cx| SeekApp::new(startup, window, cx));
     cx.run_until_parked();
@@ -411,6 +412,7 @@ fn the_keychain_is_read_once_per_username(cx: &mut TestAppContext) {
         themes_dir: PathBuf::from("/nonexistent/seek-themes"),
         watch_themes: false,
         remote: false,
+        can_update: false,
     };
     let (_app, cx) = cx.add_window_view(|window, cx| SeekApp::new(startup, window, cx));
     cx.run_until_parked();
@@ -905,4 +907,43 @@ fn the_browse_list_has_no_heading_until_someone_is_browsed(cx: &mut TestAppConte
         }],
     });
     assert!(h.shows("browse-shares-heading"));
+}
+
+#[gpui::test]
+fn menu_shortcuts_switch_sections_once_logged_in(cx: &mut TestAppContext) {
+    use crate::app::Section;
+    let mut h = open(cx);
+    h.cx.simulate_keystrokes("cmd-,");
+    assert!(h.shows("login-view"), "the login screen has no settings");
+
+    h.send(logged_in());
+    h.cx.simulate_keystrokes("cmd-2");
+    assert_eq!(h.section(), Section::Transfers);
+    h.cx.simulate_keystrokes("cmd-,");
+    assert_eq!(h.section(), Section::Settings);
+    h.cx.simulate_keystrokes("cmd-1");
+    assert_eq!(h.section(), Section::Search);
+}
+
+#[gpui::test]
+fn check_for_updates_opens_the_account_page_and_reports_a_local_build(cx: &mut TestAppContext) {
+    use crate::actions::CheckForUpdates;
+    use crate::app::{Section, SettingsPage, UpdateStatus};
+    let mut h = open(cx);
+    h.send(logged_in());
+    h.app.update_in(h.cx, |app, window, cx| {
+        window.focus(&app.focus_handle, cx);
+        window.dispatch_action(Box::new(CheckForUpdates), cx);
+    });
+    h.cx.run_until_parked();
+    let (section, page, status) = h.app.read_with(h.cx, |app, _| {
+        (
+            app.ui.section,
+            app.ui.settings_page,
+            app.ui.update_status.clone(),
+        )
+    });
+    assert_eq!(section, Section::Settings);
+    assert_eq!(page, SettingsPage::Account);
+    assert_eq!(status, Some(UpdateStatus::Unavailable));
 }

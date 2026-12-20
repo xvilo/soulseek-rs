@@ -10,6 +10,7 @@ pub mod components;
 pub mod demo;
 pub mod fonts;
 pub mod inputs;
+pub mod menus;
 pub mod model;
 pub mod platform;
 pub mod theme;
