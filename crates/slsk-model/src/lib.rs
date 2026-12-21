@@ -2,6 +2,7 @@
 //! plain data with no sockets, files or Soulseek wire code, so a remote
 //! front-end can link it without the engine.
 
+pub mod alert;
 pub mod api;
 pub mod client;
 pub mod color;

@@ -22,6 +22,7 @@ pub struct Settings {
     pub users: Users,
     pub profile: Profile,
     pub updates: Updates,
+    pub notifications: Notifications,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +61,7 @@ impl Default for Network {
 pub struct Shares {
     pub folders: Vec<PathBuf>,
     pub rescan_on_start: bool,
+    pub browsable_by: BrowsePermission,
 }
 
 impl Default for Shares {
@@ -67,8 +69,21 @@ impl Default for Shares {
         Self {
             folders: Vec::new(),
             rescan_on_start: true,
+            browsable_by: BrowsePermission::Everyone,
         }
     }
+}
+
+/// Who may browse our shares. Anyone else gets an empty list, as banned
+/// users do. Searches and downloads are not affected.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "lowercase")]
+pub enum BrowsePermission {
+    #[default]
+    Everyone,
+    Buddies,
+    Nobody,
 }
 
 /// The folder paths depend on the machine, so they start empty here and are
@@ -271,6 +286,53 @@ impl Default for Updates {
             check_on_start: true,
         }
     }
+}
+
+/// Which events notify. Uploads starting is off by default: on a busy
+/// share it would notify all day.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(default)]
+pub struct Notifications {
+    /// Someone browses our shares, or tries to.
+    pub browses: bool,
+    pub private_messages: bool,
+    /// A room line that says our username.
+    pub mentions: bool,
+    /// Someone starts downloading from us.
+    pub uploads: bool,
+    /// One of our downloads, or a folder of them, finishes or fails.
+    pub downloads: bool,
+    /// How the terminal app gets our attention.
+    pub terminal: TerminalAlert,
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Self {
+            browses: true,
+            private_messages: true,
+            mentions: true,
+            uploads: false,
+            downloads: true,
+            terminal: TerminalAlert::Bell,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "lowercase")]
+pub enum TerminalAlert {
+    /// Only the notice line.
+    Off,
+    /// The notice line and the terminal bell.
+    #[default]
+    Bell,
+    /// The notice line and a desktop notification through OSC 9 or 777,
+    /// for terminals that support them.
+    Desktop,
 }
 
 impl Settings {

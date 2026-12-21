@@ -367,6 +367,15 @@ pub enum Event {
         folders: u32,
         files: u32,
     },
+    /// Another user asked for our share list, or for a folder in it when
+    /// `folder` is set. At most one per user a minute, so a browse session
+    /// of many folder requests reports once. `allowed` is false when the
+    /// browse permission or a ban kept our files from them.
+    SharesBrowsed {
+        username: String,
+        allowed: bool,
+        folder: Option<String>,
+    },
     SettingsChanged(Box<Settings>),
     /// Sent only by a client attached to a daemon (`seekd`), after it
     /// (re)connects: the daemon's shared state. See

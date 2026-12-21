@@ -381,6 +381,7 @@ impl AppState {
                 }
             }
             Event::SharesScanned { folders, files } => self.shared = Some((*folders, *files)),
+            Event::SharesBrowsed { .. } => {}
             Event::SettingsChanged(settings) => self.settings = Some((**settings).clone()),
             Event::StateReplaced(state) => self.replace_shared(state),
             // Restored lines were read before, by this front-end or another,

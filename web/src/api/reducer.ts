@@ -245,6 +245,8 @@ export function applyEvent(state: AppState, event: Event): AppState {
     }
     case "SharesScanned":
       return { ...state, shared: [event.data.folders, event.data.files] };
+    case "SharesBrowsed":
+      return state;
     case "SettingsChanged":
       return { ...state, settings: event.data };
     case "StateReplaced":

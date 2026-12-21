@@ -5,9 +5,10 @@ import type { Chat } from "./Chat";
 import type { Downloads } from "./Downloads";
 import type { Limits } from "./Limits";
 import type { Network } from "./Network";
+import type { Notifications } from "./Notifications";
 import type { Profile } from "./Profile";
 import type { Shares } from "./Shares";
 import type { Updates } from "./Updates";
 import type { Users } from "./Users";
 
-export type Settings = { account: Account, network: Network, shares: Shares, downloads: Downloads, limits: Limits, appearance: Appearance, chat: Chat, users: Users, profile: Profile, updates: Updates, };
+export type Settings = { account: Account, network: Network, shares: Shares, downloads: Downloads, limits: Limits, appearance: Appearance, chat: Chat, users: Users, profile: Profile, updates: Updates, notifications: Notifications, };

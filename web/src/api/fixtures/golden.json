@@ -1,4 +1,125 @@
 {
+  "alerts": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    {
+      "alert": {
+        "body": "Your browse setting or a ban kept your files from them.",
+        "kind": "Browsed",
+        "target": {
+          "data": "dj bob/2",
+          "type": "Browse"
+        },
+        "title": "dj bob/2 tried to browse your shares"
+      },
+      "path": "/browse/dj%20bob%2F2"
+    },
+    {
+      "alert": {
+        "body": "They opened Music\\Air.",
+        "kind": "Browsed",
+        "target": {
+          "data": "..",
+          "type": "Browse"
+        },
+        "title": ".. is browsing your shares"
+      },
+      "path": "/browse?user=.."
+    },
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    {
+      "alert": {
+        "body": "01.mp3 from bob",
+        "kind": "DownloadFinished",
+        "target": {
+          "data": {
+            "uploads": false
+          },
+          "type": "Transfers"
+        },
+        "title": "Download finished"
+      },
+      "path": "/transfers"
+    },
+    null,
+    {
+      "alert": {
+        "body": "01.mp3",
+        "kind": "UploadStarted",
+        "target": {
+          "data": {
+            "uploads": true
+          },
+          "type": "Transfers"
+        },
+        "title": "bob started downloading from you"
+      },
+      "path": "/transfers/uploads"
+    },
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    {
+      "alert": {
+        "body": "hello",
+        "kind": "PrivateMessage",
+        "target": {
+          "data": "erin",
+          "type": "PrivateChat"
+        },
+        "title": "Message from erin"
+      },
+      "path": "/chat/erin"
+    },
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    {
+      "alert": {
+        "body": "ME, are you there?",
+        "kind": "Mention",
+        "target": {
+          "data": "nicotine",
+          "type": "Room"
+        },
+        "title": "carol mentioned you in nicotine"
+      },
+      "path": "/rooms/nicotine"
+    },
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+  ],
   "expected": {
     "browses": {
       "bob": {
@@ -158,7 +279,7 @@
             "username": "carol"
           }
         ],
-        "unread": 2
+        "unread": 5
       },
       "quiet": {
         "joined": true,
@@ -286,11 +407,20 @@
             "server_host": "",
             "server_port": 2242
           },
+          "notifications": {
+            "browses": true,
+            "downloads": true,
+            "mentions": true,
+            "private_messages": true,
+            "terminal": "bell",
+            "uploads": true
+          },
           "profile": {
             "description": "",
             "picture": null
           },
           "shares": {
+            "browsable_by": "everyone",
             "folders": [],
             "rescan_on_start": true
           },
@@ -341,6 +471,28 @@
           "type": "LoggedIn"
         },
         "type": "Connection"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "allowed": false,
+          "folder": null,
+          "username": "dj bob/2"
+        },
+        "type": "SharesBrowsed"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "allowed": true,
+          "folder": "Music\\Air",
+          "username": ".."
+        },
+        "type": "SharesBrowsed"
       },
       "op": "event"
     },
@@ -462,6 +614,60 @@
     {
       "event": {
         "data": {
+          "bytes_done": 1000,
+          "direction": "Download",
+          "file": {
+            "attributes": {
+              "bit_depth": null,
+              "bitrate": 320,
+              "duration_secs": 200,
+              "sample_rate": null,
+              "vbr": false
+            },
+            "path": "Music\\Air\\01.mp3",
+            "size": 4000000
+          },
+          "id": 1,
+          "local_path": "/downloads/01.mp3",
+          "state": {
+            "type": "Completed"
+          },
+          "username": "bob"
+        },
+        "type": "TransferUpdated"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "bytes_done": 1000,
+          "direction": "Download",
+          "file": {
+            "attributes": {
+              "bit_depth": null,
+              "bitrate": 320,
+              "duration_secs": 200,
+              "sample_rate": null,
+              "vbr": false
+            },
+            "path": "Music\\Air\\01.mp3",
+            "size": 4000000
+          },
+          "id": 1,
+          "local_path": "/downloads/01.mp3",
+          "state": {
+            "type": "Completed"
+          },
+          "username": "bob"
+        },
+        "type": "TransferUpdated"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
           "bytes_done": 2000,
           "direction": "Upload",
           "file": {
@@ -479,6 +685,36 @@
           "local_path": "/downloads/01.mp3",
           "state": {
             "type": "Paused"
+          },
+          "username": "bob"
+        },
+        "type": "TransferUpdated"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "bytes_done": 4000,
+          "direction": "Upload",
+          "file": {
+            "attributes": {
+              "bit_depth": null,
+              "bitrate": 320,
+              "duration_secs": 200,
+              "sample_rate": null,
+              "vbr": false
+            },
+            "path": "Music\\Air\\01.mp3",
+            "size": 4000000
+          },
+          "id": 4,
+          "local_path": "/downloads/01.mp3",
+          "state": {
+            "data": {
+              "place": null
+            },
+            "type": "Queued"
           },
           "username": "bob"
         },
@@ -761,6 +997,51 @@
             "text": "hey",
             "time": 30,
             "username": "carol"
+          },
+          "room": "nicotine"
+        },
+        "type": "RoomMessage"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "line": {
+            "incoming": true,
+            "text": "ME, are you there?",
+            "time": 31,
+            "username": "carol"
+          },
+          "room": "nicotine"
+        },
+        "type": "RoomMessage"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "line": {
+            "incoming": true,
+            "text": "memes for me_too",
+            "time": 32,
+            "username": "carol"
+          },
+          "room": "nicotine"
+        },
+        "type": "RoomMessage"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "line": {
+            "incoming": false,
+            "text": "yes me",
+            "time": 33,
+            "username": "me"
           },
           "room": "nicotine"
         },

@@ -1,12 +1,15 @@
-//! Writes the events the web UI's reducer is tested against, and the state
-//! `AppState::apply` builds from them, so the two reducers can't drift
-//! apart. Run with `UPDATE_WEB_FIXTURE=1` after changing either.
+//! Writes the events the web UI's reducer is tested against, the state
+//! `AppState::apply` builds from them and the alert each event calls for, so
+//! the web UI's copies can't drift apart. Run with `UPDATE_WEB_FIXTURE=1`
+//! after changing either.
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
+use slsk_model::alert::{Alert, alert_for};
 use slsk_model::api::*;
+use slsk_model::settings::Settings;
 use slsk_model::state::AppState;
 
 #[derive(Serialize)]
@@ -24,6 +27,14 @@ enum Step {
 struct Fixture {
     steps: Vec<Step>,
     expected: AppState,
+    /// For each step, the alert it calls for and the web UI path it opens.
+    alerts: Vec<Option<ExpectedAlert>>,
+}
+
+#[derive(Serialize)]
+struct ExpectedAlert {
+    alert: Alert,
+    path: String,
 }
 
 fn file(path: &str) -> RemoteFile {
@@ -126,8 +137,10 @@ fn steps() -> Vec<Step> {
             line,
         });
     }
+    let mut settings = Settings::default();
+    settings.notifications.uploads = true;
     vec![
-        event(Event::SettingsChanged(Box::default())),
+        event(Event::SettingsChanged(Box::new(settings))),
         event(Event::Connection(ConnectionState::Connecting)),
         event(Event::LoggedInElsewhere),
         event(Event::Connection(ConnectionState::Connecting)),
@@ -135,6 +148,16 @@ fn steps() -> Vec<Step> {
             username: "me".into(),
             motd: "welcome".into(),
         })),
+        event(Event::SharesBrowsed {
+            username: "dj bob/2".into(),
+            allowed: false,
+            folder: None,
+        }),
+        event(Event::SharesBrowsed {
+            username: "..".into(),
+            allowed: true,
+            folder: Some("Music\\Air".into()),
+        }),
         event(Event::Port(PortStatus::Mapped {
             external_port: 2234,
         })),
@@ -166,7 +189,19 @@ fn steps() -> Vec<Step> {
                 bytes_per_sec: 1200,
             },
         ))),
+        event(Event::TransferUpdated(transfer(
+            1,
+            TransferState::Completed,
+        ))),
+        event(Event::TransferUpdated(transfer(
+            1,
+            TransferState::Completed,
+        ))),
         event(Event::TransferUpdated(transfer(2, TransferState::Paused))),
+        event(Event::TransferUpdated(transfer(
+            4,
+            TransferState::Queued { place: None },
+        ))),
         event(Event::TransferUpdated(transfer(
             3,
             TransferState::Failed {
@@ -248,6 +283,18 @@ fn steps() -> Vec<Step> {
             room: "nicotine".into(),
             line: line("carol", "hey", 30, true),
         }),
+        event(Event::RoomMessage {
+            room: "nicotine".into(),
+            line: line("carol", "ME, are you there?", 31, true),
+        }),
+        event(Event::RoomMessage {
+            room: "nicotine".into(),
+            line: line("carol", "memes for me_too", 32, true),
+        }),
+        event(Event::RoomMessage {
+            room: "nicotine".into(),
+            line: line("me", "yes me", 33, false),
+        }),
         event(Event::RoomJoined {
             room: "old".into(),
             members: vec![member("x")],
@@ -305,16 +352,26 @@ fn steps() -> Vec<Step> {
 fn build() -> Fixture {
     let steps = steps();
     let mut state = AppState::default();
+    let mut alerts = Vec::new();
     for step in &steps {
+        let mut alert = None;
         match step {
-            Step::Event { event } => state.apply(event),
+            Step::Event { event } => {
+                alert = alert_for(&state, event).map(|alert| ExpectedAlert {
+                    path: alert.target.web_path(),
+                    alert,
+                });
+                state.apply(event);
+            }
             Step::StartSearch { id, query } => state.start_search(*id, query),
             Step::StartBrowse { username } => state.start_browse(username),
         }
+        alerts.push(alert);
     }
     Fixture {
         steps,
         expected: state,
+        alerts,
     }
 }
 

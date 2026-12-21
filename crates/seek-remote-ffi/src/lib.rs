@@ -359,6 +359,7 @@ fn areas_of(event: &Event) -> Vec<Area> {
         | Event::BrowseFailed { .. }
         | Event::UserInfo { .. }
         | Event::UserStatus { .. }
-        | Event::UserStats { .. } => Vec::new(),
+        | Event::UserStats { .. }
+        | Event::SharesBrowsed { .. } => Vec::new(),
     }
 }
