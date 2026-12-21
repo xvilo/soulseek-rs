@@ -27,3 +27,5 @@ database:
     storage:
       size: 2Gi
       storageClass: fast
+mcp:
+  enabled: true

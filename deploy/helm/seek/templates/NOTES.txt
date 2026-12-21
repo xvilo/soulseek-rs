@@ -34,5 +34,13 @@ The saved login is encrypted with the key in the secret {{ include "seek.appSecr
 Losing that key only loses the saved login: log in again to save it anew.
 {{- end }}
 
+{{- if .Values.mcp.enabled }}
+
+AI agents connect to the MCP endpoint, for example:
+  claude mcp add --transport http seek {{ include "seek.publicUrl" . }}/mcp
+Each app asks for approval on the web UI's consent screen. Revoke apps
+under Settings, Connected apps.
+{{- end }}
+
 Attach the terminal app:
   SEEK_TOKEN=<token> slsk-tui --remote wss://<host>/api/ws

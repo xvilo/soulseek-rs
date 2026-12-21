@@ -98,6 +98,7 @@ Each flag has an environment variable; containers use the variables.
 | `SEEK_PUBLIC_URL` | `--public-url` | Where other devices reach `seekd`, such as `https://seek.example.com`, for pairing links |
 | `SEEK_DATABASE_URL`, `SEEK_DATABASE_URL_FILE` | `--database-url`, `--database-url-file` | A Postgres database for chat, rooms and the saved login, or a file holding its URL. See [Keep chat in a database](#keep-chat-in-a-database) |
 | `SEEK_SECRET_KEY`, `SEEK_SECRET_KEY_FILE` | `--secret-key`, `--secret-key-file` | The key the saved login is encrypted with, at least 16 characters. Needed with a database |
+| `SEEK_MCP` | `--mcp` | `true` serves an MCP endpoint for AI agents at `/mcp`. Needs a database, `SEEK_PUBLIC_URL` and the web UI. See [Connect AI agents](#connect-ai-agents) |
 | `RUST_LOG` | | Log filter, such as `info` or `slsk_core=debug` |
 
 The overrides are written to `settings.toml`, so the web UI shows them, but the next start replaces them again.
@@ -133,6 +134,48 @@ INFO slsk_daemon: seekd listens on http://127.0.0.1:2280
 If the database can't be reached at start, `seekd` exits with the error, and Docker or Kubernetes start it again. Once running, a database that goes away costs only the lines written meanwhile: `seekd` logs each failed write and carries on. When the URL has no user or password, `seekd` takes them from the `PGUSER` and `PGPASSWORD` variables, as `psql` does; the same goes for `PGHOST`, `PGPORT` and `PGDATABASE`.
 
 `compose.yaml` has a `postgres` service for trying this; start it with `docker compose --profile postgres up -d` and add `SEEK_DATABASE_URL=postgres://seek:seek@postgres/seek` and a `SEEK_SECRET_KEY` to `seek.env`.
+
+## Connect AI agents
+
+`seekd --mcp` serves an [MCP](https://modelcontextprotocol.io) endpoint at `/mcp`, so an AI agent such as Claude Code can search, browse, read and send chat, and download through Seek. It is off by default and needs:
+
+- a database (`SEEK_DATABASE_URL`), which keeps the apps you approved and their tokens;
+- `SEEK_PUBLIC_URL`, the address apps reach `seekd` at, such as `https://seek.example.com`. It must be `https`, or `http` to `127.0.0.1`, `[::1]` or `localhost` for trying it on your own machine. Apps are sent back to addresses under it, so it must be the address your browser uses too;
+- the web UI, which shows the consent screen.
+
+`seekd` refuses to start with `--mcp` when one is missing:
+
+```
+ERROR seekd: --mcp needs --public-url, the https:// address apps reach seekd at, to send them back to
+```
+
+```sh
+SEEK_MCP=true SEEK_PUBLIC_URL=http://127.0.0.1:22801 SEEK_HTTP_LISTEN=127.0.0.1:22801 \
+  SEEK_DATABASE_URL=postgres://seek:seek@127.0.0.1:55432/seek SEEK_SECRET_KEY=0123456789abcdef0123456789 \
+  SEEK_TOKEN=devtoken seekd
+```
+
+Add the endpoint to your agent, for example in Claude Code:
+
+```sh
+claude mcp add --transport http seek https://seek.example.com/mcp
+```
+
+The agent finds the rest by itself: `/mcp` answers `401` with a pointer to `/.well-known/oauth-protected-resource`, which names `seekd` as its own OAuth authorization server. The agent registers itself at `/oauth/register` without asking anyone, then opens your browser at `/oauth/authorize`, which sends it on to the web UI's consent screen at `/oauth/consent`. Enter the access token there if the browser doesn't have it yet. The screen shows the name the app gave itself, which nobody checks, so only approve an app you just connected, and where your browser goes afterwards.
+
+Pick what the app may do:
+
+| Scope | Tools |
+|---|---|
+| `read` (always granted) | `search`, `list_transfers`, `browse_user`, `user_info`, `list_rooms`, `list_joined_rooms`, `read_room_history`, `list_private_chats`, `read_private_history` |
+| `chat` | `join_room`, `leave_room`, `send_room_message`, `send_private_message` |
+| `download` | `download_file`, `download_folder`, `cancel_transfer` |
+
+An app only sees, and can only call, the tools of the scopes you allowed. `chat` and `download` start ticked only when the app asked for them, and an app can't be given a scope it didn't ask for. Answers are kept short: a search waits up to 30 seconds and returns at most 100 results, free upload slots and short queues first; history reads return at most 200 lines, with the times Seek was offline noted.
+
+Access tokens last an hour and the app renews them with a refresh token, which works once and lasts 30 days. Using a refresh token a second time means someone copied it, and revokes the app. Settings, General, Connected apps lists each approved app with the scopes it has and when it was last used; Revoke ends its access from its next request. An app that registered but was never approved is removed after a day, and `seekd` refuses new registrations while 100 are waiting.
+
+Redirect addresses must be `https`, or `http` to `127.0.0.1`, `[::1]` or `localhost` with any port, as agents on your own computer use. Custom schemes such as `cursor://` are refused: the consent screen sends the browser there from a page that holds the access token, and a scheme like `javascript:` would run in it.
 
 ## Run the image with Docker
 
@@ -254,6 +297,14 @@ kubectl -n seek create secret generic seek-app --from-literal=secret-key="$(open
 ```
 
 Without it the chart makes `seek-app-secret` with a random key and keeps it across upgrades and uninstalls. It finds the existing one with Helm's `lookup`, which `helm template` and Argo CD don't run, so with those set `appSecret.existingSecret`, or every render makes a new key and the saved login is lost.
+
+### MCP
+
+`mcp.enabled: true` sets `SEEK_MCP=true` (see [Connect AI agents](#connect-ai-agents)). It needs `database.enabled`, a public URL (`http.publicUrl`, or an ingress host, which the chart uses when `http.publicUrl` is empty) and `http.web`; `helm template` fails with the reason when one is missing:
+
+```
+Error: execution error at (seek/templates/deployment.yaml:67:16): mcp.enabled needs database.enabled: approved apps and their tokens live in the database
+```
 
 ### Letting peers reach you
 

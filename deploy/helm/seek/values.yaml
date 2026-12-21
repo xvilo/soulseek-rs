@@ -71,6 +71,13 @@ appSecret:
   existingSecret: ""
   key: secret-key
 
+# An MCP endpoint at <publicUrl>/mcp, so AI agents can search, chat and
+# download once someone approves them on the web UI's consent screen. Needs
+# database.enabled, a public URL (http.publicUrl or an ingress host) and
+# http.web.
+mcp:
+  enabled: false
+
 # The port other Soulseek users connect to. Soulseek only tells the server a
 # port number; the server pairs it with the address our connection to it
 # comes from. So peers reach us only if traffic to that address and port

@@ -62,6 +62,19 @@ spec:
             - name: SEEK_PUBLIC_URL
               value: {{ . | quote }}
             {{- end }}
+            {{- if .Values.mcp.enabled }}
+            {{- if not .Values.database.enabled }}
+            {{- fail "mcp.enabled needs database.enabled: approved apps and their tokens live in the database" }}
+            {{- end }}
+            {{- if not (include "seek.publicUrl" .) }}
+            {{- fail "mcp.enabled needs http.publicUrl or an ingress host, the address apps are sent back to" }}
+            {{- end }}
+            {{- if not .Values.http.web }}
+            {{- fail "mcp.enabled needs http.web: the web UI shows the consent screen" }}
+            {{- end }}
+            - name: SEEK_MCP
+              value: "true"
+            {{- end }}
             {{- if $withAccount }}
             - name: SEEK_USERNAME
               valueFrom:

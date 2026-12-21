@@ -37,7 +37,7 @@ An arrow means "depends on". Dependencies only point down, and `slsk-remote` sit
 | `slsk-tui` | The terminal app (ratatui, crossterm) |
 | `slsk-gui` | The desktop app (GPUI, gpui-component) |
 | `slsk-update` | Checking GitHub for a newer release and installing it for the next start |
-| `slsk-daemon` | `seekd`: the engine without a window, served over a WebSocket, with the web UI built in, and its optional Postgres store |
+| `slsk-daemon` | `seekd`: the engine without a window, served over a WebSocket, with the web UI built in, its optional Postgres store, and an MCP endpoint with OAuth |
 | `web/` (not a crate) | The web UI: React and TypeScript, built with Vite |
 
 `slsk-proto` and `slsk-shares` do no networking, and `slsk-shares` is synchronous, so the engine calls it from blocking tasks. The public API of `slsk-core` is `Client`, `Command`, `Event` and `AppState`.
@@ -89,6 +89,16 @@ Gaps come from the `server_links` table, one row per stretch of time logged in t
 Every new field has a serde default, so the protocol version stays 1: older apps ignore the new messages and fields, and a newer app reads an older `seekd`'s `Hello` as having no store.
 
 Tests: `seekd_comes_back_with_its_chat_rooms_and_login_after_a_restart`, `older_chat_pages_back_without_repeating_lines_that_share_a_time` and the others in `crates/slsk-daemon/tests/store.rs`. They need `SEEK_TEST_DATABASE_URL` pointing at a Postgres server they may create databases on, such as the `postgres` service in `compose.yaml`; without it they return early.
+
+### MCP and OAuth
+
+With `--mcp`, a database and `--public-url`, `seekd` serves MCP at `/mcp` for AI agents; [Hosting](hosting.md#connect-ai-agents) covers using it. `http::router` merges two routers: `oauth::routes` (`crates/slsk-daemon/src/oauth/`) and `mcp::routes` (`crates/slsk-daemon/src/mcp.rs`). Without `--mcp`, `/mcp`, `/oauth/*` and `/.well-known/*` answer 404 rather than the web UI.
+
+`oauth` is an OAuth 2.1 authorization server whose issuer is the public URL. Apps register at `/oauth/register` (RFC 7591) as public clients without a secret; redirect URIs must be `https` or loopback `http` (`rules::check_redirect_uri`), and a loopback one may differ in its port at `/oauth/authorize` (RFC 8252). `/oauth/authorize` checks the client and redirect URI before anything else and only then sends errors back to the app; it requires PKCE S256, stores the request for ten minutes and redirects to the web UI's `/oauth/consent?request=ID`. The consent screen (`web/src/screens/ConsentScreen.tsx`) reads and answers it through `/api/oauth/requests/ID`, which needs the seekd access token like the other `/api` endpoints, and navigates to the redirect it gets back. Approving stores a code for 60 seconds; `/oauth/token` deletes it as it reads it, checks the client, redirect URI and verifier, and only then creates the grant with an access token (an hour) and a refresh token (30 days). Codes and tokens are random 32-byte values stored as SHA-256 hashes; refreshing marks the old refresh token used, and presenting a used one deletes the grant. The tables are in `migrations/20261221130000_oauth.sql`.
+
+`mcp` uses `rmcp`'s streamable HTTP service in stateless mode with JSON answers. A middleware in front of it looks up the bearer token on every request, answers 401 with `WWW-Authenticate: Bearer resource_metadata=…` when there is none, and puts the grant's scopes in the request's extensions, where `list_tools` and `call_tool` read them; revoking a grant therefore takes effect on the next request. Each tool call stands alone, like a front-end that attaches for one question: `search` takes a search id range from `Hub::take_range`, collects `SearchResults` for its id from `Hub::events`, cancels the search and gives the range back before it returns; `browse_user` and `user_info` send their command and wait for the answer on the same events. History reads go to `Store::history`, with the gaps from `AppState.gaps` that overlap the lines. `Hello` carries `Capabilities { mcp }`, which shows Connected apps in the web UI's settings.
+
+Tests: `an_approved_app_uses_the_tools_its_scopes_allow_until_it_is_revoked` and `authorize_refuses_unknown_apps_without_redirecting_and_errors_go_back_to_known_ones` in `crates/slsk-daemon/tests/mcp.rs`, which need `SEEK_TEST_DATABASE_URL` like the store tests, and the unit tests in `oauth/rules.rs` for PKCE, redirect URIs and scopes.
 
 ## Connection kinds
 
