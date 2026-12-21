@@ -1,6 +1,8 @@
 export type { AppState } from "./generated/AppState";
 export type { BrowseState } from "./generated/BrowseState";
+export type { Capabilities } from "./generated/Capabilities";
 export type { ChatLine } from "./generated/ChatLine";
+export type { ChatTarget } from "./generated/ChatTarget";
 export type { ClientMessage } from "./generated/ClientMessage";
 export type { Command } from "./generated/Command";
 export type { ConnectionState } from "./generated/ConnectionState";
@@ -8,6 +10,7 @@ export type { Direction } from "./generated/Direction";
 export type { Event } from "./generated/Event";
 export type { FileAttributes } from "./generated/FileAttributes";
 export type { FileEntry } from "./generated/FileEntry";
+export type { Gap } from "./generated/Gap";
 export type { NoticeLevel } from "./generated/NoticeLevel";
 export type { PortStatus } from "./generated/PortStatus";
 export type { RemoteFile } from "./generated/RemoteFile";

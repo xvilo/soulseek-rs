@@ -83,6 +83,25 @@ pub struct Options {
     #[arg(long, env = "SEEK_PUBLIC_URL")]
     pub public_url: Option<String>,
 
+    /// Keeps chat, the rooms seekd is in and, when asked to, the login in
+    /// this Postgres database (`postgres://user:password@host/database`), so
+    /// they survive a restart. Needs a secret key.
+    #[arg(long, env = "SEEK_DATABASE_URL", hide_env_values = true)]
+    pub database_url: Option<String>,
+
+    /// A file holding the database URL, such as a mounted Kubernetes secret.
+    #[arg(long, env = "SEEK_DATABASE_URL_FILE", conflicts_with = "database_url")]
+    pub database_url_file: Option<PathBuf>,
+
+    /// The secret the login saved in the database is encrypted with. Keep
+    /// it: with another key seekd can't read the saved login back.
+    #[arg(long, env = "SEEK_SECRET_KEY", hide_env_values = true)]
+    pub secret_key: Option<String>,
+
+    /// A file holding the secret key.
+    #[arg(long, env = "SEEK_SECRET_KEY_FILE", conflicts_with = "secret_key")]
+    pub secret_key_file: Option<PathBuf>,
+
     /// Shows an icon in the menu bar (macOS) or the notification area
     /// (Windows) to see what seekd is doing and to quit it. The apps start
     /// seekd with it when they find no Seek running.

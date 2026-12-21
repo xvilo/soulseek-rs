@@ -1,6 +1,7 @@
 //! The messages between the engine and a front-end. A front-end sends
 //! `Command`s and receives `Event`s; it never touches sockets or files.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -250,6 +251,31 @@ pub struct ChatLine {
     pub incoming: bool,
 }
 
+/// Why chat from a stretch of time may be missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub enum GapReason {
+    /// `seekd` wasn't running.
+    DaemonDown,
+    /// `seekd` ran but wasn't logged in to the server.
+    ServerDisconnected,
+}
+
+/// A stretch of time Seek wasn't logged in to the server, so rooms and
+/// private chats may have lines from it missing. Only a `seekd` that keeps
+/// chat in a database knows these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Gap {
+    #[serde(with = "crate::serde_time")]
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub from: SystemTime,
+    #[serde(with = "crate::serde_time")]
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub to: SystemTime,
+    pub reason: GapReason,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum NoticeLevel {
@@ -346,6 +372,17 @@ pub enum Event {
     /// (re)connects: the daemon's shared state. See
     /// [`crate::state::AppState::apply`].
     StateReplaced(Box<crate::state::AppState>),
+    /// Sent by a `seekd` that keeps chat in a database, as it starts: the
+    /// latest lines of the rooms it was in and of its recent private chats,
+    /// and the times it was offline.
+    HistoryRestored {
+        rooms: BTreeMap<String, Vec<ChatLine>>,
+        private_chats: BTreeMap<String, Vec<ChatLine>>,
+        gaps: Vec<Gap>,
+    },
+    /// Sent by a `seekd` that keeps chat in a database when it logs in again
+    /// after being offline.
+    GapRecorded(Gap),
     Notice {
         level: NoticeLevel,
         text: String,

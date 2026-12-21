@@ -188,6 +188,7 @@ async fn connect_now(
                 version,
                 search_range,
                 state,
+                ..
             }) => {
                 if version != PROTOCOL_VERSION {
                     return Err(RemoteError::Version(version));
@@ -200,7 +201,7 @@ async fn connect_now(
                     },
                 ))
             }
-            Ok(ServerMessage::Event(_)) => {
+            Ok(ServerMessage::Event(_) | ServerMessage::History { .. }) => {
                 Err(RemoteError::Protocol("an event before hello".into()))
             }
             Err(err) => Err(RemoteError::Protocol(err.to_string())),
@@ -319,6 +320,8 @@ impl Bridge {
                                 let hello = Hello { search_range, state: *state };
                                 start_session(&hello, &mut self.search_ids, &self.event_tx);
                             }
+                            // This client never asks for history.
+                            Ok(ServerMessage::History { .. }) => {}
                             Err(err) => tracing::warn!("unreadable message from seekd: {err}"),
                         },
                         Message::Close(Some(frame)) if frame.reason.as_str() == STOPPING => {

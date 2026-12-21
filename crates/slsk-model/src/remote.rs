@@ -5,10 +5,16 @@
 //! front-end shares and a range of search ids for this connection alone,
 //! then one [`ServerMessage::Event`] per engine event. The front-end sends
 //! [`ClientMessage::Command`]s.
+//!
+//! A `seekd` with a database says so in [`Capabilities::store`], and then
+//! also answers [`ClientMessage::Login`], [`ClientMessage::ForgetAccount`]
+//! and [`ClientMessage::LoadHistory`]. Fields added since version 1 have
+//! defaults, so older front-ends and older daemons still understand each
+//! other.
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::{Command, Event, SearchId};
+use crate::api::{ChatLine, Command, Event, SearchId};
 use crate::state::AppState;
 
 /// Raised when a message changes in a way older front-ends can't read.
@@ -51,6 +57,50 @@ pub fn search_range(id: SearchId) -> u32 {
 #[serde(tag = "type", content = "data")]
 pub enum ClientMessage {
     Command(Command),
+    /// Logs in like `Command::Connect`. With `remember`, a `seekd` with a
+    /// database keeps the account, encrypted, once the login succeeds, and
+    /// logs in with it at its next start; without, it forgets any account
+    /// it kept.
+    Login {
+        username: String,
+        password: String,
+        remember: bool,
+    },
+    /// Forgets the account a `seekd` with a database kept.
+    ForgetAccount,
+    /// Asks for older lines of a conversation. The answer is a
+    /// [`ServerMessage::History`] for this front-end alone.
+    LoadHistory {
+        target: ChatTarget,
+        /// Lines at or before this time, in milliseconds since the Unix
+        /// epoch; `None` for the newest.
+        #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+        before: Option<u64>,
+        /// How many of the newest lines at or before `before` to leave out:
+        /// the front-end already has those. Lines can share a timestamp, so
+        /// the time alone can't say where the front-end's lines start.
+        #[serde(default)]
+        skip: u32,
+        limit: u32,
+    },
+}
+
+/// A room or a private chat.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", content = "data")]
+pub enum ChatTarget {
+    Room(String),
+    Private(String),
+}
+
+/// What this `seekd` can do beyond protocol version 1.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Capabilities {
+    /// Keeps chat, joined rooms and optionally the login in a database.
+    #[serde(default)]
+    pub store: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -63,8 +113,17 @@ pub enum ServerMessage {
         /// and up.
         search_range: u32,
         state: Box<AppState>,
+        #[serde(default)]
+        capabilities: Capabilities,
     },
     Event(Event),
+    /// The answer to [`ClientMessage::LoadHistory`], oldest line first.
+    History {
+        target: ChatTarget,
+        lines: Vec<ChatLine>,
+        /// Whether there are older lines still.
+        more: bool,
+    },
 }
 
 #[cfg(test)]
@@ -84,6 +143,7 @@ mod tests {
             version: PROTOCOL_VERSION,
             search_range: 2,
             state: Box::new(state),
+            capabilities: Capabilities { store: true },
         };
         let text = serde_json::to_string(&hello).unwrap();
         assert_eq!(serde_json::from_str::<ServerMessage>(&text).unwrap(), hello);
@@ -101,6 +161,35 @@ mod tests {
             serde_json::from_str::<ClientMessage>(&text).unwrap(),
             command
         );
+    }
+
+    #[test]
+    fn a_hello_from_an_older_daemon_still_reads() {
+        let mut hello = serde_json::to_value(ServerMessage::Hello {
+            version: PROTOCOL_VERSION,
+            search_range: 1,
+            state: Box::default(),
+            capabilities: Capabilities { store: true },
+        })
+        .unwrap();
+        hello["data"]
+            .as_object_mut()
+            .unwrap()
+            .remove("capabilities");
+        hello["data"]["state"]
+            .as_object_mut()
+            .unwrap()
+            .remove("gaps");
+        let ServerMessage::Hello {
+            capabilities,
+            state,
+            ..
+        } = serde_json::from_value(hello).unwrap()
+        else {
+            panic!("not a hello");
+        };
+        assert!(!capabilities.store);
+        assert!(state.gaps.is_empty());
     }
 
     #[test]

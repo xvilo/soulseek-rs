@@ -299,7 +299,7 @@ async fn front_ends_cannot_stop_the_daemon_or_borrow_search_ids() {
             match next_message(&mut socket).await {
                 ServerMessage::Event(Event::Notice { level, text }) => break (level, text),
                 ServerMessage::Event(_) => {}
-                other @ ServerMessage::Hello { .. } => panic!("{other:?}"),
+                other => panic!("{other:?}"),
             }
         };
         assert_eq!(reply.0, NoticeLevel::Warning, "{}", reply.1);

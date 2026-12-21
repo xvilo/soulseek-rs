@@ -1,8 +1,9 @@
-import type { AppState, ChatLine, Event, Room, SearchTab } from "./types";
+import type { AppState, ChatLine, Event, Gap, Room, SearchTab } from "./types";
 import type { PrivateChat } from "./generated/PrivateChat";
 
 export const MAX_CHAT_LINES = 1000;
 const MAX_NOTICES = 100;
+export const MAX_GAPS = 100;
 
 export function emptyState(): AppState {
   return {
@@ -20,6 +21,7 @@ export function emptyState(): AppState {
     shared: null,
     settings: null,
     notices: [],
+    gaps: [],
   };
 }
 
@@ -45,6 +47,23 @@ function addLine<T extends Room | PrivateChat>(conversation: T, line: ChatLine):
     unread: conversation.unread + (line.incoming ? 1 : 0),
     messages: pushCapped(conversation.messages, line, MAX_CHAT_LINES),
   };
+}
+
+function prependHistory<T extends Room | PrivateChat>(conversation: T, older: ChatLine[]): T {
+  const messages = [...older, ...conversation.messages];
+  return { ...conversation, messages: messages.slice(Math.max(0, messages.length - MAX_CHAT_LINES)) };
+}
+
+function sameGap(a: Gap, b: Gap): boolean {
+  return a.from === b.from && a.to === b.to && a.reason === b.reason;
+}
+
+function addGap(gaps: Gap[], gap: Gap): Gap[] {
+  if (gaps.some((other) => sameGap(other, gap))) return gaps;
+  let at = gaps.length;
+  while (at > 0 && gaps[at - 1]!.from > gap.from) at--;
+  const next = [...gaps.slice(0, at), gap, ...gaps.slice(at)];
+  return next.slice(Math.max(0, next.length - MAX_GAPS));
 }
 
 export function startSearch(state: AppState, id: number, query: string): AppState {
@@ -230,6 +249,20 @@ export function applyEvent(state: AppState, event: Event): AppState {
       return { ...state, settings: event.data };
     case "StateReplaced":
       return replaceShared(state, event.data);
+    case "HistoryRestored": {
+      const rooms = { ...state.rooms };
+      for (const [name, lines] of Object.entries(event.data.rooms)) {
+        rooms[name] = prependHistory(rooms[name] ?? emptyRoom(), lines);
+      }
+      const privateChats = { ...state.private_chats };
+      for (const [username, lines] of Object.entries(event.data.private_chats)) {
+        privateChats[username] = prependHistory(privateChats[username] ?? { messages: [], unread: 0 }, lines);
+      }
+      const gaps = event.data.gaps.reduce(addGap, state.gaps);
+      return { ...state, rooms, private_chats: privateChats, gaps };
+    }
+    case "GapRecorded":
+      return { ...state, gaps: addGap(state.gaps, event.data) };
     case "Notice":
       return {
         ...state,

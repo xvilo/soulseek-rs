@@ -49,6 +49,14 @@ fn line(username: &str, text: &str, ms: u64, incoming: bool) -> ChatLine {
     }
 }
 
+fn gap(from_ms: u64, to_ms: u64, reason: GapReason) -> Gap {
+    Gap {
+        from: SystemTime::UNIX_EPOCH + Duration::from_millis(from_ms),
+        to: SystemTime::UNIX_EPOCH + Duration::from_millis(to_ms),
+        reason,
+    }
+}
+
 fn member(username: &str) -> RoomMember {
     RoomMember {
         username: username.into(),
@@ -265,6 +273,28 @@ fn steps() -> Vec<Step> {
             level: NoticeLevel::Error,
             text: "after the snapshot".into(),
         }),
+        event(Event::HistoryRestored {
+            rooms: [
+                (
+                    "nicotine".into(),
+                    vec![line("carol", "before the restart", 1, true)],
+                ),
+                ("quiet".into(), Vec::new()),
+            ]
+            .into(),
+            private_chats: [
+                ("erin".into(), vec![line("me", "long ago", 2, false)]),
+                ("gina".into(), vec![line("gina", "are you there", 3, true)]),
+            ]
+            .into(),
+            gaps: vec![gap(60, 70, GapReason::DaemonDown)],
+        }),
+        event(Event::GapRecorded(gap(
+            25,
+            28,
+            GapReason::ServerDisconnected,
+        ))),
+        event(Event::GapRecorded(gap(60, 70, GapReason::DaemonDown))),
     ]
 }
 

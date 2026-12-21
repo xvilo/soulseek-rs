@@ -10,7 +10,16 @@ import {
   startSearch,
 } from "./reducer";
 import type { Appearance } from "../theme";
-import type { AppState, ClientMessage, Command, NoticeLevel, ServerMessage } from "./types";
+import type {
+  AppState,
+  Capabilities,
+  ChatLine,
+  ChatTarget,
+  ClientMessage,
+  Command,
+  NoticeLevel,
+  ServerMessage,
+} from "./types";
 
 export const SEARCH_IDS_PER_RANGE = 2 ** 20;
 const RECONNECT_DELAYS_MS = [1000, 2000, 5000, 10000];
@@ -32,6 +41,12 @@ export interface Pairing {
 export interface Snapshot {
   state: AppState;
   link: LinkStatus;
+  capabilities: Capabilities;
+}
+
+export interface HistoryPage {
+  lines: ChatLine[];
+  more: boolean;
 }
 
 type Listener = () => void;
@@ -53,7 +68,8 @@ function socketUrl(): string {
 
 export class SeekSocket {
   private socket: WebSocket | null = null;
-  private snapshot: Snapshot = { state: emptyState(), link: "connecting" };
+  private snapshot: Snapshot = { state: emptyState(), link: "connecting", capabilities: { store: false } };
+  private historyWaiters = new Map<string, ((page: HistoryPage | null) => void)[]>();
   private listeners = new Set<Listener>();
   private noticeListeners = new Set<NoticeListener>();
   private nextSearchId = 1;
@@ -92,13 +108,47 @@ export class SeekSocket {
   }
 
   send(command: Command): boolean {
+    return this.sendMessage({ type: "Command", data: command });
+  }
+
+  private sendMessage(message: ClientMessage): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN || this.snapshot.link !== "open") {
       this.notify("Warning", "Not connected to seekd, so that didn't go through.");
       return false;
     }
-    const message: ClientMessage = { type: "Command", data: command };
     this.socket.send(JSON.stringify(message));
     return true;
+  }
+
+  /** Logs in. A seekd with a database saves the login for its next start
+   * when `remember` is set, and forgets any saved one when it isn't. */
+  login(username: string, password: string, remember: boolean): boolean {
+    if (!this.snapshot.capabilities.store) return this.send({ type: "Connect", data: { username, password } });
+    return this.sendMessage({ type: "Login", data: { username, password, remember } });
+  }
+
+  forgetAccount(): boolean {
+    return this.sendMessage({ type: "ForgetAccount" });
+  }
+
+  /** Lines of a conversation at or before `before` (ms), leaving out the
+   * `skip` newest of those, which the caller already has. `null` when
+   * seekd couldn't be asked or didn't answer. */
+  loadHistory(target: ChatTarget, before: number | null, skip: number, limit: number): Promise<HistoryPage | null> {
+    if (!this.sendMessage({ type: "LoadHistory", data: { target, before, skip, limit } })) {
+      return Promise.resolve(null);
+    }
+    const key = JSON.stringify(target);
+    return new Promise((resolve) => {
+      this.historyWaiters.set(key, [...(this.historyWaiters.get(key) ?? []), resolve]);
+    });
+  }
+
+  private answerHistory(target: ChatTarget, page: HistoryPage | null) {
+    const key = JSON.stringify(target);
+    const waiters = this.historyWaiters.get(key) ?? [];
+    this.historyWaiters.delete(key);
+    for (const resolve of waiters) resolve(page);
   }
 
   search(query: string): number | null {
@@ -156,6 +206,9 @@ export class SeekSocket {
     socket.onclose = () => {
       if (this.socket !== socket || this.closed) return;
       this.socket = null;
+      const waiting = [...this.historyWaiters.values()].flat();
+      this.historyWaiters.clear();
+      for (const resolve of waiting) resolve(null);
       if (!this.everHello) {
         void this.checkToken().then((accepted) => {
           if (this.closed) return;
@@ -220,14 +273,20 @@ export class SeekSocket {
     } catch {
       return;
     }
+    if (message.type === "History") {
+      const { target, lines, more } = message.data;
+      this.answerHistory(target, { lines, more });
+      return;
+    }
     if (message.type === "Hello") {
-      const { search_range, state } = message.data;
+      const { search_range, state, capabilities } = message.data;
       if (this.everHello && this.attempt > 0) this.notify("Info", "Connected to seekd again.");
       this.everHello = true;
       this.attempt = 0;
       this.useSearchRange(search_range);
       this.snapshot = {
         link: "open",
+        capabilities,
         state: applyEvent(applyEvent(this.snapshot.state, { type: "StateReplaced", data: state }), {
           type: "Connection",
           data: state.connection,

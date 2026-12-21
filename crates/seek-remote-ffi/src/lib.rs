@@ -335,6 +335,9 @@ fn areas_of(event: &Event) -> Vec<Area> {
         Event::SearchResults { .. } => vec![Area::Searches],
         Event::TransferUpdated(_) | Event::TransferRemoved(_) => vec![Area::Transfers],
         Event::PrivateMessage { .. } => vec![Area::PrivateChats],
+        Event::HistoryRestored { .. } | Event::GapRecorded(_) => {
+            vec![Area::Rooms, Area::PrivateChats]
+        }
         Event::RoomList(_)
         | Event::RoomJoined { .. }
         | Event::RoomLeft(_)

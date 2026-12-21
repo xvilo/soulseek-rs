@@ -6,6 +6,7 @@ mod http;
 mod hub;
 pub mod options;
 pub mod pairing;
+pub mod store;
 
 use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -24,10 +25,16 @@ use tokio::net::TcpListener;
 
 pub use hub::{Hub, Status};
 pub use options::Options;
+use store::{Account, Restored, Store, StoreError};
 
 /// Long enough for the engine to save the download queue and release the
 /// router port mapping. Kubernetes waits 30 s by default before it kills.
 const ENGINE_STOP_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the last chat lines may take to reach the database at stop.
+const STORE_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+/// The shortest secret key accepted. HKDF stretches it into the key, but
+/// can't add guesses an attacker would need.
+const MIN_SECRET_KEY: usize = 16;
 
 #[derive(Debug, Error)]
 pub enum DaemonError {
@@ -55,6 +62,16 @@ pub enum DaemonError {
     HalfCredentials,
     #[error("could not listen on {0}: {1}")]
     Listen(SocketAddr, std::io::Error),
+    #[error(
+        "a database needs a secret key to encrypt the saved login with: set SEEK_SECRET_KEY or SEEK_SECRET_KEY_FILE"
+    )]
+    SecretKeyRequired,
+    #[error(
+        "the secret key must be at least {MIN_SECRET_KEY} characters; `openssl rand -hex 32` makes a good one"
+    )]
+    ShortSecretKey,
+    #[error("could not open the database: {0}")]
+    Database(StoreError),
     #[error("the engine stopped on its own")]
     EngineStopped,
     #[error(
@@ -109,6 +126,7 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
     })?;
     let token = resolve_token(options)?;
     let credentials = resolve_credentials(options)?;
+    let database = resolve_database(options)?;
 
     let listener = TcpListener::bind(options.listen)
         .await
@@ -117,10 +135,26 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
         .local_addr()
         .map_err(|err| DaemonError::Listen(options.listen, err))?;
 
+    let store = match database {
+        Some((url, secret)) => Some(open_store(&url, &secret).await?),
+        None => None,
+    };
+
     let (client, events) = slsk_core::start_engine_with(paths.clone(), engine_config);
-    let hub = Hub::new(client);
+    let (hub, saved_account) = match store {
+        Some((store, mut restored)) => {
+            let account = restored.account.take();
+            (Hub::with_store(client, store, &restored), account)
+        }
+        None => (Hub::new(client), None),
+    };
     let engine = tokio::spawn(hub.clone().run(events));
-    tokio::spawn(prepare_engine(hub.clone(), options.clone(), credentials));
+    tokio::spawn(prepare_engine(
+        hub.clone(),
+        options.clone(),
+        credentials,
+        saved_account,
+    ));
 
     let site = http::Site {
         web: options.serves_web(),
@@ -197,6 +231,13 @@ impl Running {
             .unwrap_or(false);
         if !saved {
             tracing::warn!("the engine didn't finish saving the download queue in time");
+        }
+        if let Some(store) = self.hub.store()
+            && tokio::time::timeout(STORE_CLOSE_TIMEOUT, store.close())
+                .await
+                .is_err()
+        {
+            tracing::warn!("the database didn't take the last changes in time");
         }
         LocalDaemon::remove(&self.paths);
     }
@@ -297,9 +338,49 @@ fn resolve_credentials(options: &Options) -> Result<Option<(String, String)>, Da
     }
 }
 
+/// The database URL and the secret key, or `None` without a database.
+fn resolve_database(options: &Options) -> Result<Option<(String, String)>, DaemonError> {
+    let url = match (&options.database_url, &options.database_url_file) {
+        (Some(url), _) => Some(url.trim().to_owned()),
+        (None, Some(path)) => Some(read_secret(path)?.trim().to_owned()),
+        (None, None) => None,
+    };
+    let Some(url) = url.filter(|url| !url.is_empty()) else {
+        return Ok(None);
+    };
+    let secret = match (&options.secret_key, &options.secret_key_file) {
+        (Some(secret), _) => Some(secret.trim().to_owned()),
+        (None, Some(path)) => Some(read_secret(path)?.trim().to_owned()),
+        (None, None) => None,
+    };
+    match secret.filter(|secret| !secret.is_empty()) {
+        None => Err(DaemonError::SecretKeyRequired),
+        Some(secret) if secret.chars().count() < MIN_SECRET_KEY => Err(DaemonError::ShortSecretKey),
+        Some(secret) => Ok(Some((url, secret))),
+    }
+}
+
+async fn open_store(url: &str, secret: &str) -> Result<(Store, Restored), DaemonError> {
+    let store = Store::open(url, secret)
+        .await
+        .map_err(DaemonError::Database)?;
+    tracing::info!("keeping chat and rooms in the database");
+    let restored = store.restore().await.unwrap_or_else(|err| {
+        tracing::warn!("could not read the chat and rooms kept in the database: {err}");
+        Restored::default()
+    });
+    Ok((store, restored))
+}
+
 /// Applies the settings overrides once the engine has loaded its settings,
-/// then logs in if seekd was given an account.
-async fn prepare_engine(hub: Arc<Hub>, options: Options, credentials: Option<(String, String)>) {
+/// then logs in: with the account seekd was given, else with the one saved
+/// in the database, else not until a front-end does.
+async fn prepare_engine(
+    hub: Arc<Hub>,
+    options: Options,
+    credentials: Option<(String, String)>,
+    saved_account: Option<Account>,
+) {
     let mut ready = hub.ready();
     if ready.wait_for(|ready| *ready).await.is_err() {
         return;
@@ -311,6 +392,9 @@ async fn prepare_engine(hub: Arc<Hub>, options: Options, credentials: Option<(St
     }
     if let Some((username, password)) = credentials {
         tracing::info!(username, "logging in");
+        hub.send(Command::Connect { username, password });
+    } else if let Some(Account { username, password }) = saved_account {
+        tracing::info!(username, "logging in with the login saved in the database");
         hub.send(Command::Connect { username, password });
     }
 }
@@ -368,6 +452,42 @@ mod tests {
         assert_eq!(
             resolve_credentials(&parse(&["--username", "", "--password", ""])).unwrap(),
             None
+        );
+    }
+
+    #[test]
+    fn a_database_needs_a_long_enough_secret_key() {
+        assert_eq!(resolve_database(&parse(&[])).unwrap(), None);
+        assert_eq!(
+            resolve_database(&parse(&["--database-url", " ", "--secret-key", "x"])).unwrap(),
+            None,
+            "an empty URL means no database"
+        );
+        assert!(matches!(
+            resolve_database(&parse(&["--database-url", "postgres://db/seek"])),
+            Err(DaemonError::SecretKeyRequired)
+        ));
+        assert!(matches!(
+            resolve_database(&parse(&[
+                "--database-url",
+                "postgres://db/seek",
+                "--secret-key",
+                "short"
+            ])),
+            Err(DaemonError::ShortSecretKey)
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("key");
+        std::fs::write(&file, "0123456789abcdef0123\n").unwrap();
+        assert_eq!(
+            resolve_database(&parse(&[
+                "--database-url",
+                "postgres://db/seek",
+                "--secret-key-file",
+                file.to_str().unwrap()
+            ]))
+            .unwrap(),
+            Some(("postgres://db/seek".into(), "0123456789abcdef0123".into()))
         );
     }
 

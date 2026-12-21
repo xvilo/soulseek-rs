@@ -1,15 +1,19 @@
 //! Shares one engine between any number of attached front-ends. The hub
 //! keeps a copy of the state every front-end shares, so one that attaches
 //! later starts from where the others are, and hands out search id ranges.
+//! With a store it also passes chat and rooms on to the database.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::SystemTime;
 
 use slsk_core::api::{Command, ConnectionState, Event};
 use slsk_core::remote::MAX_RANGES;
 use slsk_core::state::AppState;
 use slsk_core::{Client, EventReceiver};
 use tokio::sync::{broadcast, watch};
+
+use crate::store::{Account, Recorder, Restored, Store, Write};
 
 /// Events one slow front-end may fall behind by before it is sent the whole
 /// state again instead.
@@ -21,12 +25,14 @@ pub struct Hub {
     events: broadcast::Sender<Arc<Event>>,
     ready: watch::Sender<bool>,
     closing: watch::Sender<bool>,
+    store: Option<Store>,
 }
 
 struct Inner {
     state: AppState,
     /// Search id ranges in use. Range 0 is never handed out.
     ranges: BTreeSet<u32>,
+    recorder: Recorder,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -45,17 +51,55 @@ pub struct Subscription {
 impl Hub {
     #[must_use]
     pub fn new(client: Client) -> Arc<Self> {
+        Self::build(client, None, Recorder::default())
+    }
+
+    /// A hub that saves chat and rooms to `store` and starts from what it
+    /// had. Call it before reading engine events, so the restored lines
+    /// come before any new ones.
+    #[must_use]
+    pub fn with_store(client: Client, store: Store, restored: &Restored) -> Arc<Self> {
+        let hub = Self::build(client, Some(store), Recorder::new(restored));
+        hub.publish(restored.history_event());
+        hub
+    }
+
+    fn build(client: Client, store: Option<Store>, recorder: Recorder) -> Arc<Self> {
         let (events, _) = broadcast::channel(EVENT_BACKLOG);
         Arc::new(Self {
             client,
             inner: Mutex::new(Inner {
                 state: AppState::default(),
                 ranges: BTreeSet::new(),
+                recorder,
             }),
             events,
             ready: watch::Sender::new(false),
             closing: watch::Sender::new(false),
+            store,
         })
+    }
+
+    /// The database, when `seekd` was given one.
+    #[must_use]
+    pub fn store(&self) -> Option<&Store> {
+        self.store.as_ref()
+    }
+
+    /// Saves `account` once a login with it succeeds. Does nothing without
+    /// a store.
+    pub fn remember_account(&self, account: Account) {
+        if self.store.is_some() {
+            self.inner().recorder.remember(account);
+        }
+    }
+
+    /// Forgets the saved login, and one waiting to be saved.
+    pub fn forget_account(&self) {
+        if let Some(store) = &self.store {
+            self.inner().recorder.forget();
+            store.write(Write::ForgetAccount);
+        }
     }
 
     /// The appearance settings in force, or the defaults before the engine
@@ -149,6 +193,33 @@ impl Hub {
     /// sees the event either in its state or on its channel, never both.
     pub fn publish(&self, event: Event) {
         let mut inner = self.inner();
+        let mut gap = None;
+        let mut rejoin = Vec::new();
+        if let Some(store) = &self.store {
+            let observed = inner.recorder.observe(&event, SystemTime::now());
+            for write in observed.writes {
+                store.write(write);
+            }
+            gap = observed.gap;
+            rejoin = observed.rejoin;
+        }
+        self.fold(&mut inner, event);
+        if let Some(gap) = gap {
+            self.fold(&mut inner, Event::GapRecorded(gap));
+        }
+        if !rejoin.is_empty() {
+            // The engine joins these by itself, and would join them twice.
+            if let Some(settings) = &inner.state.settings {
+                rejoin.retain(|room| !settings.chat.auto_join_rooms.contains(room));
+            }
+        }
+        drop(inner);
+        for room in rejoin {
+            self.send(Command::JoinRoom(room));
+        }
+    }
+
+    fn fold(&self, inner: &mut Inner, event: Event) {
         inner.state.apply(&event);
         // Browses and user info belong to the front-end that asked; the
         // shared copy would only grow.

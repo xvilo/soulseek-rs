@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use axum::Router;
 use axum::extract::State;
@@ -17,14 +17,17 @@ use slsk_config::settings::Font;
 use slsk_config::theme::ThemeLibrary;
 use slsk_core::api::{Command, Event, NoticeLevel, SearchId};
 use slsk_core::remote::{
-    ClientMessage, PROTOCOL_VERSION, STOPPING, ServerMessage, WEBSOCKET_PATH, search_range,
+    Capabilities, ClientMessage, PROTOCOL_VERSION, STOPPING, ServerMessage, WEBSOCKET_PATH,
+    search_range,
 };
 use slsk_model::pairing::{PairingLink, websocket_url};
 use subtle::ConstantTimeEq;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::hub::{Hub, Subscription};
+use crate::store::Account;
 
 /// How often an idle WebSocket is pinged. Proxies such as an ingress close
 /// connections that are quiet for a minute or so.
@@ -299,6 +302,9 @@ impl Session {
         }
         let mut ping = tokio::time::interval(PING_INTERVAL);
         let mut last_heard = Instant::now();
+        // Answers that take a database query arrive here, so the query
+        // doesn't hold up events meanwhile.
+        let (replies_tx, mut replies) = mpsc::unbounded_channel();
         loop {
             tokio::select! {
                 _ = closing.changed() => {
@@ -315,7 +321,7 @@ impl Session {
                     match message {
                         Message::Text(text) => {
                             let reply = match serde_json::from_str::<ClientMessage>(&text) {
-                                Ok(ClientMessage::Command(command)) => self.command(command),
+                                Ok(message) => self.client_message(message, &replies_tx),
                                 Err(err) => Some(format!("seekd couldn't read that message: {err}")),
                             };
                             if let Some(text) = reply {
@@ -347,6 +353,11 @@ impl Session {
                         Err(RecvError::Closed) => break,
                     };
                     if send(&mut sink, &message).await.is_err() {
+                        break;
+                    }
+                }
+                Some(reply) = replies.recv() => {
+                    if send(&mut sink, &reply).await.is_err() {
                         break;
                     }
                 }
@@ -387,6 +398,70 @@ impl Session {
             version: PROTOCOL_VERSION,
             search_range: self.range,
             state: Box::new(state),
+            capabilities: Capabilities {
+                store: self.hub.store().is_some(),
+            },
+        }
+    }
+
+    /// Handles one message from the front-end, or returns why it was
+    /// refused. Answers that need the database go to `replies` later.
+    fn client_message(
+        &mut self,
+        message: ClientMessage,
+        replies: &mpsc::UnboundedSender<ServerMessage>,
+    ) -> Option<String> {
+        match message {
+            ClientMessage::Command(command) => self.command(command),
+            ClientMessage::Login {
+                username,
+                password,
+                remember,
+            } => {
+                if remember {
+                    self.hub.remember_account(Account {
+                        username: username.clone(),
+                        password: password.clone(),
+                    });
+                } else {
+                    self.hub.forget_account();
+                }
+                self.command(Command::Connect { username, password })
+            }
+            ClientMessage::ForgetAccount => {
+                self.hub.forget_account();
+                None
+            }
+            ClientMessage::LoadHistory {
+                target,
+                before,
+                skip,
+                limit,
+            } => {
+                let Some(store) = self.hub.store().cloned() else {
+                    return Some("This seekd keeps no chat history.".into());
+                };
+                let replies = replies.clone();
+                tokio::spawn(async move {
+                    let before = before.map(|millis| UNIX_EPOCH + Duration::from_millis(millis));
+                    let reply = match store.history(&target, before, skip, limit).await {
+                        Ok(history) => ServerMessage::History {
+                            target,
+                            lines: history.lines,
+                            more: history.more,
+                        },
+                        Err(err) => {
+                            tracing::warn!("could not read older chat: {err}");
+                            ServerMessage::Event(Event::Notice {
+                                level: NoticeLevel::Warning,
+                                text: "Could not load older messages from the database.".into(),
+                            })
+                        }
+                    };
+                    let _ = replies.send(reply);
+                });
+                None
+            }
         }
     }
 
@@ -590,6 +665,40 @@ mod tests {
         assert!(session.wants(&browse));
         assert!(!session.wants(&browse), "only the answer to one request");
         assert!(session.command(Command::Shutdown).is_some());
+    }
+
+    #[test]
+    fn without_a_store_a_login_is_a_plain_connect_and_history_is_refused() {
+        let detached = slsk_core::Client::detached();
+        let mut commands = detached.commands;
+        let mut session = Session::new(Hub::new(detached.client), 1);
+        let (replies, _) = mpsc::unbounded_channel();
+        let login = ClientMessage::Login {
+            username: "me".into(),
+            password: "pw".into(),
+            remember: true,
+        };
+        assert_eq!(session.client_message(login, &replies), None);
+        assert_eq!(
+            commands.try_recv().ok(),
+            Some(Command::Connect {
+                username: "me".into(),
+                password: "pw".into()
+            })
+        );
+        let history = ClientMessage::LoadHistory {
+            target: slsk_core::remote::ChatTarget::Room("jazz".into()),
+            before: None,
+            skip: 0,
+            limit: 50,
+        };
+        assert!(session.client_message(history, &replies).is_some());
+        let ServerMessage::Hello { capabilities, .. } =
+            session.hello(slsk_core::state::AppState::default())
+        else {
+            panic!("not a hello");
+        };
+        assert!(!capabilities.store);
     }
 
     #[test]

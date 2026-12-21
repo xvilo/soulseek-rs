@@ -9,13 +9,15 @@ use crate::types::{SharedFolder, UserStats, UserStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::api::{
-    ChatLine, ConnectionState, Event, NoticeLevel, PortStatus, RoomMember, RoomSummary, SearchId,
-    SearchResult, Transfer, TransferId, UserInfo,
+    ChatLine, ConnectionState, Event, Gap, NoticeLevel, PortStatus, RoomMember, RoomSummary,
+    SearchId, SearchResult, Transfer, TransferId, UserInfo,
 };
 
 /// Older lines are dropped so a busy room can't grow memory without bound.
 pub const MAX_CHAT_LINES: usize = 1000;
 const MAX_NOTICES: usize = 100;
+/// Older offline times are dropped; they would only mark lines long gone.
+pub const MAX_GAPS: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -84,6 +86,11 @@ pub struct AppState {
     pub settings: Option<Settings>,
     #[cfg_attr(feature = "ts", ts(as = "Vec<Notice>"))]
     pub notices: VecDeque<Notice>,
+    /// When Seek was offline, oldest first, for marking where chat may be
+    /// missing. Only a `seekd` with a database fills it.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Vec<Gap>"))]
+    pub gaps: VecDeque<Gap>,
 }
 
 impl Default for AppState {
@@ -103,6 +110,7 @@ impl Default for AppState {
             shared: None,
             settings: None,
             notices: VecDeque::new(),
+            gaps: VecDeque::new(),
         }
     }
 }
@@ -112,6 +120,17 @@ fn push_capped<T>(queue: &mut VecDeque<T>, item: T, cap: usize) {
         queue.pop_front();
     }
     queue.push_back(item);
+}
+
+/// Puts lines from before `lines` in front of them, keeping the newest
+/// [`MAX_CHAT_LINES`].
+fn prepend_history(lines: &mut VecDeque<ChatLine>, older: &[ChatLine]) {
+    let mut merged: VecDeque<ChatLine> = older.iter().cloned().collect();
+    merged.append(lines);
+    while merged.len() > MAX_CHAT_LINES {
+        merged.pop_front();
+    }
+    *lines = merged;
 }
 
 /// Incoming lines in `lines` after the last line this front-end had. Lines
@@ -179,6 +198,17 @@ impl AppState {
     pub fn mark_room_read(&mut self, room: &str) {
         if let Some(room) = self.rooms.get_mut(room) {
             room.unread = 0;
+        }
+    }
+
+    fn add_gap(&mut self, gap: Gap) {
+        if self.gaps.contains(&gap) {
+            return;
+        }
+        let at = self.gaps.partition_point(|other| other.from <= gap.from);
+        self.gaps.insert(at, gap);
+        while self.gaps.len() > MAX_GAPS {
+            self.gaps.pop_front();
         }
     }
 
@@ -349,6 +379,34 @@ impl AppState {
             Event::SharesScanned { folders, files } => self.shared = Some((*folders, *files)),
             Event::SettingsChanged(settings) => self.settings = Some((**settings).clone()),
             Event::StateReplaced(state) => self.replace_shared(state),
+            // Restored lines were read before, by this front-end or another,
+            // so they don't count as unread.
+            Event::HistoryRestored {
+                rooms,
+                private_chats,
+                gaps,
+            } => {
+                for (name, lines) in rooms {
+                    prepend_history(
+                        &mut self.rooms.entry(name.clone()).or_default().messages,
+                        lines,
+                    );
+                }
+                for (username, lines) in private_chats {
+                    prepend_history(
+                        &mut self
+                            .private_chats
+                            .entry(username.clone())
+                            .or_default()
+                            .messages,
+                        lines,
+                    );
+                }
+                for gap in gaps {
+                    self.add_gap(*gap);
+                }
+            }
+            Event::GapRecorded(gap) => self.add_gap(*gap),
             Event::Notice { level, text } => push_capped(
                 &mut self.notices,
                 Notice {
@@ -654,6 +712,62 @@ mod tests {
         assert_eq!(
             resynced.private_chats["new"].unread, 1,
             "a chat that started while away"
+        );
+    }
+
+    fn gap(from: u64, to: u64) -> Gap {
+        Gap {
+            from: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(from),
+            to: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(to),
+            reason: GapReason::DaemonDown,
+        }
+    }
+
+    #[test]
+    fn restored_history_goes_before_new_lines_and_is_read() {
+        let mut state = AppState::default();
+        state.apply(&Event::RoomMessage {
+            room: "jazz".into(),
+            line: line("carol", "new", true),
+        });
+        state.apply(&Event::HistoryRestored {
+            rooms: [
+                ("jazz".into(), vec![line("carol", "old", true)]),
+                ("quiet".into(), Vec::new()),
+            ]
+            .into(),
+            private_chats: [("erin".into(), vec![line("erin", "hey", true)])].into(),
+            gaps: vec![gap(20, 30), gap(5, 10)],
+        });
+        let jazz = &state.rooms["jazz"];
+        assert_eq!(
+            jazz.messages
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>(),
+            ["old", "new"]
+        );
+        assert_eq!(jazz.unread, 1);
+        assert!(state.rooms.contains_key("quiet"), "a room it was in");
+        assert_eq!(state.private_chats["erin"].unread, 0);
+        assert_eq!(state.gaps, [gap(5, 10), gap(20, 30)]);
+    }
+
+    #[test]
+    fn gaps_stay_in_order_without_repeats_and_are_capped() {
+        let mut state = AppState::default();
+        state.apply(&Event::GapRecorded(gap(50, 60)));
+        state.apply(&Event::GapRecorded(gap(10, 20)));
+        state.apply(&Event::GapRecorded(gap(50, 60)));
+        assert_eq!(state.gaps, [gap(10, 20), gap(50, 60)]);
+        for start in 100..(100 + MAX_GAPS as u64) {
+            state.apply(&Event::GapRecorded(gap(start, start + 1)));
+        }
+        assert_eq!(state.gaps.len(), MAX_GAPS);
+        assert_eq!(
+            state.gaps.front(),
+            Some(&gap(100, 101)),
+            "the oldest went first"
         );
     }
 

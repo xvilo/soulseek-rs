@@ -33,6 +33,18 @@
       },
       "type": "Disconnected"
     },
+    "gaps": [
+      {
+        "from": 25,
+        "reason": "ServerDisconnected",
+        "to": 28
+      },
+      {
+        "from": 60,
+        "reason": "DaemonDown",
+        "to": 70
+      }
+    ],
     "logged_in_elsewhere": false,
     "notices": [
       {
@@ -46,6 +58,12 @@
     "private_chats": {
       "erin": {
         "messages": [
+          {
+            "incoming": false,
+            "text": "long ago",
+            "time": 2,
+            "username": "me"
+          },
           {
             "incoming": true,
             "text": "hello",
@@ -83,6 +101,17 @@
           }
         ],
         "unread": 1
+      },
+      "gina": {
+        "messages": [
+          {
+            "incoming": true,
+            "text": "are you there",
+            "time": 3,
+            "username": "gina"
+          }
+        ],
+        "unread": 0
       }
     },
     "room_list": [
@@ -110,6 +139,12 @@
         "messages": [
           {
             "incoming": true,
+            "text": "before the restart",
+            "time": 1,
+            "username": "carol"
+          },
+          {
+            "incoming": true,
             "text": "hey",
             "time": 30,
             "username": "carol"
@@ -122,6 +157,11 @@
           }
         ],
         "unread": 2
+      },
+      "quiet": {
+        "members": [],
+        "messages": [],
+        "unread": 0
       }
     },
     "searches": [
@@ -797,6 +837,7 @@
             },
             "type": "Disconnected"
           },
+          "gaps": [],
           "logged_in_elsewhere": false,
           "notices": [],
           "port": {
@@ -923,6 +964,72 @@
           "text": "after the snapshot"
         },
         "type": "Notice"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "gaps": [
+            {
+              "from": 60,
+              "reason": "DaemonDown",
+              "to": 70
+            }
+          ],
+          "private_chats": {
+            "erin": [
+              {
+                "incoming": false,
+                "text": "long ago",
+                "time": 2,
+                "username": "me"
+              }
+            ],
+            "gina": [
+              {
+                "incoming": true,
+                "text": "are you there",
+                "time": 3,
+                "username": "gina"
+              }
+            ]
+          },
+          "rooms": {
+            "nicotine": [
+              {
+                "incoming": true,
+                "text": "before the restart",
+                "time": 1,
+                "username": "carol"
+              }
+            ],
+            "quiet": []
+          }
+        },
+        "type": "HistoryRestored"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "from": 25,
+          "reason": "ServerDisconnected",
+          "to": 28
+        },
+        "type": "GapRecorded"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "from": 60,
+          "reason": "DaemonDown",
+          "to": 70
+        },
+        "type": "GapRecorded"
       },
       "op": "event"
     }
