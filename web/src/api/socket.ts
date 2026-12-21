@@ -9,6 +9,7 @@ import {
   startBrowse,
   startSearch,
 } from "./reducer";
+import { LOST_AGAIN, NO_OUTCOME, PendingBrowses } from "./browses";
 import { alertFor } from "../notifications";
 import type { ConsentRequest, Grant, Scope } from "../oauth";
 import type { Appearance } from "../theme";
@@ -26,6 +27,7 @@ import type {
 
 export const SEARCH_IDS_PER_RANGE = 2 ** 20;
 const RECONNECT_DELAYS_MS = [1000, 2000, 5000, 10000];
+const BROWSE_CHECK_MS = 5000;
 const TOKEN_KEY = "seek.token";
 
 export type LinkStatus = "connecting" | "open" | "retrying" | "rejected";
@@ -87,6 +89,9 @@ export class SeekSocket {
   private searchRange: number | null = null;
   private stoppedAt = new Map<number, number>();
   private everHello = false;
+  private helloOnThisSocket = false;
+  private browses = new PendingBrowses();
+  private browseCheck: ReturnType<typeof setInterval> | undefined;
   private attempt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
@@ -96,6 +101,8 @@ export class SeekSocket {
 
   start() {
     this.closed = false;
+    clearInterval(this.browseCheck);
+    this.browseCheck = setInterval(() => this.failOverdueBrowses(), BROWSE_CHECK_MS);
     this.open();
   }
 
@@ -120,6 +127,7 @@ export class SeekSocket {
   close() {
     this.closed = true;
     clearTimeout(this.retryTimer);
+    clearInterval(this.browseCheck);
     this.socket?.close();
     this.socket = null;
   }
@@ -179,12 +187,31 @@ export class SeekSocket {
 
   browse(username: string): boolean {
     if (!this.send({ type: "BrowseUser", data: username })) return false;
+    this.browses.started(username, Date.now());
     this.update((state) => startBrowse(state, username));
     return true;
   }
 
   closeBrowse(username: string) {
+    this.browses.finished(username);
     this.update((state) => closeBrowse(state, username));
+  }
+
+  private failBrowse(username: string, reason: string) {
+    this.update((state) => applyEvent(state, { type: "BrowseFailed", data: { username, reason } }));
+  }
+
+  private failOverdueBrowses() {
+    for (const username of this.browses.overdue(Date.now())) this.failBrowse(username, NO_OUTCOME);
+  }
+
+  private askAgainForBrowses() {
+    const loading = Object.entries(this.snapshot.state.browses)
+      .filter(([, browse]) => browse?.type === "Loading")
+      .map(([username]) => username);
+    const { askAgain, giveUp } = this.browses.reconnected(loading, Date.now());
+    for (const username of giveUp) this.failBrowse(username, LOST_AGAIN);
+    for (const username of askAgain) this.send({ type: "BrowseUser", data: username });
   }
 
   closePrivateChat(username: string) {
@@ -215,6 +242,7 @@ export class SeekSocket {
       return;
     }
     this.socket = socket;
+    this.helloOnThisSocket = false;
     socket.onmessage = (message) => this.receive(message.data);
     socket.onclose = () => {
       if (this.socket !== socket || this.closed) return;
@@ -378,6 +406,10 @@ export class SeekSocket {
     if (message.type === "Hello") {
       const { search_range, state, capabilities } = message.data;
       if (this.everHello && this.attempt > 0) this.notify("Info", "Connected to seekd again.");
+      // A later hello on the same socket follows lagging, and seekd asks
+      // again for this front-end's browses itself.
+      const reconnected = this.everHello && !this.helloOnThisSocket;
+      this.helloOnThisSocket = true;
       this.everHello = true;
       this.attempt = 0;
       this.useSearchRange(search_range);
@@ -390,9 +422,11 @@ export class SeekSocket {
         }),
       };
       this.emit();
+      if (reconnected) this.askAgainForBrowses();
       return;
     }
     const event = message.data;
+    if (event.type === "BrowseResult" || event.type === "BrowseFailed") this.browses.finished(event.data.username);
     const alert = alertFor(this.snapshot.state, event);
     this.update((state) => applyEvent(state, event));
     if (alert) for (const listener of this.alertListeners) listener(alert);
