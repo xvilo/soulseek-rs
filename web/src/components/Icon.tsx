@@ -1,3 +1,6 @@
+import type { Route } from "../router";
+import { Link } from "./Link";
+
 // Lucide icons (ISC licence), the set the desktop app draws from.
 const PATHS = {
   search: ["M21 21l-4.34-4.34", "M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16z"],
@@ -57,5 +60,13 @@ export function IconButton({
     <button type="button" className={`icon-button${active ? " active" : ""}`} title={label} aria-label={label} onClick={onClick}>
       <Icon name={name} />
     </button>
+  );
+}
+
+export function IconLink({ name, label, to, active = false }: { name: IconName; label: string; to: Route; active?: boolean }) {
+  return (
+    <Link className={`icon-button${active ? " active" : ""}`} title={label} aria-label={label} to={to}>
+      <Icon name={name} />
+    </Link>
   );
 }

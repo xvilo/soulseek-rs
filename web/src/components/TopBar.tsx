@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { AppState } from "../api/types";
-import { type Section, useNavigation, useSeek, useSocket } from "../store";
-import { Icon, IconButton } from "./Icon";
+import { lastRoute, navigate, type Page, pageRoute, type Route } from "../router";
+import { useSeek, useSocket } from "../store";
+import { Icon, IconLink } from "./Icon";
+import { Link } from "./Link";
 
-const TABS: { id: Section; label: string }[] = [
+const TABS: { id: Page; label: string }[] = [
   { id: "search", label: "Search" },
   { id: "transfers", label: "Transfers" },
   { id: "browse", label: "Browse" },
@@ -15,17 +17,27 @@ const TABS: { id: Section; label: string }[] = [
 const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** Unread lines for the chat sections, running transfers for Transfers. */
-function count(state: AppState, section: Section): number {
+function count(state: AppState, section: Page): number {
   if (section === "rooms") return Object.values(state.rooms).reduce((sum, room) => sum + (room?.unread ?? 0), 0);
   if (section === "chat") return Object.values(state.private_chats).reduce((sum, chat) => sum + (chat?.unread ?? 0), 0);
   if (section === "transfers") return Object.values(state.transfers).filter((t) => t?.state.type === "InProgress").length;
   return 0;
 }
 
-export function TopBar() {
+/** Where a tab returns to: the page as it was left, unless that would join a
+ * room, browse a user or search again after it was closed. */
+function resume(state: AppState, page: Page): Route {
+  const route = lastRoute(page);
+  const gone =
+    (route.page === "rooms" && route.room !== null && !state.rooms[route.room]) ||
+    (route.page === "browse" && route.user !== null && !state.browses[route.user]) ||
+    (route.page === "search" && route.query !== null && !state.searches.some((tab) => tab.query === route.query));
+  return gone ? pageRoute(page) : route;
+}
+
+export function TopBar({ page }: { page: Page }) {
   const { state } = useSeek();
   const socket = useSocket();
-  const { section, go, selectSearch } = useNavigation();
   const [query, setQuery] = useState("");
   const field = useRef<HTMLInputElement>(null);
 
@@ -52,10 +64,10 @@ export function TopBar() {
             <Fragment key={id}>
               {/* Search, Transfers and Browse are the daily work; a hairline sets the social sections apart. */}
               {id === "chat" && <span className="hairline" />}
-              <button type="button" className={`top-tab${section === id ? " active" : ""}`} onClick={() => go(id)}>
+              <Link className={`top-tab${page === id ? " active" : ""}`} to={resume(state, id)}>
                 {label}
                 {n > 0 && <span className="count">{n}</span>}
-              </button>
+              </Link>
             </Fragment>
           );
         })}
@@ -67,11 +79,9 @@ export function TopBar() {
           event.preventDefault();
           const text = query.trim();
           if (text.length < 3) return;
-          const id = socket.search(text);
-          if (id === null) return;
-          selectSearch(id);
+          if (socket.search(text) === null) return;
           setQuery("");
-          go("search");
+          navigate({ page: "search", query: text });
         }}
       >
         <Icon name="search" size={14} />
@@ -84,7 +94,7 @@ export function TopBar() {
         />
         <kbd>{MAC ? "⌘K" : "Ctrl K"}</kbd>
       </form>
-      <IconButton name="settings" label="Settings" active={section === "settings"} onClick={() => go("settings")} />
+      <IconLink name="settings" label="Settings" active={page === "settings"} to={lastRoute("settings")} />
     </header>
   );
 }

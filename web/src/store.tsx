@@ -2,19 +2,7 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import type { SeekSocket, Snapshot } from "./api/socket";
 import type { Appearance } from "./theme";
 
-export type Section = "search" | "transfers" | "rooms" | "chat" | "browse" | "users" | "settings";
-
-export interface Navigation {
-  section: Section;
-  chatWith: string | null;
-  go: (section: Section, chatWith?: string) => void;
-  /** The search to show after a query typed in the top bar. */
-  selectedSearch: number | null;
-  selectSearch: (id: number | null) => void;
-}
-
 export const SocketContext = createContext<SeekSocket | null>(null);
-export const NavigationContext = createContext<Navigation | null>(null);
 export const AppearanceContext = createContext<Appearance | null>(null);
 
 export function useAppearanceColors(): Appearance["colors"] | undefined {
@@ -32,21 +20,9 @@ export function useSeek(): Snapshot {
   return useSyncExternalStore(socket.subscribe, socket.getSnapshot);
 }
 
-export function useNavigation(): Navigation {
-  const navigation = useContext(NavigationContext);
-  if (!navigation) throw new Error("useNavigation outside NavigationContext");
-  return navigation;
-}
-
-export function useUserActions() {
-  const socket = useSocket();
-  const { go } = useNavigation();
-  return {
-    browse(username: string) {
-      if (socket.browse(username)) go("browse");
-    },
-    message(username: string) {
-      go("chat", username);
-    },
-  };
+/** Whether a command sent now reaches the Soulseek server; pages opened from
+ * a link wait for this before they join, browse or ask. */
+export function useLoggedIn(): boolean {
+  const { state, link } = useSeek();
+  return link === "open" && state.connection.type === "LoggedIn";
 }

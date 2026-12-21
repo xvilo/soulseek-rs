@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { AppState, Transfer } from "../api/types";
 import { connectionText, connectionTone, fileName, formatSpeed, portText } from "../format";
-import { useNavigation, useSeek } from "../store";
+import { pageRoute } from "../router";
+import { useSeek } from "../store";
+import { Link } from "./Link";
 
 /** One sample a second, the last minute. */
 const SAMPLES = 60;
@@ -73,7 +75,6 @@ function Trace({ samples, color }: { samples: number[]; color: string }) {
 
 export function Deck() {
   const { state, link } = useSeek();
-  const { go } = useNavigation();
   const { downloads, uploads } = useThroughput(state);
   const speeds = speedsOf(state);
   // The list is capped, so positions shift; the reducer keeps each notice's
@@ -108,7 +109,7 @@ export function Deck() {
         <span className="deck-rate">↑ {formatSpeed(speeds.upload)}</span>
         <Trace samples={uploads} color="var(--upload)" />
       </span>
-      <button type="button" className="deck-moving" onClick={() => go("transfers")}>
+      <Link className="deck-moving" to={pageRoute("transfers")}>
         {moving ? (
           <>
             <span className="deck-file">{fileName(moving[0].file.path)}</span>
@@ -123,7 +124,7 @@ export function Deck() {
         ) : (
           "Nothing moving"
         )}
-      </button>
+      </Link>
     </footer>
   );
 }

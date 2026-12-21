@@ -1,16 +1,18 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SharedFolder } from "../api/types";
+import { Link } from "../components/Link";
 import { QualityChip } from "../components/QualityChip";
+import { UserLink } from "../components/UserMenu";
 import { formatDuration, formatSize } from "../format";
-import { useSeek, useSocket } from "../store";
+import { navigate, type RouteOf } from "../router";
+import { useLoggedIn, useSeek, useSocket } from "../store";
 
-function Listing({ username, folders }: { username: string; folders: SharedFolder[] }) {
+function Listing({ username, folders, selected }: { username: string; folders: SharedFolder[]; selected: string | null }) {
   const socket = useSocket();
   const [filter, setFilter] = useState("");
   const sorted = [...folders].sort((a, b) => a.path.localeCompare(b.path));
   const needle = filter.trim().toLowerCase();
   const visible = sorted.filter((folder) => !needle || folder.path.toLowerCase().includes(needle));
-  const [selected, setSelected] = useState<string | null>(null);
   const folder = visible.find((f) => f.path === selected) ?? visible[0];
 
   return (
@@ -24,10 +26,15 @@ function Listing({ username, folders }: { username: string; folders: SharedFolde
             const depth = f.path.split("\\").length - 1;
             return (
               <li key={f.path} className={f.path === folder?.path ? "active" : ""}>
-                <button className="folder" style={{ paddingLeft: `${0.5 + depth * 0.75}rem` }} onClick={() => setSelected(f.path)}>
+                <Link
+                  className="folder"
+                  style={{ paddingLeft: `${0.5 + depth * 0.75}rem` }}
+                  to={{ page: "browse", user: username, folder: f.path }}
+                  replace
+                >
                   {f.path.slice(f.path.lastIndexOf("\\") + 1) || f.path}
                   <span className="muted"> {f.files.length || ""}</span>
-                </button>
+                </Link>
               </li>
             );
           })}
@@ -78,13 +85,29 @@ function Listing({ username, folders }: { username: string; folders: SharedFolde
   );
 }
 
-export function BrowseScreen() {
+/** Asks for the shares a link opens, once per visit, unless they're here. */
+function useBrowseFromLink(user: string | null) {
+  const socket = useSocket();
+  const loggedIn = useLoggedIn();
+  const handled = useRef<string | null>(null);
+  useEffect(() => {
+    if (user === null) {
+      handled.current = null;
+      return;
+    }
+    if (!loggedIn || handled.current === user) return;
+    if (!socket.getSnapshot().state.browses[user] && !socket.browse(user)) return;
+    handled.current = user;
+  }, [socket, loggedIn, user]);
+}
+
+export function BrowseScreen({ route }: { route: RouteOf<"browse"> }) {
   const socket = useSocket();
   const { state } = useSeek();
   const [name, setName] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
   const users = Object.keys(state.browses);
-  const current = selected && state.browses[selected] ? selected : users.at(-1);
+  useBrowseFromLink(route.user);
+  const current = route.user ?? users.at(-1);
   const browse = current ? state.browses[current] : undefined;
 
   return (
@@ -95,7 +118,7 @@ export function BrowseScreen() {
           event.preventDefault();
           if (!name.trim()) return;
           if (!socket.browse(name.trim())) return;
-          setSelected(name.trim());
+          navigate({ page: "browse", user: name.trim(), folder: null });
           setName("");
         }}
       >
@@ -108,10 +131,20 @@ export function BrowseScreen() {
         <div className="tabs">
           {users.map((user) => (
             <div key={user} className={`tab${user === current ? " active" : ""}`}>
-              <button className="tab-label" onClick={() => setSelected(user)}>
+              <Link className="tab-label" to={{ page: "browse", user, folder: null }}>
                 {user}
-              </button>
-              <button className="tab-close" aria-label={`Close ${user}`} onClick={() => socket.closeBrowse(user)}>
+              </Link>
+              <button
+                className="tab-close"
+                aria-label={`Close ${user}`}
+                onClick={() => {
+                  if (user === current) {
+                    const next = users.filter((u) => u !== user).at(-1) ?? null;
+                    navigate({ page: "browse", user: next, folder: null }, { replace: true });
+                  }
+                  socket.closeBrowse(user);
+                }}
+              >
                 ×
               </button>
             </div>
@@ -121,11 +154,16 @@ export function BrowseScreen() {
       {!current || !browse ? (
         <p className="empty">Type a username to see what they share.</p>
       ) : browse.type === "Loading" ? (
-        <p className="empty">Asking {current} for their file list…</p>
+        <p className="empty">
+          Asking <UserLink username={current} /> for their file list…
+        </p>
       ) : browse.type === "Failed" ? (
-        <p className="empty error">{browse.data}</p>
+        <div className="empty">
+          <p className="error">{browse.data}</p>
+          <button onClick={() => socket.browse(current)}>Try again</button>
+        </div>
       ) : (
-        <Listing key={current} username={current} folders={browse.data} />
+        <Listing key={current} username={current} folders={browse.data} selected={route.user === current ? route.folder : null} />
       )}
     </section>
   );

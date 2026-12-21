@@ -1,15 +1,17 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SearchTab } from "../api/types";
-import { Icon, IconButton } from "../components/Icon";
+import { Icon, IconButton, IconLink } from "../components/Icon";
+import { Link } from "../components/Link";
 import { QualityChip } from "../components/QualityChip";
+import { UserLink } from "../components/UserMenu";
 import { fileName, formatSize, formatSpeed } from "../format";
+import { navigate, type RouteOf } from "../router";
 import { COLUMNS, type Filters, NO_FILTERS, resultRows, type Sort, type SortKey } from "../search";
-import { useAppearanceColors, useNavigation, useSeek, useSocket, useUserActions } from "../store";
+import { useAppearanceColors, useLoggedIn, useSeek, useSocket } from "../store";
 import { nameColor } from "../theme";
 
 function Results({ tab, filters, sort, setSort }: { tab: SearchTab; filters: Filters; sort: Sort; setSort: (sort: Sort) => void }) {
   const socket = useSocket();
-  const actions = useUserActions();
   const colors = useAppearanceColors();
   const rows = resultRows(tab.results, filters, sort);
   const shown = rows.filter((row) => row.kind === "file").length;
@@ -62,7 +64,9 @@ function Results({ tab, filters, sort, setSort }: { tab: SearchTab; filters: Fil
                 return (
                   <div key={`u${row.username}`} className="result-grid result-user">
                     <span className="cell-main">
-                      <strong style={{ color: nameColor(row.username, colors) }}>{row.username}</strong>
+                      <strong>
+                        <UserLink username={row.username} style={{ color: nameColor(row.username, colors) }} />
+                      </strong>
                       <span className="muted small">{row.files} files</span>
                     </span>
                     <span />
@@ -74,8 +78,8 @@ function Results({ tab, filters, sort, setSort }: { tab: SearchTab; filters: Fil
                     <span className="muted small">{row.queue}</span>
                     <span className="muted small">{formatSpeed(row.speed)}</span>
                     <span className="row-actions">
-                      <IconButton name="folderOpen" label={`Browse ${row.username}`} onClick={() => actions.browse(row.username)} />
-                      <IconButton name="message" label={`Message ${row.username}`} onClick={() => actions.message(row.username)} />
+                      <IconLink name="folderOpen" label={`Browse ${row.username}`} to={{ page: "browse", user: row.username, folder: null }} />
+                      <IconLink name="message" label={`Message ${row.username}`} to={{ page: "chat", user: row.username }} />
                     </span>
                   </div>
                 );
@@ -106,9 +110,11 @@ function Results({ tab, filters, sort, setSort }: { tab: SearchTab; filters: Fil
                     <span>
                       <QualityChip file={result.file} />
                     </span>
-                    <span className="small truncate" style={{ color: nameColor(result.username, colors) }}>
-                      {result.username}
-                    </span>
+                    <UserLink
+                      username={result.username}
+                      className="small truncate"
+                      style={{ color: nameColor(result.username, colors) }}
+                    />
                     <span>
                       <span className={`dot ${result.slot_free ? "success" : "warning"}`} />
                     </span>
@@ -157,13 +163,40 @@ function FilterBar({ filters, onChange }: { filters: Filters; onChange: (filters
   );
 }
 
-export function SearchScreen() {
+/** Starts the search a link asks for, once, unless a tab already has it. */
+function useSearchFromLink(query: string | null) {
+  const socket = useSocket();
+  const loggedIn = useLoggedIn();
+  const handled = useRef<string | null>(null);
+  useEffect(() => {
+    if (query === null) {
+      handled.current = null;
+      return;
+    }
+    if (!loggedIn || handled.current === query) return;
+    const open = socket.getSnapshot().state.searches.some((tab) => tab.query === query);
+    if (!open && query.trim().length >= 3 && socket.search(query) === null) return;
+    handled.current = query;
+  }, [socket, loggedIn, query]);
+}
+
+export function SearchScreen({ route }: { route: RouteOf<"search"> }) {
   const { state } = useSeek();
   const socket = useSocket();
-  const { selectedSearch, selectSearch } = useNavigation();
   const [showFilters, setShowFilters] = useState(false);
   const [views, setViews] = useState<Record<number, { filters: Filters; sort: Sort }>>({});
-  const tab = state.searches.find((t) => t.id === selectedSearch) ?? state.searches.at(-1);
+  useSearchFromLink(route.query);
+  const tab = route.query === null ? state.searches.at(-1) : state.searches.findLast((t) => t.query === route.query);
+
+  if (!tab && route.query !== null && route.query.trim().length >= 3) {
+    return (
+      <section className="screen">
+        <div className="empty-state">
+          <h2>Searching for “{route.query}”</h2>
+        </div>
+      </section>
+    );
+  }
 
   if (!tab) {
     return (
@@ -184,11 +217,22 @@ export function SearchScreen() {
       <div className="tabs-row">
         {state.searches.map((search) => (
           <span key={search.id} className={`search-tab${search.id === tab.id ? " active" : ""}`}>
-            <button type="button" className="tab-label" onClick={() => selectSearch(search.id)}>
+            <Link className="tab-label" to={{ page: "search", query: search.query }}>
               {search.query}
               <span className="count">{search.results.length}</span>
-            </button>
-            <button type="button" className="tab-close" aria-label={`Close ${search.query}`} onClick={() => socket.closeSearch(search.id)}>
+            </Link>
+            <button
+              type="button"
+              className="tab-close"
+              aria-label={`Close ${search.query}`}
+              onClick={() => {
+                if (search.id === tab.id) {
+                  const next = state.searches.filter((t) => t.id !== search.id).at(-1);
+                  navigate({ page: "search", query: next?.query ?? null }, { replace: true });
+                }
+                socket.closeSearch(search.id);
+              }}
+            >
               ×
             </button>
           </span>

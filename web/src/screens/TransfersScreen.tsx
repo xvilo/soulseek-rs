@@ -1,31 +1,38 @@
-import { useState } from "react";
 import type { Direction, Transfer, TransferState } from "../api/types";
-import { IconButton } from "../components/Icon";
+import { IconButton, IconLink } from "../components/Icon";
+import { Link } from "../components/Link";
+import { UserLink } from "../components/UserMenu";
 import { fileName, formatSizeOf, formatSpeed, transferStateText, transferTone } from "../format";
-import { useAppearanceColors, useSeek, useSocket, useUserActions } from "../store";
+import type { RouteOf, TransferFilter } from "../router";
+import { useAppearanceColors, useSeek, useSocket } from "../store";
 import { nameColor } from "../theme";
 
-type Filter = "All" | "Active" | "Queued" | "Done" | "Failed";
-const FILTERS: Filter[] = ["All", "Active", "Queued", "Done", "Failed"];
+const FILTERS: [TransferFilter, string][] = [
+  ["all", "All"],
+  ["active", "Active"],
+  ["queued", "Queued"],
+  ["done", "Done"],
+  ["failed", "Failed"],
+];
 
 /** Paused and connecting transfers count as active: started, not finished. */
-function matches(filter: Filter, state: TransferState): boolean {
+function matches(filter: TransferFilter, state: TransferState): boolean {
   switch (filter) {
-    case "All":
+    case "all":
       return true;
-    case "Active":
+    case "active":
       return state.type === "Connecting" || state.type === "InProgress" || state.type === "Paused";
-    case "Queued":
+    case "queued":
       return state.type === "Queued";
-    case "Done":
+    case "done":
       return state.type === "Completed";
-    case "Failed":
+    case "failed":
       return state.type === "Failed";
   }
 }
 
-function emptyMessage(direction: Direction, filter: Filter): [string, string] {
-  if (filter !== "All") return ["No transfers in this list", "Choose All to see every transfer."];
+function emptyMessage(direction: Direction, filter: TransferFilter): [string, string] {
+  if (filter !== "all") return ["No transfers in this list", "Choose All to see every transfer."];
   return direction === "Download"
     ? ["Nothing downloading", "Download a file or folder from search results or a user's shares and it shows up here."]
     : ["Nobody is downloading from you", "When other users download from your shares, their transfers show up here."];
@@ -89,13 +96,12 @@ function TransferRow({ transfer }: { transfer: Transfer }) {
   );
 }
 
-export function TransfersScreen() {
+export function TransfersScreen({ route }: { route: RouteOf<"transfers"> }) {
   const socket = useSocket();
-  const actions = useUserActions();
   const colors = useAppearanceColors();
   const { state } = useSeek();
-  const [direction, setDirection] = useState<Direction>("Download");
-  const [filter, setFilter] = useState<Filter>("All");
+  const direction: Direction = route.uploads ? "Upload" : "Download";
+  const { filter } = route;
   const all = Object.values(state.transfers).filter((t): t is Transfer => t !== undefined);
   const inDirection = all.filter((t) => t.direction === direction);
   const shown = inDirection.filter((t) => matches(filter, t.state));
@@ -106,17 +112,17 @@ export function TransfersScreen() {
       <div className="transfers-toolbar">
         <div className="segmented">
           {(["Download", "Upload"] as const).map((d) => (
-            <button type="button" key={d} className={d === direction ? "active" : ""} onClick={() => setDirection(d)}>
+            <Link key={d} className={d === direction ? "active" : ""} to={{ ...route, uploads: d === "Upload" }}>
               {d}s <span className="count">{count(d)}</span>
-            </button>
+            </Link>
           ))}
         </div>
         <div className="segmented">
-          {FILTERS.map((f) => (
-            <button type="button" key={f} className={f === filter ? "active" : ""} onClick={() => setFilter(f)}>
-              {f}
-              {f !== "All" && <span className="count">{inDirection.filter((t) => matches(f, t.state)).length}</span>}
-            </button>
+          {FILTERS.map(([f, label]) => (
+            <Link key={f} className={f === filter ? "active" : ""} to={{ ...route, filter: f }} replace>
+              {label}
+              {f !== "all" && <span className="count">{inDirection.filter((t) => matches(f, t.state)).length}</span>}
+            </Link>
           ))}
         </div>
         <span className="grow" />
@@ -134,13 +140,15 @@ export function TransfersScreen() {
           {groups(shown).map((group) => (
             <div key={group.username}>
               <div className="transfer-user">
-                <strong style={{ color: nameColor(group.username, colors) }}>{group.username}</strong>
+                <strong>
+                  <UserLink username={group.username} style={{ color: nameColor(group.username, colors) }} />
+                </strong>
                 <span className="muted small">{group.transfers.length === 1 ? "1 file" : `${group.transfers.length} files`}</span>
                 <span className="grow" />
                 {group.speed > 0 && <span className="muted small">{formatSpeed(group.speed)}</span>}
                 <span className="row-actions">
-                  <IconButton name="folderOpen" label={`Browse ${group.username}`} onClick={() => actions.browse(group.username)} />
-                  <IconButton name="message" label={`Message ${group.username}`} onClick={() => actions.message(group.username)} />
+                  <IconLink name="folderOpen" label={`Browse ${group.username}`} to={{ page: "browse", user: group.username, folder: null }} />
+                  <IconLink name="message" label={`Message ${group.username}`} to={{ page: "chat", user: group.username }} />
                 </span>
               </div>
               {group.transfers.map((transfer) => (

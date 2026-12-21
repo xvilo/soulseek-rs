@@ -13,6 +13,7 @@ export type Route =
   | { page: "settings"; tab: SettingsTab };
 
 export type Page = Route["page"];
+export type RouteOf<P extends Page> = Extract<Route, { page: P }>;
 
 const TRANSFER_FILTERS: TransferFilter[] = ["all", "active", "queued", "done", "failed"];
 const SETTINGS_TABS: SettingsTab[] = ["general", "appearance"];
@@ -56,12 +57,13 @@ function fitsPath(name: string): boolean {
   return !/^\.+$/.test(name);
 }
 
-/** The name in `/<page>/<name>`, or in `?<key>=` when it can't be a path segment. */
+/** The name in `/<page>/<name>`, or in `?<key>=` when it can't be a path
+ * segment; `undefined` when the path doesn't fit. */
 function nameOf(rest: string[], params: URLSearchParams, key: string): string | null | undefined {
-  if (rest.length > 1) return undefined;
-  const name = rest.length === 1 ? decode(rest[0]) : params.get(key);
-  if (name === null && rest.length === 1) return undefined;
-  return name || null;
+  const [segment, ...extra] = rest;
+  if (extra.length > 0) return undefined;
+  if (segment === undefined) return params.get(key) || null;
+  return decode(segment) ?? undefined;
 }
 
 /** The route for a location, or `null` for a path the web UI doesn't know. */

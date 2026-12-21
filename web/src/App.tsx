@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { SeekSocket, saveToken, savedToken } from "./api/socket";
 import { Shell } from "./components/Shell";
+import { useRoute } from "./router";
 import { TokenScreen } from "./screens/TokenScreen";
 import { SocketContext } from "./store";
 
 export function App() {
   const [token, setToken] = useState<string | null>(savedToken);
   const [rejected, setRejected] = useState(false);
+  const route = useRoute();
 
   const socket = useMemo(() => (token ? new SeekSocket(token) : null), [token]);
 
@@ -26,6 +28,10 @@ export function App() {
     };
   }, [socket]);
 
+  if (route === null) {
+    return <div className="splash">There's no page here.</div>;
+  }
+
   if (!socket) {
     return (
       <TokenScreen
@@ -42,6 +48,7 @@ export function App() {
   return (
     <SocketContext.Provider value={socket}>
       <Shell
+        route={route}
         onForgetToken={() => {
           saveToken(null);
           setToken(null);

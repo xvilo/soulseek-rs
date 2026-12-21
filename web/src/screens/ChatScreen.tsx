@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
 import { Conversation } from "../components/Conversation";
-import { UserActions } from "../components/UserMenu";
-import { useNavigation, useSeek, useSocket } from "../store";
+import { Link } from "../components/Link";
+import { UserActions, UserLink } from "../components/UserMenu";
+import { navigate, type RouteOf } from "../router";
+import { useSeek, useSocket } from "../store";
 
-export function ChatScreen() {
+export function ChatScreen({ route }: { route: RouteOf<"chat"> }) {
   const socket = useSocket();
   const { state } = useSeek();
-  const { chatWith, go } = useNavigation();
   const [name, setName] = useState("");
   const names = Object.keys(state.private_chats).sort();
-  const current = chatWith;
+  const current = route.user;
   const chat = current ? state.private_chats[current] : undefined;
 
   useEffect(() => {
@@ -22,28 +23,30 @@ export function ChatScreen() {
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (name.trim()) go("chat", name.trim());
+            if (name.trim()) navigate({ page: "chat", user: name.trim() });
             setName("");
           }}
         >
           <input placeholder="Message a user" value={name} onChange={(e) => setName(e.target.value)} />
         </form>
         {(current && !names.includes(current) ? [current, ...names] : names).map((user) => (
-          <button key={user} className={`side-item${current === user ? " active" : ""}`} onClick={() => go("chat", user)}>
+          <Link key={user} className={`side-item${current === user ? " active" : ""}`} to={{ page: "chat", user }}>
             <span className="grow">{user}</span>
             {(state.private_chats[user]?.unread ?? 0) > 0 && <span className="badge">{state.private_chats[user]?.unread}</span>}
-          </button>
+          </Link>
         ))}
       </aside>
       {current ? (
         <div className="room">
           <div className="toolbar">
-            <strong className="grow">{current}</strong>
+            <strong className="grow">
+              <UserLink username={current} />
+            </strong>
             <UserActions username={current} />
             <button
               onClick={() => {
+                navigate({ page: "chat", user: null }, { replace: true });
                 socket.closePrivateChat(current);
-                go("chat", "");
               }}
             >
               Close

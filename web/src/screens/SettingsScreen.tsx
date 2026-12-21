@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { Pairing } from "../api/socket";
 import type { Settings } from "../api/types";
+import { Link } from "../components/Link";
+import type { RouteOf } from "../router";
 import { useSeek, useSocket } from "../store";
 import { AppearanceSettings } from "./AppearanceSettings";
 
@@ -234,20 +236,20 @@ function PairDevice({ hidden }: { hidden: boolean }) {
   );
 }
 
-export function SettingsScreen({ onForgetToken }: { onForgetToken: () => void }) {
+export function SettingsScreen({ route, onForgetToken }: { route: RouteOf<"settings">; onForgetToken: () => void }) {
   const socket = useSocket();
   const { state } = useSeek();
-  const [page, setPage] = useState<"general" | "appearance">("general");
+  const page = route.tab;
   return (
     <section className="screen scroll">
       <div className="toolbar">
         <div className="segmented">
-          <button type="button" className={page === "general" ? "active" : ""} onClick={() => setPage("general")}>
+          <Link className={page === "general" ? "active" : ""} to={{ page: "settings", tab: "general" }}>
             General
-          </button>
-          <button type="button" className={page === "appearance" ? "active" : ""} onClick={() => setPage("appearance")}>
+          </Link>
+          <Link className={page === "appearance" ? "active" : ""} to={{ page: "settings", tab: "appearance" }}>
             Appearance
-          </button>
+          </Link>
         </div>
         <span className="grow muted">
           {state.connection.type === "LoggedIn" ? `Logged in as ${state.connection.data.username}` : ""}

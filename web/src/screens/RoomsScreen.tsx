@@ -1,7 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Conversation } from "../components/Conversation";
-import { UserActions } from "../components/UserMenu";
-import { useSeek, useSocket } from "../store";
+import { Link } from "../components/Link";
+import { UserActions, UserLink } from "../components/UserMenu";
+import { navigate, type RouteOf } from "../router";
+import { useLoggedIn, useSeek, useSocket } from "../store";
+
+function openRoom(room: string) {
+  navigate({ page: "rooms", room });
+}
 
 function RoomDirectory() {
   const socket = useSocket();
@@ -23,7 +29,7 @@ function RoomDirectory() {
         className="toolbar"
         onSubmit={(event) => {
           event.preventDefault();
-          if (name.trim()) socket.send({ type: "JoinRoom", data: name.trim() });
+          if (name.trim()) openRoom(name.trim());
           setName("");
         }}
       >
@@ -40,10 +46,10 @@ function RoomDirectory() {
         {rooms.map((room) => (
           <li key={room.name}>
             <span className="grow">
-              {room.name} {room.private && <span className="pill">private</span>}
+              <Link to={{ page: "rooms", room: room.name }}>{room.name}</Link> {room.private && <span className="pill">private</span>}
             </span>
             <span className="muted">{room.user_count}</span>
-            <button onClick={() => socket.send({ type: "JoinRoom", data: room.name })}>Join</button>
+            <button onClick={() => openRoom(room.name)}>{state.rooms[room.name] ? "Open" : "Join"}</button>
           </li>
         ))}
       </ul>
@@ -51,13 +57,41 @@ function RoomDirectory() {
   );
 }
 
-export function RoomsScreen() {
+/** Joins the room a link opens, once per visit; a room left while it's open
+ * (here or in another app) closes it instead of joining again. */
+function useRoomFromLink(current: string | null, joined: boolean) {
+  const socket = useSocket();
+  const loggedIn = useLoggedIn();
+  const requested = useRef<string | null>(null);
+  const present = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (current === null) {
+      requested.current = null;
+      return;
+    }
+    if (!loggedIn || requested.current === current) return;
+    if (!socket.getSnapshot().state.rooms[current] && !socket.send({ type: "JoinRoom", data: current })) return;
+    requested.current = current;
+  }, [socket, loggedIn, current]);
+
+  useEffect(() => {
+    if (current !== null && joined) {
+      present.current = current;
+    } else if (current !== null && present.current === current) {
+      present.current = null;
+      navigate({ page: "rooms", room: null }, { replace: true });
+    }
+  }, [current, joined]);
+}
+
+export function RoomsScreen({ route }: { route: RouteOf<"rooms"> }) {
   const socket = useSocket();
   const { state } = useSeek();
   const joined = Object.keys(state.rooms).sort();
-  const [selected, setSelected] = useState<string | null>(null);
-  const current = selected && state.rooms[selected] ? selected : null;
+  const current = route.room;
   const room = current ? state.rooms[current] : undefined;
+  useRoomFromLink(current, room !== undefined);
 
   useEffect(() => {
     if (current && room && room.unread > 0) socket.markRoomRead(current);
@@ -66,21 +100,33 @@ export function RoomsScreen() {
   return (
     <section className="screen split">
       <aside className="side-list">
-        <button className={`side-item${current === null ? " active" : ""}`} onClick={() => setSelected(null)}>
+        <Link className={`side-item${current === null ? " active" : ""}`} to={{ page: "rooms", room: null }}>
           All rooms
-        </button>
+        </Link>
         {joined.map((name) => (
-          <button key={name} className={`side-item${current === name ? " active" : ""}`} onClick={() => setSelected(name)}>
+          <Link key={name} className={`side-item${current === name ? " active" : ""}`} to={{ page: "rooms", room: name }}>
             <span className="grow">#{name}</span>
             {(state.rooms[name]?.unread ?? 0) > 0 && <span className="badge">{state.rooms[name]?.unread}</span>}
-          </button>
+          </Link>
         ))}
+        {current && !room && (
+          <span className="side-item active">
+            <span className="grow">#{current}</span>
+          </span>
+        )}
       </aside>
       {current && room ? (
         <div className="room">
           <div className="toolbar">
             <strong className="grow">#{current}</strong>
-            <button onClick={() => socket.send({ type: "LeaveRoom", data: current })}>Leave</button>
+            <button
+              onClick={() => {
+                navigate({ page: "rooms", room: null }, { replace: true });
+                socket.send({ type: "LeaveRoom", data: current });
+              }}
+            >
+              Leave
+            </button>
           </div>
           <div className="room-body">
             <Conversation
@@ -94,13 +140,15 @@ export function RoomsScreen() {
                 .map((member) => (
                   <li key={member.username}>
                     <span className={`dot ${member.status === "Online" ? "success" : member.status === "Away" ? "warning" : "muted"}`} />
-                    <span className="grow">{member.username}</span>
+                    <UserLink className="grow" username={member.username} />
                     <UserActions username={member.username} />
                   </li>
                 ))}
             </ul>
           </div>
         </div>
+      ) : current ? (
+        <p className="empty">Joining #{current}…</p>
       ) : (
         <RoomDirectory />
       )}
