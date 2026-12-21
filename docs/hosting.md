@@ -96,11 +96,43 @@ Each flag has an environment variable; containers use the variables.
 | `SEEK_LOG_FORMAT` | `--log-format` | `text` or `json` |
 | `SEEK_WEB` | `--no-web` | `false` (or `--no-web`) serves only the API the apps attach to, without the web UI |
 | `SEEK_PUBLIC_URL` | `--public-url` | Where other devices reach `seekd`, such as `https://seek.example.com`, for pairing links |
+| `SEEK_DATABASE_URL`, `SEEK_DATABASE_URL_FILE` | `--database-url`, `--database-url-file` | A Postgres database for chat, rooms and the saved login, or a file holding its URL. See [Keep chat in a database](#keep-chat-in-a-database) |
+| `SEEK_SECRET_KEY`, `SEEK_SECRET_KEY_FILE` | `--secret-key`, `--secret-key-file` | The key the saved login is encrypted with, at least 16 characters. Needed with a database |
 | `RUST_LOG` | | Log filter, such as `info` or `slsk_core=debug` |
 
 The overrides are written to `settings.toml`, so the web UI shows them, but the next start replaces them again.
 
 `/healthz` answers `ok` while the process runs, and `/readyz` answers `ready` once the engine has loaded its settings.
+
+## Keep chat in a database
+
+Without a database, `seekd` keeps chat in memory, like the apps: the last 1000 lines per room or private chat, gone after a restart, and you log in again after each restart unless `SEEK_USERNAME` is set. Give it a Postgres database and it keeps:
+
+- every room and private chat line, so the web UI shows the last 200 lines of each after a restart and loads older ones with "Load older messages";
+- the rooms it is in, which it joins again after a restart;
+- when it ran and when it was logged in to the Soulseek server, so conversations show "Seek was offline from … to …; messages may be missing" where it couldn't hear them;
+- the Soulseek login, when you tick "Remember on this server" on the login screen (on by default). It is saved once the login succeeds, encrypted with AES-256-GCM under a key derived from the secret key, and used at the next start. `SEEK_USERNAME` and `SEEK_PASSWORD` still win over it. Logging out from Settings forgets it, and so does logging in with the box unticked.
+
+`seekd` creates and updates its tables itself at start. It needs a secret key too, and refuses to start without one rather than store the password unencrypted:
+
+```
+ERROR seekd: a database needs a secret key to encrypt the saved login with: set SEEK_SECRET_KEY or SEEK_SECRET_KEY_FILE
+```
+
+`openssl rand -hex 32` makes a good key. Keep it with your backups: with a different key `seekd` can't read the saved login back, and you log in again to save it anew. Chat and rooms don't depend on the key.
+
+```sh
+seekd --database-url postgres://seek:seek@127.0.0.1:5432/seek --secret-key "$(openssl rand -hex 32)"
+```
+
+```
+INFO slsk_daemon: keeping chat and rooms in the database
+INFO slsk_daemon: seekd listens on http://127.0.0.1:2280
+```
+
+If the database can't be reached at start, `seekd` exits with the error, and Docker or Kubernetes start it again. Once running, a database that goes away costs only the lines written meanwhile: `seekd` logs each failed write and carries on. When the URL has no user or password, `seekd` takes them from the `PGUSER` and `PGPASSWORD` variables, as `psql` does; the same goes for `PGHOST`, `PGPORT` and `PGDATABASE`.
+
+`compose.yaml` has a `postgres` service for trying this; start it with `docker compose --profile postgres up -d` and add `SEEK_DATABASE_URL=postgres://seek:seek@postgres/seek` and a `SEEK_SECRET_KEY` to `seek.env`.
 
 ## Run the image with Docker
 
@@ -163,6 +195,65 @@ Set `http.publicUrl` if apps reach `seekd` at an address other than the first in
 To keep secrets out of the values file, create a secret with the keys `token`, `username` and `password`, and set `auth.existingSecret` to its name and `auth.existingSecretHasAccount: true`. `values.yaml` in `deploy/helm/seek/` lists every option.
 
 The chart keeps two volumes, `data` (1 GiB) and `downloads` (50 GiB), and leaves them in place when you uninstall. Shares are mounted read-only from an existing claim or a host path.
+
+### A database
+
+`database.enabled: true` points `seekd` at a Postgres database (see [Keep chat in a database](#keep-chat-in-a-database)). The chart doesn't run Postgres itself; it reads the connection from a secret, as a Postgres operator writes it.
+
+With [CloudNativePG](https://cloudnative-pg.io) installed, the chart can ask it for a cluster and use the `seek-db-app` secret the operator makes:
+
+```yaml
+database:
+  enabled: true
+  cnpg:
+    enabled: true
+    storage:
+      size: 5Gi
+```
+
+which renders:
+
+```yaml
+kind: Cluster
+metadata:
+  name: seek-db
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  instances: 1
+  storage:
+    size: 5Gi
+  bootstrap:
+    initdb:
+      database: seek
+      owner: seek
+```
+
+`seekd` restarts until the cluster accepts connections, usually a minute or two after the first install. `database.cnpg` also takes `instances`, `imageName`, `storage.storageClass`, `database` and `owner`. Uninstalling the chart leaves the cluster in place, as it does the volumes.
+
+For a database you run another way, name its secret in `database.existingSecret`:
+
+- **A secret with a URI**, as CloudNativePG and Crunchy PGO write them (key `uri`): nothing else to set. `database.uriKey` names another key.
+- **Separate keys**, as Zalando's postgres-operator writes them (only `username` and `password`): set `database.keys.user` and `database.keys.password` to those keys, and give `database.host` (the cluster's service) and `database.dbname`. A secret that also has the host, port or database name can supply them through `database.keys.host`, `database.keys.port` and `database.keys.dbname`.
+
+```yaml
+database:
+  enabled: true
+  existingSecret: seek.seek-db.credentials.postgresql.acid.zalan.do
+  keys:
+    user: username
+    password: password
+  host: seek-db
+  dbname: seek
+```
+
+The secret key lives in a secret too. Make one and name it in `appSecret.existingSecret` (with the key in `appSecret.key`, `secret-key` by default):
+
+```sh
+kubectl -n seek create secret generic seek-app --from-literal=secret-key="$(openssl rand -hex 32)"
+```
+
+Without it the chart makes `seek-app-secret` with a random key and keeps it across upgrades and uninstalls. It finds the existing one with Helm's `lookup`, which `helm template` and Argo CD don't run, so with those set `appSecret.existingSecret`, or every render makes a new key and the saved login is lost.
 
 ### Letting peers reach you
 

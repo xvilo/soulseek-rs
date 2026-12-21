@@ -37,7 +37,7 @@ An arrow means "depends on". Dependencies only point down, and `slsk-remote` sit
 | `slsk-tui` | The terminal app (ratatui, crossterm) |
 | `slsk-gui` | The desktop app (GPUI, gpui-component) |
 | `slsk-update` | Checking GitHub for a newer release and installing it for the next start |
-| `slsk-daemon` | `seekd`: the engine without a window, served over a WebSocket, with the web UI built in |
+| `slsk-daemon` | `seekd`: the engine without a window, served over a WebSocket, with the web UI built in, and its optional Postgres store |
 | `web/` (not a crate) | The web UI: React and TypeScript, built with Vite |
 
 `slsk-proto` and `slsk-shares` do no networking, and `slsk-shares` is synchronous, so the engine calls it from blocking tasks. The public API of `slsk-core` is `Client`, `Command`, `Event` and `AppState`.
@@ -75,6 +75,20 @@ The web UI (`web/`) speaks the same protocol. Its TypeScript types are generated
 Every page and selection in the web UI has a URL, so it can be linked, reloaded or opened in a new tab: `/search?q=QUERY`, `/transfers` and `/transfers/uploads` (with `?filter=active`, `queued`, `done` or `failed`), `/rooms/ROOM`, `/chat/USER`, `/browse/USER?folder=PATH`, `/users/USER` and `/settings/appearance`. `web/src/router.ts` reads and writes them with the History API, and `seekd` answers any path it doesn't serve itself with `index.html`. Opening a link does what reaching the page by hand would: a room link joins the room, a browse link asks for the shares, and a search link starts the search unless a tab already has it. Names go in the path percent-encoded, except names made only of dots, which browsers drop from paths; those use `?room=` or `?user=`. `/api`, `/oauth`, `/mcp`, `/healthz` and `/readyz` are left to `seekd`.
 
 Tests: `two_front_ends_share_one_session`, `a_wrong_token_is_refused` and `front_ends_cannot_stop_the_daemon_or_borrow_search_ids` in `crates/slsk-daemon/tests/attach.rs`.
+
+### The store
+
+A `seekd` given a database (`--database-url`) keeps chat, the rooms it is in, the saved login and when it was online in Postgres; [Hosting](hosting.md#keep-chat-in-a-database) covers running it. The code is in `crates/slsk-daemon/src/store/`, behind the `postgres` feature (on by default). `Store` (`store/postgres.rs`) holds a `sqlx` connection pool with queries checked at run time, applies the migrations in `crates/slsk-daemon/migrations/` at start, and owns one writer task. `Hub::publish` hands each event to a `Recorder` (`store/recorder.rs`), which turns chat, joins, leaves and logins into `Write`s; the hub queues them with `Store::write`, which never waits, so a slow database can't hold up the engine or the hub's lock. Reads, such as `Store::history` and `Store::restore`, query directly.
+
+At start, `slsk_daemon::start` opens the store and reads what to restore before it reads any engine event: the rooms it was in with their last 200 lines, the 50 most recent private chats, the saved login, and the times it was logged in. The hub publishes that as `Event::HistoryRestored`, which `AppState::apply` puts in front of any newer lines. On the first login after start, the hub sends `Command::JoinRoom` for the stored rooms that aren't in `auto_join_rooms`; later the engine rejoins by itself.
+
+Gaps come from the `server_links` table, one row per stretch of time logged in to the server, kept current by a heartbeat every 30 seconds. The time between two stretches is a `Gap` (`gaps_between` in `store/gaps.rs`): `DaemonDown` when `seekd` restarted in between, `ServerDisconnected` when it didn't. When a login ends a gap, the hub publishes `Event::GapRecorded`; `AppState.gaps` keeps the last 100, and the web UI draws them between the lines of a conversation.
+
+`Hello` carries `Capabilities { store }`. With it, the web UI sends `ClientMessage::Login { remember }` instead of `Command::Connect`, and `ClientMessage::LoadHistory` for older lines, which `Session` answers with `ServerMessage::History` to that front-end only. A `LoadHistory` page is the lines at or before a time, skipping the ones the front-end already has at that time, since private lines carry the server's clock in whole seconds and several can share one. The saved login is encrypted with AES-256-GCM (`store/crypto.rs`), with a key derived by HKDF-SHA256 from the secret key; other features can derive keys of their own with `Store::derive_key` and add tables with a migration of their own.
+
+Every new field has a serde default, so the protocol version stays 1: older apps ignore the new messages and fields, and a newer app reads an older `seekd`'s `Hello` as having no store.
+
+Tests: `seekd_comes_back_with_its_chat_rooms_and_login_after_a_restart`, `older_chat_pages_back_without_repeating_lines_that_share_a_time` and the others in `crates/slsk-daemon/tests/store.rs`. They need `SEEK_TEST_DATABASE_URL` pointing at a Postgres server they may create databases on, such as the `postgres` service in `compose.yaml`; without it they return early.
 
 ## Connection kinds
 
@@ -139,6 +153,7 @@ Unit tests sit next to the code they test, in `#[cfg(test)]` modules. Tests that
 | `slsk-tui` | `tests/*.rs`, `tests/snapshots/` | Screens drawn on ratatui's `TestBackend` and compared with `insta` snapshots. |
 | `slsk-gui` | `src/ui_tests.rs` | The root view driven through GPUI's `TestAppContext`. |
 | `slsk-daemon` | `tests/attach.rs` | A real `seekd` against the fake server, with apps attached over the WebSocket. |
+| `slsk-daemon` | `tests/store.rs` | The Postgres store, and a `seekd` restarting with it. Runs only with `SEEK_TEST_DATABASE_URL` set. |
 | `web/` | `src/api/reducer.test.ts` | The TypeScript reducer replays the golden fixture (`npm test`). |
 | `web/` | `src/router.test.ts` | Every URL the web UI writes reads back as the same page, including names with `/`, `#`, `%`, spaces and dots. |
 

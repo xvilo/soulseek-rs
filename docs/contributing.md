@@ -18,6 +18,13 @@ UPDATE_WEB_FIXTURE=1 cargo test -p slsk-model --test web_fixture
 cd web && npm ci && npm run typecheck && npm run lint && npm test
 ```
 
+The tests of `seekd`'s Postgres store (`crates/slsk-daemon/tests/store.rs`) return early unless `SEEK_TEST_DATABASE_URL` names a server they may create databases on. The `postgres` service in `compose.yaml` works:
+
+```sh
+docker compose --profile postgres up -d postgres
+SEEK_TEST_DATABASE_URL=postgres://seek:seek@127.0.0.1:5432/seek cargo test -p slsk-daemon --test store
+```
+
 ## Commits
 
 - Commit to `main`. Keep each commit to one change that builds and passes the checks on its own.
