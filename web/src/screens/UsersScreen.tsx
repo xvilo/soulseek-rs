@@ -92,7 +92,7 @@ function UserCard({ username }: { username: string }) {
           <>
             <dt>Upload slots</dt>
             <dd>
-              {info.upload_slots} {info.slots_free ? "(one free)" : "(all busy)"}, {info.queue_size} queued
+              {info.upload_slots}, {info.slots_free ? "some free" : "all busy"}, {info.queue_size} queued
             </dd>
             <dt>Description</dt>
             <dd>{info.description.trim() || "None"}</dd>

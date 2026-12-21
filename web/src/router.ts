@@ -3,7 +3,8 @@ import { useSyncExternalStore } from "react";
 export type TransferFilter = "all" | "active" | "queued" | "done" | "failed";
 export type SettingsTab = "general" | "appearance";
 
-export type Route =
+/** Pages drawn inside the shell, with the top bar and the deck. */
+export type ShellRoute =
   | { page: "search"; query: string | null }
   | { page: "transfers"; uploads: boolean; filter: TransferFilter }
   | { page: "rooms"; room: string | null }
@@ -12,8 +13,18 @@ export type Route =
   | { page: "users"; user: string | null }
   | { page: "settings"; tab: SettingsTab };
 
-export type Page = Route["page"];
-export type RouteOf<P extends Page> = Extract<Route, { page: P }>;
+/** Every route; a page drawn without the shell joins this union and gets
+ * its own case in `App`. */
+export type Route = ShellRoute;
+
+export type Page = ShellRoute["page"];
+export type RouteOf<P extends Page> = Extract<ShellRoute, { page: P }>;
+
+const SHELL_PAGES: Page[] = ["search", "transfers", "rooms", "chat", "browse", "users", "settings"];
+
+export function isShellRoute(route: Route): route is ShellRoute {
+  return SHELL_PAGES.includes(route.page);
+}
 
 const TRANSFER_FILTERS: TransferFilter[] = ["all", "active", "queued", "done", "failed"];
 const SETTINGS_TABS: SettingsTab[] = ["general", "appearance"];
@@ -25,7 +36,7 @@ export function isReserved(pathname: string): boolean {
   return RESERVED.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
-export function pageRoute(page: Page): Route {
+export function pageRoute(page: Page): ShellRoute {
   switch (page) {
     case "search":
       return { page, query: null };
@@ -139,7 +150,7 @@ export function formatRoute(route: Route): string {
 }
 
 const listeners = new Set<() => void>();
-const lastByPage = new Map<Page, Route>();
+const lastByPage = new Map<Page, ShellRoute>();
 let cachedLocation: string | null = null;
 let cachedRoute: Route | null = null;
 
@@ -148,7 +159,7 @@ function currentRoute(): Route | null {
   if (here !== cachedLocation) {
     cachedLocation = here;
     cachedRoute = parseRoute(location.pathname, location.search);
-    if (cachedRoute) lastByPage.set(cachedRoute.page, cachedRoute);
+    if (cachedRoute && isShellRoute(cachedRoute)) lastByPage.set(cachedRoute.page, cachedRoute);
   }
   return cachedRoute;
 }
@@ -192,6 +203,6 @@ export function useRoute(): Route | null {
 }
 
 /** Where a page was last left, so its top-bar tab returns there. */
-export function lastRoute(page: Page): Route {
+export function lastRoute(page: Page): ShellRoute {
   return lastByPage.get(page) ?? pageRoute(page);
 }

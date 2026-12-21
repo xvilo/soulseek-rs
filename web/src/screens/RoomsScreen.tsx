@@ -58,7 +58,8 @@ function RoomDirectory() {
 }
 
 /** Joins the room a link opens, once per visit; a room left while it's open
- * (here or in another app) closes it instead of joining again. */
+ * (here or in another app) closes it instead of joining again. Losing the
+ * server starts the visit over, since seekd may come back without the room. */
 function useRoomFromLink(current: string | null, joined: boolean) {
   const socket = useSocket();
   const loggedIn = useLoggedIn();
@@ -66,23 +67,25 @@ function useRoomFromLink(current: string | null, joined: boolean) {
   const present = useRef<string | null>(null);
 
   useEffect(() => {
-    if (current === null) {
+    if (current === null || !loggedIn) {
       requested.current = null;
       return;
     }
-    if (!loggedIn || requested.current === current) return;
+    if (requested.current === current) return;
     if (!socket.getSnapshot().state.rooms[current] && !socket.send({ type: "JoinRoom", data: current })) return;
     requested.current = current;
   }, [socket, loggedIn, current]);
 
   useEffect(() => {
-    if (current !== null && joined) {
+    if (!loggedIn) {
+      present.current = null;
+    } else if (current !== null && joined) {
       present.current = current;
     } else if (current !== null && present.current === current) {
       present.current = null;
       navigate({ page: "rooms", room: null }, { replace: true });
     }
-  }, [current, joined]);
+  }, [loggedIn, current, joined]);
 }
 
 export function RoomsScreen({ route }: { route: RouteOf<"rooms"> }) {

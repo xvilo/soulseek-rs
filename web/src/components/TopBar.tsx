@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { AppState } from "../api/types";
-import { lastRoute, navigate, type Page, pageRoute, type Route } from "../router";
+import { lastRoute, navigate, type Page, pageRoute, type ShellRoute } from "../router";
 import { useSeek, useSocket } from "../store";
 import { Icon, IconLink } from "./Icon";
 import { Link } from "./Link";
@@ -26,7 +26,7 @@ function count(state: AppState, section: Page): number {
 
 /** Where a tab returns to: the page as it was left, unless that would join a
  * room, browse a user or search again after it was closed. */
-function resume(state: AppState, page: Page): Route {
+function resume(state: AppState, page: Page): ShellRoute {
   const route = lastRoute(page);
   const gone =
     (route.page === "rooms" && route.room !== null && !state.rooms[route.room]) ||

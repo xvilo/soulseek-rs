@@ -6,14 +6,14 @@ import { SearchScreen } from "../screens/SearchScreen";
 import { SettingsScreen } from "../screens/SettingsScreen";
 import { TransfersScreen } from "../screens/TransfersScreen";
 import { UsersScreen } from "../screens/UsersScreen";
-import type { Route } from "../router";
+import type { ShellRoute } from "../router";
 import { AppearanceContext, useSeek, useSocket } from "../store";
 import { useAppearance } from "../theme";
 import { Deck } from "./Deck";
 import { Toasts } from "./Toasts";
 import { TopBar } from "./TopBar";
 
-export function Shell({ route, onForgetToken }: { route: Route; onForgetToken: () => void }) {
+export function Shell({ route, onForgetToken }: { route: ShellRoute; onForgetToken: () => void }) {
   const { state, link } = useSeek();
   const socket = useSocket();
   const appearance = useAppearance(socket, state.settings);
