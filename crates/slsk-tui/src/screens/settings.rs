@@ -145,7 +145,7 @@ impl Item {
             Self::NotifyMentions => "My name said in a room",
             Self::NotifyBrowses => "Someone browses my shares",
             Self::NotifyDownloads => "Downloads finish or fail",
-            Self::NotifyUploads => "Someone downloads from me",
+            Self::NotifyUploads => "Someone queues files from me",
             Self::TerminalAlert => "How to alert",
             Self::CheckForUpdates => "Check for updates at start",
         };

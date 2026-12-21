@@ -77,7 +77,7 @@ function uploadStarted(state: AppState, transfer: Transfer): Alert | null {
   if (busy) return null;
   return {
     kind: "UploadStarted",
-    title: `${transfer.username} started downloading from you`,
+    title: `${transfer.username} queued files from you`,
     body: shorten(fileName(transfer.file.path)),
     target: { type: "Transfers", data: { uploads: true } },
   };

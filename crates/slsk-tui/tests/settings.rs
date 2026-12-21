@@ -197,7 +197,7 @@ fn who_may_browse_and_how_to_alert_cycle_and_notifications_toggle() {
         saved(&mut harness).notifications.terminal,
         TerminalAlert::Desktop
     );
-    select(&mut harness, "Someone downloads from me");
+    select(&mut harness, "Someone queues files from me");
     harness.char(' ');
     assert!(saved(&mut harness).notifications.uploads);
 }

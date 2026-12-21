@@ -26,7 +26,7 @@ const NOTIFICATION_KINDS: [keyof Omit<Notifications, "terminal">, string][] = [
   ["mentions", "Someone says my username in a room"],
   ["browses", "Someone browses my shares"],
   ["downloads", "My downloads finish or fail"],
-  ["uploads", "Someone starts downloading from me"],
+  ["uploads", "Someone queues files from me"],
 ];
 
 const BROWSER_STATUS: Record<BrowserNotifications, string> = {
@@ -212,7 +212,7 @@ function Editor({ initial, current, hidden }: { initial: Settings; current: Sett
             <option value="nobody">Nobody</option>
           </select>
         </label>
-        <p className="muted">Others get an empty list. They can still find and download your files by searching.</p>
+        <p className="muted">Others get an empty list. They can still find single files by searching and download those.</p>
         <button type="button" onClick={() => socket.send({ type: "RescanShares" })}>
           Rescan now
         </button>

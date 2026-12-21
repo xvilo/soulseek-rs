@@ -582,7 +582,7 @@ fn shares(app: &mut SeekApp, _window: &mut Window, cx: &mut Context<SeekApp>) ->
             |settings, who| settings.shares.browsable_by = who,
         ))
         .child(note(
-            "Others get an empty list. They can still find and download your files by searching.",
+            "Others get an empty list. They can still find single files by searching and download those.",
             &theme,
         ));
     let scanning = group("Scanning", &theme).child(switch_row(
@@ -650,7 +650,7 @@ fn notifications(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         ))
         .child(switch_row(
             "notify-uploads",
-            "Someone starts downloading from me",
+            "Someone queues files from me",
             "Once until their downloads are done.",
             wanted.uploads,
             &theme,

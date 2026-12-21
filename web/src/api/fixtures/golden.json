@@ -60,7 +60,7 @@
           },
           "type": "Transfers"
         },
-        "title": "bob started downloading from you"
+        "title": "bob queued files from you"
       },
       "path": "/transfers/uploads"
     },

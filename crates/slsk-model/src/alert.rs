@@ -127,7 +127,7 @@ fn upload_started(state: &AppState, transfer: &Transfer) -> Option<Alert> {
     });
     (!busy).then(|| Alert {
         kind: AlertKind::UploadStarted,
-        title: format!("{} started downloading from you", transfer.username),
+        title: format!("{} queued files from you", transfer.username),
         body: shorten(transfer.file.file_name()),
         target: AlertTarget::Transfers { uploads: true },
     })
@@ -476,7 +476,7 @@ mod tests {
         assert_eq!(alert_for(&state, &upload(1)), None, "off by default");
         state.apply(&Event::SettingsChanged(Box::new(settings)));
         let alert = alert_for(&state, &upload(1)).unwrap();
-        assert_eq!(alert.title, "bob started downloading from you");
+        assert_eq!(alert.title, "bob queued files from you");
         assert_eq!(alert.target, AlertTarget::Transfers { uploads: true });
         state.apply(&upload(1));
         assert_eq!(alert_for(&state, &upload(2)), None);

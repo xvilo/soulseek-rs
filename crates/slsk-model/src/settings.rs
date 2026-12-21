@@ -300,7 +300,7 @@ pub struct Notifications {
     pub private_messages: bool,
     /// A room line that says our username.
     pub mentions: bool,
-    /// Someone starts downloading from us.
+    /// Someone queues files to download from us.
     pub uploads: bool,
     /// One of our downloads, or a folder of them, finishes or fails.
     pub downloads: bool,

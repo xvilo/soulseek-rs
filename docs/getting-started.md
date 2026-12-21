@@ -136,7 +136,7 @@ Peers can browse your shares and download from them, and Seek answers other peer
 
 In the terminal app, press F7 for Settings, select "Add a folder…" under Shares, press Enter, type the folder's path and press Enter again. `~` works for your home folder. In the desktop app, open Settings and click "Add folders…" under Shared folders to pick one or more folders.
 
-By default everyone may browse your shares. "Who may browse" under Shares (both apps) can limit that to your buddies, or to nobody. Peers left out get an empty list, as banned peers do, but can still find and download your files by searching.
+By default everyone may browse your shares. "Who may browse" under Shares (both apps) can limit that to your buddies, or to nobody. Peers left out get an empty list, as banned peers do, but can still find your files by searching and download them one at a time; downloading a whole folder needs its listing, which they don't get.
 
 Seek scans the folders straight away. When the scan finishes, the deck shows how many files you share. The terminal app shows it when the window is at least 120 columns wide. Seek scans again at every start, and keeps the last scan in `~/Library/Caches/org.soulseek-rs.Seek/shares.cache` so it can answer searches while the new scan runs. If a shared folder is on a disk that isn't plugged in, Seek warns you and leaves the folder out until it's back.
 
@@ -148,7 +148,7 @@ Seek notifies you when:
 - someone says your username in a room: the name on its own, in any case, so `bob` doesn't match `bobby`;
 - someone browses your shares, at most once a minute per peer, also when your setting kept them out;
 - one of your downloads finishes or fails, once per folder when its last file from that peer is done;
-- someone starts downloading from you, once until their downloads are done. This one is off by default, since a busy share would notify all day.
+- someone queues a file to download from you, once until their uploads are done. This one is off by default, since a busy share would notify all day.
 
 Turn each on or off under Settings → Notifications in the desktop app, or under Notifications in the terminal app's settings. Seek doesn't notify about what you're already looking at, such as a message in the conversation that's open in the window in front.
 

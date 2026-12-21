@@ -15,7 +15,7 @@ browses: boolean, private_messages: boolean,
  */
 mentions: boolean, 
 /**
- * Someone starts downloading from us.
+ * Someone queues files to download from us.
  */
 uploads: boolean, 
 /**
