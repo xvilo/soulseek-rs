@@ -12,4 +12,6 @@ pub enum DecodeError {
     Decompress(String),
     #[error("list claims {0} items, more than the message can hold")]
     ListTooLong(u32),
+    #[error("payload inflates past the {0}-byte limit")]
+    TooLarge(usize),
 }

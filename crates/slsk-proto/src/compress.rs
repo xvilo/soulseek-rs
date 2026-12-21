@@ -32,7 +32,7 @@ pub fn inflate_limited(data: &[u8], limit: usize) -> Result<Vec<u8>, DecodeError
         .read_to_end(&mut out)
         .map_err(|err| DecodeError::Decompress(err.to_string()))?;
     if out.len() > limit {
-        return Err(DecodeError::Decompress("too large".into()));
+        return Err(DecodeError::TooLarge(limit));
     }
     Ok(out)
 }

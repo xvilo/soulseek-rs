@@ -1,7 +1,10 @@
 use proptest::prelude::*;
 use slsk_proto::compress::{deflate, inflate, inflate_limited};
 use slsk_proto::error::DecodeError;
-use slsk_proto::peer::{PeerMessage, TransferReply};
+use slsk_proto::peer::{
+    MAX_FILE_LIST_FILES, MAX_FILE_LIST_FOLDERS, MAX_FILE_LIST_INFLATED_LEN, PeerMessage,
+    TransferReply,
+};
 use slsk_proto::types::{FileAttributes, FileEntry, SharedFolder, TransferDirection};
 use slsk_proto::wire::{Reader, Writer};
 use slsk_proto::{Message, Wire};
@@ -90,7 +93,7 @@ fn inflate_rejects_bomb() {
     let zeros = deflate(&vec![0u8; 2 * 1024 * 1024]);
     assert!(matches!(
         inflate_limited(&zeros, 1024 * 1024),
-        Err(DecodeError::Decompress(_))
+        Err(DecodeError::TooLarge(_))
     ));
     assert_eq!(
         inflate_limited(&zeros, 4 * 1024 * 1024).unwrap().len(),
@@ -297,7 +300,7 @@ fn oversized_search_response_is_rejected() {
     assert!(body.len() > 8 * 1024 * 1024);
     assert!(matches!(
         PeerMessage::decode(9, &deflate(&body)),
-        Err(DecodeError::Decompress(_))
+        Err(DecodeError::TooLarge(_))
     ));
 }
 
@@ -312,8 +315,8 @@ fn large_but_plausible_search_response_is_accepted() {
     assert_eq!(results.len(), 5_000);
 }
 
-const MAX_LIST_FOLDERS: usize = 100_000;
-const MAX_LIST_FILES: usize = 1_000_000;
+const MAX_LIST_FOLDERS: usize = MAX_FILE_LIST_FOLDERS as usize;
+const MAX_LIST_FILES: usize = MAX_FILE_LIST_FILES as usize;
 const MAX_SEARCH_FILES: usize = 10_000;
 
 /// Folders with no name and no files: 8 bytes each on the wire and far more
@@ -388,7 +391,7 @@ fn files_are_capped_across_all_folders_of_a_shared_list() {
         put_tiny_files(&mut w, count);
     }
     let body = w.into_bytes();
-    assert!(body.len() < 32 * 1024 * 1024);
+    assert!(body.len() < MAX_FILE_LIST_INFLATED_LEN);
     assert_too_many(PeerMessage::decode(5, &deflate(&body)));
 }
 
@@ -410,15 +413,17 @@ fn a_moderate_shared_list_still_decodes() {
 }
 
 #[test]
-fn a_shared_list_inflating_past_32_mib_is_rejected() {
+fn a_shared_list_inflating_past_the_old_32_mib_cap_is_read() {
     let mut w = Writer::new();
     w.put_u32(1);
     w.put_str(&"a".repeat(40 * 1024 * 1024));
     w.put_u32(0);
-    assert!(matches!(
-        PeerMessage::decode(5, &deflate(&w.into_bytes())),
-        Err(DecodeError::Decompress(_))
-    ));
+    let PeerMessage::SharedFileList { folders, .. } =
+        PeerMessage::decode(5, &deflate(&w.into_bytes())).unwrap()
+    else {
+        panic!("expected a shared file list");
+    };
+    assert_eq!(folders[0].path.len(), 40 * 1024 * 1024);
 }
 
 #[test]

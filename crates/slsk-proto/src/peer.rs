@@ -9,6 +9,20 @@ use crate::frame::CodeWidth;
 use crate::types::{FileEntry, SharedFolder, TransferDirection, Wire};
 use crate::wire::{Reader, Writer};
 
+const MIB: usize = 1024 * 1024;
+
+/// The largest shared file list or folder contents we read, once inflated.
+/// Nicotine+ reads share lists of up to 448 MiB compressed and inflates
+/// them without a limit; a share of a million files inflates to about
+/// 120 MiB, so this leaves room for several times that.
+pub const MAX_FILE_LIST_INFLATED_LEN: usize = 512 * MIB;
+/// The largest compressed shared file list we accept on the wire. Lists
+/// compress to between a third and a fifth of their inflated size.
+pub const MAX_FILE_LIST_MESSAGE_LEN: usize = 256 * MIB;
+/// Entries one file list may hold, its private section included.
+pub const MAX_FILE_LIST_FOLDERS: u32 = 1_000_000;
+pub const MAX_FILE_LIST_FILES: u32 = 5_000_000;
+
 mod code {
     pub const GET_SHARED_FILE_LIST: u32 = 4;
     pub const SHARED_FILE_LIST: u32 = 5;
@@ -120,15 +134,24 @@ impl PeerMessage {
         Self::max_inflated_len(code).is_some()
     }
 
+    /// Whether `code` is a shared file list, the one message whose size
+    /// grows with the sender's whole share.
+    #[must_use]
+    pub fn is_shared_file_list(code: u32) -> bool {
+        code == code::SHARED_FILE_LIST
+    }
+
     /// Decoded entries take several times their wire size in memory, so each
     /// cap is set well above what an honest peer sends but low enough that a
     /// small compressed message can't exhaust memory. Search responses arrive
-    /// unasked from any peer and get the tightest cap.
+    /// unasked from any peer and get the tightest cap; file lists are only
+    /// read from peers we asked.
     fn max_inflated_len(code: u32) -> Option<usize> {
-        const MIB: usize = 1024 * 1024;
         match code {
             code::SEARCH_RESPONSE => Some(8 * MIB),
-            code::FOLDER_CONTENTS_RESPONSE | code::SHARED_FILE_LIST => Some(32 * MIB),
+            code::FOLDER_CONTENTS_RESPONSE | code::SHARED_FILE_LIST => {
+                Some(MAX_FILE_LIST_INFLATED_LEN)
+            }
             _ => None,
         }
     }
@@ -447,8 +470,8 @@ struct EntryBudget {
 
 impl EntryBudget {
     const FILE_LIST: Self = Self {
-        folders: 100_000,
-        files: 1_000_000,
+        folders: MAX_FILE_LIST_FOLDERS,
+        files: MAX_FILE_LIST_FILES,
     };
     const SEARCH_RESPONSE: Self = Self {
         folders: 0,
