@@ -330,6 +330,8 @@ Peers connect to you on `peer.port` (2234). Seek only tells the Soulseek server 
 
 To check, find the address your cluster's traffic leaves from (`curl ifconfig.me` from a pod) and test that address and port with an open-port checker.
 
+When neither you nor a peer can reach the other, browsing them fails with "Neither of you could reach the other: check that your listening port is reachable". If `seekd` can't listen on its port at all, it tells the server it has no port, so peers don't wait on it, and the reason says why the port failed.
+
 ## Upgrading and stopping
 
 `seekd` saves the download queue when it's stopped. Docker and Kubernetes send `SIGTERM`, and `seekd` gets 30 seconds before it's killed, which is plenty. Downloads that were running are queued again after the restart, as in the apps.
