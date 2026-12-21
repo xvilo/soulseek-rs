@@ -71,7 +71,7 @@ appSecret:
   existingSecret: ""
   key: secret-key
 
-# An MCP endpoint at <publicUrl>/mcp, so AI agents can search, chat and
+# Experimental: an MCP endpoint at <publicUrl>/mcp, so AI agents can search, chat and
 # download once someone approves them on the web UI's consent screen. Needs
 # database.enabled, a public URL (http.publicUrl or an ingress host) and
 # http.web.

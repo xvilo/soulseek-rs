@@ -12,7 +12,7 @@ use slsk_config::settings::Settings;
 #[derive(Debug, Clone, Parser)]
 #[command(
     name = "seekd",
-    version,
+    version = crate::VERSION,
     about = "Runs Seek without a window and serves it over HTTP."
 )]
 pub struct Options {
@@ -104,7 +104,7 @@ pub struct Options {
     #[arg(long, env = "SEEK_SECRET_KEY_FILE", conflicts_with = "secret_key")]
     pub secret_key_file: Option<PathBuf>,
 
-    /// Serves an MCP endpoint at `/mcp`, so AI agents can search, chat and
+    /// Experimental: serves an MCP endpoint at `/mcp`, so AI agents can search, chat and
     /// download through Seek once someone approves them in the web UI.
     /// Needs a database, `--public-url` and the web UI.
     #[arg(long, env = "SEEK_MCP")]

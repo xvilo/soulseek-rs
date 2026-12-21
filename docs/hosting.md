@@ -98,7 +98,7 @@ Each flag has an environment variable; containers use the variables.
 | `SEEK_PUBLIC_URL` | `--public-url` | Where other devices reach `seekd`, such as `https://seek.example.com`, for pairing links |
 | `SEEK_DATABASE_URL`, `SEEK_DATABASE_URL_FILE` | `--database-url`, `--database-url-file` | A Postgres database for chat, rooms and the saved login, or a file holding its URL. See [Keep chat in a database](#keep-chat-in-a-database) |
 | `SEEK_SECRET_KEY`, `SEEK_SECRET_KEY_FILE` | `--secret-key`, `--secret-key-file` | The key the saved login is encrypted with, at least 16 characters. Needed with a database |
-| `SEEK_MCP` | `--mcp` | `true` serves an MCP endpoint for AI agents at `/mcp`. Needs a database, `SEEK_PUBLIC_URL` and the web UI. See [Connect AI agents](#connect-ai-agents) |
+| `SEEK_MCP` | `--mcp` | Experimental. `true` serves an MCP endpoint for AI agents at `/mcp`. Needs a database, `SEEK_PUBLIC_URL` and the web UI. See [Connect AI agents](#connect-ai-agents) |
 | `RUST_LOG` | | Log filter, such as `info` or `slsk_core=debug` |
 
 The overrides are written to `settings.toml`, so the web UI shows them, but the next start replaces them again.
@@ -136,6 +136,8 @@ If the database can't be reached at start, `seekd` exits with the error, and Doc
 `compose.yaml` has a `postgres` service for trying this; start it with `docker compose --profile postgres up -d` and add `SEEK_DATABASE_URL=postgres://seek:seek@postgres/seek` and a `SEEK_SECRET_KEY` to `seek.env`.
 
 ## Connect AI agents
+
+**Experimental.** The tools, scopes and OAuth flow may still change between releases, and it has only been tried with hand-written requests, not yet with every MCP client.
 
 `seekd --mcp` serves an [MCP](https://modelcontextprotocol.io) endpoint at `/mcp`, so an AI agent such as Claude Code can search, browse, read and send chat, and download through Seek. It is off by default and needs:
 

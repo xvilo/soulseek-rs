@@ -23,9 +23,11 @@ COPY .cargo .cargo
 COPY crates crates
 COPY --from=web /src/web/dist web/dist
 ARG TARGETPLATFORM
+ARG SEEK_VERSION
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target,id=seekd-target-${TARGETPLATFORM} \
-    cargo build --release --locked -p slsk-daemon \
+    if [ -n "$SEEK_VERSION" ]; then export SEEK_VERSION="${SEEK_VERSION#v}"; else unset SEEK_VERSION; fi \
+    && cargo build --release --locked -p slsk-daemon \
     && cp target/release/seekd /usr/local/bin/seekd
 # distroless can't create folders, so they are made here with the right owner.
 RUN mkdir -p /rootfs/data /rootfs/downloads /rootfs/shares

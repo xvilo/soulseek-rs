@@ -160,7 +160,7 @@ fn authorized(context: &RequestContext<RoleServer>) -> Option<&Authorized> {
 impl ServerHandler for SeekMcp {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("seekd", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new("seekd", crate::VERSION))
             .with_instructions(
                 "Seek is a Soulseek client. Search for files, browse what other users share, \
                  read and send chat, and download. Paths use backslashes, as other users' \

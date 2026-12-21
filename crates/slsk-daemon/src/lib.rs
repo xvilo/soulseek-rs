@@ -31,6 +31,13 @@ pub use hub::{Hub, Status};
 pub use options::Options;
 use store::{Account, Restored, Store, StoreError};
 
+/// The release this seekd was built as: the tag CI builds from, otherwise
+/// the crate version.
+pub const VERSION: &str = match option_env!("SEEK_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 /// Long enough for the engine to save the download queue and release the
 /// router port mapping. Kubernetes waits 30 s by default before it kills.
 const ENGINE_STOP_TIMEOUT: Duration = Duration::from_secs(10);
