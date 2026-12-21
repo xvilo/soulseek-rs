@@ -111,7 +111,7 @@ Without a database, `seekd` keeps chat in memory, like the apps: the last 1000 l
 - every room and private chat line, so the web UI shows the last 200 lines of each after a restart and loads older ones with "Load older messages";
 - the rooms it is in, which it joins again after a restart;
 - when it ran and when it was logged in to the Soulseek server, so conversations show "Seek was offline from … to …; messages may be missing" where it couldn't hear them;
-- the Soulseek login, when you tick "Remember on this server" on the login screen (on by default). It is saved once the login succeeds, encrypted with AES-256-GCM under a key derived from the secret key, and used at the next start. `SEEK_USERNAME` and `SEEK_PASSWORD` still win over it. Logging out from Settings forgets it, and so does logging in with the box unticked.
+- the Soulseek login, when you tick "Remember on this server" on the login screen (on by default). It is saved once the login succeeds, encrypted with AES-256-GCM under a key derived from the secret key, and used at the next start. `SEEK_USERNAME` and `SEEK_PASSWORD` still win over it. Logging out, from any app, forgets it, and so does logging in from the web UI with the box unticked.
 
 `seekd` creates and updates its tables itself at start. It needs a secret key too, and refuses to start without one rather than store the password unencrypted:
 

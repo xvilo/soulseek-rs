@@ -127,10 +127,6 @@ export class SeekSocket {
     return this.sendMessage({ type: "Login", data: { username, password, remember } });
   }
 
-  forgetAccount(): boolean {
-    return this.sendMessage({ type: "ForgetAccount" });
-  }
-
   /** Lines of a conversation at or before `before` (ms), leaving out the
    * `skip` newest of those, which the caller already has. `null` when
    * seekd couldn't be asked or didn't answer. */

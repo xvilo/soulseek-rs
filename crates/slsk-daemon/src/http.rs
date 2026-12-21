@@ -444,21 +444,24 @@ impl Session {
                 let replies = replies.clone();
                 tokio::spawn(async move {
                     let before = before.map(|millis| UNIX_EPOCH + Duration::from_millis(millis));
-                    let reply = match store.history(&target, before, skip, limit).await {
-                        Ok(history) => ServerMessage::History {
-                            target,
-                            lines: history.lines,
-                            more: history.more,
-                        },
+                    let (lines, more) = match store.history(&target, before, skip, limit).await {
+                        Ok(history) => (history.lines, history.more),
                         Err(err) => {
                             tracing::warn!("could not read older chat: {err}");
-                            ServerMessage::Event(Event::Notice {
+                            let _ = replies.send(ServerMessage::Event(Event::Notice {
                                 level: NoticeLevel::Warning,
                                 text: "Could not load older messages from the database.".into(),
-                            })
+                            }));
+                            // An answer still, so the front-end stops waiting
+                            // and can ask again.
+                            (Vec::new(), true)
                         }
                     };
-                    let _ = replies.send(reply);
+                    let _ = replies.send(ServerMessage::History {
+                        target,
+                        lines,
+                        more,
+                    });
                 });
                 None
             }
@@ -494,6 +497,8 @@ impl Session {
             Command::GetUserInfo(username) => {
                 self.user_infos.insert(username.clone());
             }
+            // Logging out means not logging in again after a restart either.
+            Command::Disconnect => self.hub.forget_account(),
             _ => {}
         }
         self.hub.send(command);

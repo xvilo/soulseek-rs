@@ -256,10 +256,7 @@ export function SettingsScreen({ route, onForgetToken }: { route: RouteOf<"setti
         </span>
         <button
           title={capabilities.store ? "Also forgets the login seekd saved" : undefined}
-          onClick={() => {
-            if (capabilities.store) socket.forgetAccount();
-            socket.send({ type: "Disconnect" });
-          }}
+          onClick={() => socket.send({ type: "Disconnect" })}
         >
           Log out of Soulseek
         </button>

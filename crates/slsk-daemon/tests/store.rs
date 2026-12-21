@@ -423,6 +423,25 @@ async fn seekd_comes_back_with_its_chat_rooms_and_login_after_a_restart() {
     assert_eq!(texts(&history.0), ["anyone here?"]);
     assert!(!history.1);
 
+    send(
+        &mut socket,
+        &ClientMessage::Command(slsk_core::api::Command::Disconnect),
+    )
+    .await;
+    expect_event(&mut socket, |event| {
+        matches!(
+            event,
+            Event::Connection(ConnectionState::Disconnected { .. })
+        )
+    })
+    .await;
+    daemon.hub().store().unwrap().flush().await;
+    let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM account")
+        .fetch_one(daemon.hub().store().unwrap().pool())
+        .await
+        .unwrap();
+    assert_eq!(saved, 0, "logging out forgets the saved login");
+
     drop(socket);
     daemon.stop().await;
     database.remove().await;
