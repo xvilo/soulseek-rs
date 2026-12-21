@@ -34,6 +34,11 @@ pub struct Room {
     #[cfg_attr(feature = "ts", ts(as = "Vec<ChatLine>"))]
     pub messages: VecDeque<ChatLine>,
     pub unread: u32,
+    /// The server confirmed the join and we haven't been offline since. A
+    /// room restored from the database, or kept while offline, shows its
+    /// chat but isn't joined until the server says so again.
+    #[serde(default)]
+    pub joined: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -287,6 +292,7 @@ impl AppState {
                 ) {
                     for room in self.rooms.values_mut() {
                         room.members.clear();
+                        room.joined = false;
                     }
                 }
                 self.connection = connection.clone();
@@ -350,11 +356,9 @@ impl AppState {
             }
             Event::RoomList(rooms) => self.room_list.clone_from(rooms),
             Event::RoomJoined { room, members } => {
-                self.rooms
-                    .entry(room.clone())
-                    .or_default()
-                    .members
-                    .clone_from(members);
+                let room = self.rooms.entry(room.clone()).or_default();
+                room.members.clone_from(members);
+                room.joined = true;
             }
             Event::RoomLeft(room) => {
                 self.rooms.remove(room);
@@ -538,6 +542,7 @@ mod tests {
         let room = &state.rooms["nicotine"];
         assert_eq!(room.members.len(), 1);
         assert_eq!(room.messages.len(), 1);
+        assert!(room.joined);
         state.apply(&Event::RoomLeft("nicotine".into()));
         assert_eq!(state.rooms.len(), 0, "{:?}", state.rooms);
     }
@@ -611,6 +616,7 @@ mod tests {
         }));
         let room = &state.rooms["nicotine"];
         assert!(room.members.is_empty(), "{:?}", room.members);
+        assert!(!room.joined, "offline we are in no room");
         assert_eq!(room.messages.len(), 1);
     }
 
@@ -749,6 +755,10 @@ mod tests {
         );
         assert_eq!(jazz.unread, 1);
         assert!(state.rooms.contains_key("quiet"), "a room it was in");
+        assert!(
+            !state.rooms["quiet"].joined && !jazz.joined,
+            "restored rooms aren't joined until the server says so"
+        );
         assert_eq!(state.private_chats["erin"].unread, 0);
         assert_eq!(state.gaps, [gap(5, 10), gap(20, 30)]);
     }

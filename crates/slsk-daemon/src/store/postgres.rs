@@ -12,7 +12,7 @@ use slsk_core::remote::ChatTarget;
 use slsk_core::state::MAX_GAPS;
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use super::{
     Account, Cipher, History, LinkEnd, LinkPeriod, MAX_HISTORY_PAGE, RESTORE_LINES,
@@ -28,6 +28,11 @@ const HEARTBEAT: Duration = Duration::from_secs(30);
 const WRITE_BACKLOG: usize = 10_000;
 /// How long getting a connection may take, at start and for each query.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Waits between tries of a login change the database refused.
+const ACCOUNT_RETRY_FIRST: Duration = Duration::from_secs(1);
+const ACCOUNT_RETRY_MAX: Duration = Duration::from_secs(60);
+/// How long stopping waits for a login change to reach the database.
+const ACCOUNT_CLOSE_WAIT: Duration = Duration::from_secs(10);
 const ACCOUNT_PURPOSE: &str = "account";
 
 /// A handle on the database. Clones share one connection pool and one
@@ -43,6 +48,22 @@ struct Inner {
     account_cipher: Cipher,
     run: i64,
     jobs: mpsc::Sender<Job>,
+    accounts: watch::Sender<AccountJob>,
+    accounts_done: watch::Receiver<u64>,
+}
+
+/// The latest change to the saved login. Only the latest matters, so a
+/// newer one replaces one still waiting, and none is ever dropped.
+#[derive(Clone, Default)]
+struct AccountJob {
+    generation: u64,
+    change: Option<AccountChange>,
+}
+
+#[derive(Clone)]
+enum AccountChange {
+    Save(Account),
+    Forget,
 }
 
 enum Job {
@@ -74,14 +95,15 @@ impl Store {
         .await?;
         let account_cipher = Cipher::new(secret.as_bytes(), ACCOUNT_PURPOSE);
         let (jobs, receiver) = mpsc::channel(WRITE_BACKLOG);
-        tokio::spawn(
-            Writer {
-                pool: pool.clone(),
-                account_cipher: account_cipher.clone(),
-                run,
-            }
-            .run(receiver),
-        );
+        let (accounts, account_jobs) = watch::channel(AccountJob::default());
+        let (account_written, accounts_done) = watch::channel(0);
+        let writer = Writer {
+            pool: pool.clone(),
+            account_cipher: account_cipher.clone(),
+            run,
+        };
+        tokio::spawn(writer.clone().run(receiver));
+        tokio::spawn(writer.run_accounts(account_jobs, account_written));
         Ok(Self {
             inner: Arc::new(Inner {
                 pool,
@@ -89,6 +111,8 @@ impl Store {
                 account_cipher,
                 run,
                 jobs,
+                accounts,
+                accounts_done,
             }),
         })
     }
@@ -119,8 +143,21 @@ impl Store {
     }
 
     /// Queues a write. Never waits: when the database has fallen too far
-    /// behind, the write is dropped with a warning.
+    /// behind, a chat line or room change is dropped with a warning. Login
+    /// changes are never dropped: they are tried again until they land.
     pub fn write(&self, write: Write) {
+        let change = match write {
+            Write::SaveAccount(account) => AccountChange::Save(account),
+            Write::ForgetAccount => AccountChange::Forget,
+            write => return self.queue(write),
+        };
+        self.inner.accounts.send_modify(|job| {
+            job.generation += 1;
+            job.change = Some(change);
+        });
+    }
+
+    fn queue(&self, write: Write) {
         match self.inner.jobs.try_send(Job::Write(write)) {
             Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => {}
             Err(mpsc::error::TrySendError::Full(_)) => {
@@ -131,21 +168,35 @@ impl Store {
         }
     }
 
-    /// Waits until every write queued before it was tried.
+    /// Waits until every write queued before it was tried, and the latest
+    /// login change landed.
     pub async fn flush(&self) {
         let (done, wait) = oneshot::channel();
         if self.inner.jobs.send(Job::Flush(done)).await.is_ok() {
             let _ = wait.await;
         }
+        self.account_written().await;
     }
 
     /// Finishes the queued writes and notes that `seekd` stopped. Writes
     /// after this are dropped.
     pub async fn close(&self) {
+        if tokio::time::timeout(ACCOUNT_CLOSE_WAIT, self.account_written())
+            .await
+            .is_err()
+        {
+            tracing::warn!("stopping before the database took the change to the saved login");
+        }
         let (done, wait) = oneshot::channel();
         if self.inner.jobs.send(Job::Close(done)).await.is_ok() {
             let _ = wait.await;
         }
+    }
+
+    async fn account_written(&self) {
+        let latest = self.inner.accounts.borrow().generation;
+        let mut done = self.inner.accounts_done.clone();
+        let _ = done.wait_for(|written| *written >= latest).await;
     }
 
     /// What to start from: rooms, recent private chats, offline times and
@@ -212,6 +263,7 @@ impl Store {
         .fetch_all(self.pool())
         .await?;
         let more = rows.len() > limit as usize;
+        let next_older = rows.get(limit as usize).map(|row| row.2.into());
         let mut lines: Vec<ChatLine> = rows
             .into_iter()
             .take(limit as usize)
@@ -223,7 +275,11 @@ impl Store {
             })
             .collect();
         lines.reverse();
-        Ok(History { lines, more })
+        Ok(History {
+            lines,
+            more,
+            next_older,
+        })
     }
 
     /// The rooms `seekd` is in, or was in when it stopped.
@@ -302,6 +358,7 @@ fn target_columns(target: &ChatTarget) -> (&'static str, &str) {
     }
 }
 
+#[derive(Clone)]
 struct Writer {
     pool: PgPool,
     account_cipher: Cipher,
@@ -340,6 +397,65 @@ impl Writer {
                 }
             }
         }
+    }
+
+    async fn run_accounts(
+        self,
+        mut jobs: watch::Receiver<AccountJob>,
+        written: watch::Sender<u64>,
+    ) {
+        while jobs.changed().await.is_ok() {
+            let mut delay = ACCOUNT_RETRY_FIRST;
+            loop {
+                let job = jobs.borrow_and_update().clone();
+                let Some(change) = job.change else {
+                    break;
+                };
+                match self.change_account(change).await {
+                    Ok(()) => {
+                        written.send_replace(job.generation);
+                        break;
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            "could not change the saved login in the database, trying again in {}s: {err}",
+                            delay.as_secs()
+                        );
+                        tokio::select! {
+                            () = tokio::time::sleep(delay) => {}
+                            changed = jobs.changed() => if changed.is_err() {
+                                return;
+                            },
+                        }
+                        delay = (delay * 2).min(ACCOUNT_RETRY_MAX);
+                    }
+                }
+            }
+        }
+    }
+
+    async fn change_account(&self, change: AccountChange) -> Result<(), sqlx::Error> {
+        match change {
+            AccountChange::Save(account) => {
+                let plaintext = format!("{}\0{}", account.username, account.password);
+                let (nonce, ciphertext) = self.account_cipher.encrypt(plaintext.as_bytes());
+                sqlx::query(
+                    "INSERT INTO account (id, nonce, ciphertext, updated_at) VALUES (1, $1, $2, now())
+                     ON CONFLICT (id) DO UPDATE
+                     SET nonce = excluded.nonce, ciphertext = excluded.ciphertext, updated_at = now()",
+                )
+                .bind(&nonce[..])
+                .bind(ciphertext)
+                .execute(&self.pool)
+                .await?;
+            }
+            AccountChange::Forget => {
+                sqlx::query("DELETE FROM account")
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+        Ok(())
     }
 
     async fn write(&self, write: Write) -> Result<(), sqlx::Error> {
@@ -382,23 +498,9 @@ impl Writer {
             }
             Write::LinkDown(at) => self.link_down(at).await?,
             Write::SaveAccount(account) => {
-                let plaintext = format!("{}\0{}", account.username, account.password);
-                let (nonce, ciphertext) = self.account_cipher.encrypt(plaintext.as_bytes());
-                sqlx::query(
-                    "INSERT INTO account (id, nonce, ciphertext, updated_at) VALUES (1, $1, $2, now())
-                     ON CONFLICT (id) DO UPDATE
-                     SET nonce = excluded.nonce, ciphertext = excluded.ciphertext, updated_at = now()",
-                )
-                .bind(&nonce[..])
-                .bind(ciphertext)
-                .execute(&self.pool)
-                .await?;
+                self.change_account(AccountChange::Save(account)).await?;
             }
-            Write::ForgetAccount => {
-                sqlx::query("DELETE FROM account")
-                    .execute(&self.pool)
-                    .await?;
-            }
+            Write::ForgetAccount => self.change_account(AccountChange::Forget).await?,
         }
         Ok(())
     }

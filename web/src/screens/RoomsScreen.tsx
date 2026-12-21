@@ -108,7 +108,7 @@ export function RoomsScreen({ route }: { route: RouteOf<"rooms"> }) {
         </Link>
         {joined.map((name) => (
           <Link key={name} className={`side-item${current === name ? " active" : ""}`} to={{ page: "rooms", room: name }}>
-            <span className="grow">#{name}</span>
+            <span className={`grow${state.rooms[name]?.joined === false ? " muted" : ""}`}>#{name}</span>
             {(state.rooms[name]?.unread ?? 0) > 0 && <span className="badge">{state.rooms[name]?.unread}</span>}
           </Link>
         ))}
@@ -137,6 +137,7 @@ export function RoomsScreen({ route }: { route: RouteOf<"rooms"> }) {
               messages={room.messages}
               placeholder={`Message #${current}`}
               onSend={(text) => socket.send({ type: "SayInRoom", data: { room: current, text } })}
+              readOnly={room.joined === false ? `Rejoining #${current}…` : undefined}
             />
             <ul className="members list scroll">
               {[...room.members]

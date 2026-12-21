@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatLine, ChatTarget } from "../api/types";
-import { gapText, withGaps } from "../chat";
+import { carryEvicted, gapText, withGaps } from "../chat";
 import { formatDateTime, formatTime } from "../format";
 import { useAppearanceColors, useSeek, useSocket } from "../store";
 import { nameColor } from "../theme";
@@ -12,6 +12,8 @@ interface Older {
   key: string;
   lines: ChatLine[];
   more: boolean;
+  /** The state's lines these lead up to. */
+  seen: ChatLine[];
 }
 
 export function Conversation({
@@ -19,11 +21,14 @@ export function Conversation({
   messages,
   placeholder,
   onSend,
+  readOnly,
 }: {
   target: ChatTarget;
   messages: ChatLine[];
   placeholder: string;
   onSend: (text: string) => void;
+  /** Why nothing can be sent yet, shown in place of the composer. */
+  readOnly?: string;
 }) {
   const [text, setText] = useState("");
   const colors = useAppearanceColors();
@@ -32,7 +37,11 @@ export function Conversation({
   const key = JSON.stringify(target);
   const [loaded, setLoaded] = useState<Older | null>(null);
   const [loading, setLoading] = useState(false);
-  const older = loaded?.key === key ? loaded : { key, lines: [], more: true };
+  if (loaded && loaded.key === key && loaded.seen !== messages) {
+    const carried = carryEvicted(loaded.lines, loaded.seen, messages);
+    setLoaded(carried ? { ...loaded, lines: carried, seen: messages } : null);
+  }
+  const older = loaded?.key === key ? loaded : { key, lines: [], more: true, seen: messages };
   const lines = [...older.lines, ...messages];
   const end = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -55,11 +64,16 @@ export function Conversation({
     const before = lines[0]?.time ?? null;
     const skip = before === null ? 0 : lines.filter((line) => line.time === before).length;
     setLoading(true);
+    const asked = messages;
     const page = await socket.loadHistory(target, before, skip, PAGE);
     setLoading(false);
     if (!page) return;
     heightBeforeLoad.current = list.current?.scrollHeight ?? null;
-    setLoaded({ key, lines: [...page.lines, ...older.lines], more: page.more });
+    setLoaded((current) =>
+      current?.key === key
+        ? { ...current, lines: [...page.lines, ...current.lines], more: page.more }
+        : { key, lines: page.lines, more: page.more, seen: asked },
+    );
   };
 
   return (
@@ -88,20 +102,24 @@ export function Conversation({
         )}
         <div ref={end} />
       </div>
-      <form
-        className="composer"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!text.trim()) return;
-          onSend(text);
-          setText("");
-        }}
-      >
-        <input className="grow" placeholder={placeholder} value={text} onChange={(event) => setText(event.target.value)} />
-        <button className="primary" type="submit" disabled={!text.trim()}>
-          Send
-        </button>
-      </form>
+      {readOnly ? (
+        <p className="composer muted">{readOnly}</p>
+      ) : (
+        <form
+          className="composer"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!text.trim()) return;
+            onSend(text);
+            setText("");
+          }}
+        >
+          <input className="grow" placeholder={placeholder} value={text} onChange={(event) => setText(event.target.value)} />
+          <button className="primary" type="submit" disabled={!text.trim()}>
+            Send
+          </button>
+        </form>
+      )}
     </div>
   );
 }

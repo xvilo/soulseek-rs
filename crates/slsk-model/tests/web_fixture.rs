@@ -295,6 +295,10 @@ fn steps() -> Vec<Step> {
             GapReason::ServerDisconnected,
         ))),
         event(Event::GapRecorded(gap(60, 70, GapReason::DaemonDown))),
+        event(Event::RoomJoined {
+            room: "quiet".into(),
+            members: vec![member("carol")],
+        }),
     ]
 }
 

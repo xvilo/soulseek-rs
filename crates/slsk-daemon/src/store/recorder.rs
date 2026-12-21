@@ -36,6 +36,8 @@ pub struct Recorder {
     rejoin: Option<Vec<String>>,
     /// Saved once a login with this account succeeds.
     pending_account: Option<Account>,
+    /// Who the saved login is for, as far as the writes sent so far go.
+    saved_username: Option<String>,
 }
 
 impl Recorder {
@@ -46,6 +48,10 @@ impl Recorder {
             last_link: restored.last_link,
             rejoin: Some(restored.rooms.keys().cloned().collect()),
             pending_account: None,
+            saved_username: restored
+                .account
+                .as_ref()
+                .map(|account| account.username.clone()),
         }
     }
 
@@ -55,6 +61,26 @@ impl Recorder {
 
     pub fn forget(&mut self) {
         self.pending_account = None;
+        self.saved_username = None;
+    }
+
+    /// Whether the saved login has to go because a front-end is logging in
+    /// as someone else; a restart would otherwise log in as the old user.
+    /// A login waiting to be saved stays.
+    pub fn connecting_as(&mut self, username: &str) -> bool {
+        let other = self
+            .saved_username
+            .as_ref()
+            .is_some_and(|saved| saved != username);
+        if other {
+            self.saved_username = None;
+        }
+        other
+    }
+
+    #[must_use]
+    pub fn saved_username(&self) -> Option<&str> {
+        self.saved_username.as_deref()
     }
 
     pub fn observe(&mut self, event: &Event, now: SystemTime) -> Observed {
@@ -73,6 +99,7 @@ impl Recorder {
                 if let Some(account) = self.pending_account.take()
                     && account.username == *username
                 {
+                    self.saved_username = Some(account.username.clone());
                     observed.writes.push(Write::SaveAccount(account));
                 }
             }
@@ -208,6 +235,32 @@ mod tests {
         recorder.remember(account("other's"));
         let writes = recorder.observe(&logged_in("someone else"), at(4)).writes;
         assert!(writes.is_empty(), "{writes:?}");
+    }
+
+    #[test]
+    fn logging_in_as_someone_else_forgets_the_saved_login_but_not_one_to_save() {
+        let mut recorder = Recorder::new(&Restored {
+            account: Some(account("pw")),
+            ..Restored::default()
+        });
+        assert_eq!(recorder.saved_username(), Some("me"));
+        assert!(!recorder.connecting_as("me"), "the same user keeps it");
+        assert_eq!(recorder.saved_username(), Some("me"));
+
+        let new = Account {
+            username: "new".into(),
+            password: "pw".into(),
+        };
+        recorder.remember(new.clone());
+        assert!(recorder.connecting_as("new"));
+        assert_eq!(recorder.saved_username(), None);
+        assert!(!recorder.connecting_as("new"), "nothing is left to forget");
+        let writes = recorder.observe(&logged_in("new"), at(1)).writes;
+        assert!(writes.contains(&Write::SaveAccount(new)), "{writes:?}");
+        assert_eq!(recorder.saved_username(), Some("new"));
+
+        recorder.forget();
+        assert_eq!(recorder.saved_username(), None);
     }
 
     #[test]

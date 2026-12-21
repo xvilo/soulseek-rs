@@ -139,6 +139,37 @@ async fn rooms_and_the_login_outlast_a_restart_but_not_a_new_secret_key() {
 }
 
 #[tokio::test]
+async fn login_changes_land_even_when_chat_fills_the_write_queue() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let store = database.open(SECRET).await;
+    let account = Account {
+        username: "me".into(),
+        password: "hunter2".into(),
+    };
+    for (change, expected) in [
+        (Write::SaveAccount(account.clone()), Some(account)),
+        (Write::ForgetAccount, None),
+    ] {
+        // Nothing awaits in between, so the writer can't drain the queue
+        // and the lines past its 10,000 are dropped.
+        for secs in 0..10_100 {
+            store.write(Write::Line {
+                target: ChatTarget::Room("busy".into()),
+                line: line("spam", secs),
+            });
+        }
+        store.write(change);
+        store.flush().await;
+        assert_eq!(store.account().await, expected);
+    }
+
+    store.close().await;
+    database.remove().await;
+}
+
+#[tokio::test]
 async fn a_restart_counts_as_one_gap_from_the_last_login() {
     let Some(database) = TestDatabase::create().await else {
         return;
@@ -383,6 +414,64 @@ async fn seekd_comes_back_with_its_chat_rooms_and_login_after_a_restart() {
         .await
         .unwrap();
     assert_eq!(saved, 0, "logging out forgets the saved login");
+
+    drop(socket);
+    daemon.stop().await;
+    database.remove().await;
+}
+
+#[tokio::test]
+async fn logging_in_as_someone_else_from_any_app_forgets_the_saved_login() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let store = database.open(SECRET).await;
+    store.write(Write::SaveAccount(Account {
+        username: "me".into(),
+        password: "pw".into(),
+    }));
+    store.close().await;
+    let mut server = FakeServer::start().await;
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::under(root.path());
+    paths.ensure_dirs().unwrap();
+    let mut settings = Settings::default_for(&paths);
+    settings.network.server_host = "127.0.0.1".into();
+    settings.network.server_port = server.port;
+    settings.network.listen_port = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    settings.save(&paths).unwrap();
+
+    let daemon = start_daemon(root.path(), &database).await;
+    assert_eq!(server.accept_login("welcome").await, "me");
+    let store = daemon.hub().store().unwrap().clone();
+    let saved = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM account")
+            .fetch_one(store.pool())
+            .await
+            .unwrap()
+    };
+    assert_eq!(saved().await, 1);
+    let mut socket = attach(&daemon).await;
+    next_message(&mut socket).await;
+    send(
+        &mut socket,
+        &ClientMessage::Command(slsk_core::api::Command::Connect {
+            username: "someone else".into(),
+            password: "theirs".into(),
+        }),
+    )
+    .await;
+    timeout(TIMEOUT, async {
+        while saved().await != 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a restart would log in as the old user");
 
     drop(socket);
     daemon.stop().await;

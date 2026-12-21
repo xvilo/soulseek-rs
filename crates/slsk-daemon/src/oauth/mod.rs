@@ -24,13 +24,18 @@ const REQUEST_SECONDS: i64 = 600;
 pub const ACCESS_TOKEN_SECONDS: i64 = 3600;
 const REFRESH_TOKEN_SECONDS: i64 = 30 * 24 * 3600;
 /// Registered apps nobody approved yet. Registering needs no login, so this
-/// keeps strangers from filling the database.
+/// keeps strangers from filling the database; past it the oldest go, so
+/// they can't keep anyone else from registering either.
 const MAX_UNAPPROVED_CLIENTS: i64 = 100;
+/// Requests waiting on the consent screen, per app and in all. Asking needs
+/// no login either; past these the oldest go.
+const MAX_REQUESTS_PER_CLIENT: i64 = 10;
+const MAX_REQUESTS: i64 = 1000;
 /// An app nobody approved within this long is removed.
 const UNAPPROVED_CLIENT_HOURS: i64 = 24;
 const MAX_REDIRECT_URIS: usize = 10;
 pub const MAX_CLIENT_NAME: usize = 100;
-const MAX_STATE: usize = 1000;
+const MAX_STATE: usize = 512;
 
 /// Where this seekd is reached; the issuer and the MCP resource derive from
 /// it.
@@ -131,10 +136,11 @@ pub struct AuthorizeParams {
 pub enum Authorize {
     /// To the consent screen for this request.
     Consent(String),
-    /// Back to the app with an error, once its redirect URI is known good.
+    /// Back to the app with an error, once its redirect URI is known good
+    /// and someone approved the app before.
     Redirect(String),
-    /// Nowhere: the app or its redirect URI is unknown, so the browser sees
-    /// the error itself.
+    /// Nowhere: the app or its redirect URI is unknown, or the app was never
+    /// approved, so the browser sees the error itself.
     Refuse(String),
 }
 
@@ -227,16 +233,23 @@ impl OAuth {
         .bind(i32::try_from(UNAPPROVED_CLIENT_HOURS).unwrap_or(i32::MAX))
         .execute(&self.pool)
         .await?;
-        let unapproved: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM oauth_clients WHERE NOT approved")
-                .fetch_one(&self.pool)
-                .await?;
-        if unapproved >= MAX_UNAPPROVED_CLIENTS {
-            return Err(OAuthError::refused(
-                "temporarily_unavailable",
-                "too many apps are waiting to be approved; try again later",
-            ));
-        }
+        // Makes room for this one, removing first the apps no browser is
+        // in the middle of approving.
+        sqlx::query(
+            "DELETE FROM oauth_clients WHERE id IN (
+                SELECT c.id FROM oauth_clients c WHERE NOT c.approved
+                ORDER BY
+                    (EXISTS (SELECT 1 FROM oauth_requests r
+                             WHERE r.client_id = c.id AND r.expires_at > now())
+                     OR EXISTS (SELECT 1 FROM oauth_codes o
+                                WHERE o.client_id = c.id AND o.expires_at > now())) DESC,
+                    c.created_at DESC
+                OFFSET $1
+            )",
+        )
+        .bind(MAX_UNAPPROVED_CLIENTS - 1)
+        .execute(&self.pool)
+        .await?;
         let id = rules::random_secret();
         sqlx::query("INSERT INTO oauth_clients (id, name, redirect_uris) VALUES ($1, $2, $3)")
             .bind(&id)
@@ -252,12 +265,12 @@ impl OAuth {
         let Some(client_id) = params.client_id.as_deref() else {
             return Ok(Authorize::Refuse("client_id is missing".into()));
         };
-        let registered: Option<Vec<String>> =
-            sqlx::query_scalar("SELECT redirect_uris FROM oauth_clients WHERE id = $1")
+        let registered: Option<(Vec<String>, bool)> =
+            sqlx::query_as("SELECT redirect_uris, approved FROM oauth_clients WHERE id = $1")
                 .bind(client_id)
                 .fetch_optional(&self.pool)
                 .await?;
-        let Some(registered) = registered else {
+        let Some((registered, approved)) = registered else {
             return Ok(Authorize::Refuse(
                 "this app isn't registered with this seekd; it may have been removed after a day without approval, so connect it again".into(),
             ));
@@ -278,13 +291,20 @@ impl OAuth {
             (None, [only]) => only.clone(),
             (None, _) => return Ok(Authorize::Refuse("redirect_uri is missing".into())),
         };
+        // Anyone can register any redirect URI, so errors go back to an app
+        // only once someone approved it; otherwise this would send browsers
+        // anywhere with seekd's address in the link.
         let fail = |code: &str, description: &str| {
-            Ok(Authorize::Redirect(self.error_redirect(
-                &redirect_uri,
-                code,
-                Some(description),
-                params.state.as_deref(),
-            )))
+            Ok(if approved {
+                Authorize::Redirect(self.error_redirect(
+                    &redirect_uri,
+                    code,
+                    Some(description),
+                    params.state.as_deref(),
+                ))
+            } else {
+                Authorize::Refuse(format!("{code}: {description}"))
+            })
         };
         if params.response_type.as_deref() != Some("code") {
             return fail("unsupported_response_type", "only response_type=code");
@@ -318,6 +338,24 @@ impl OAuth {
         sqlx::query("DELETE FROM oauth_requests WHERE expires_at < now()")
             .execute(&self.pool)
             .await?;
+        sqlx::query(
+            "DELETE FROM oauth_requests WHERE id IN (
+                SELECT id FROM oauth_requests WHERE client_id = $1
+                ORDER BY expires_at DESC OFFSET $2
+            )",
+        )
+        .bind(client_id)
+        .bind(MAX_REQUESTS_PER_CLIENT - 1)
+        .execute(&self.pool)
+        .await?;
+        sqlx::query(
+            "DELETE FROM oauth_requests WHERE id IN (
+                SELECT id FROM oauth_requests ORDER BY expires_at DESC OFFSET $1
+            )",
+        )
+        .bind(MAX_REQUESTS - 1)
+        .execute(&self.pool)
+        .await?;
         let id = rules::random_secret();
         sqlx::query(
             "INSERT INTO oauth_requests

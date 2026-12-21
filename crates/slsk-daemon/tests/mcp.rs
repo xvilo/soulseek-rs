@@ -207,6 +207,16 @@ async fn register(seekd: &Seekd) -> String {
 /// request's id. The redirect URI differs from the registered one in its
 /// port, which loopback redirects may.
 async fn authorize(seekd: &Seekd, client_id: &str, scope: &str) -> String {
+    let answer = ask(seekd, client_id, scope, "the-state").await;
+    assert_eq!(answer.status, 303, "{}", answer.body);
+    let location = answer.header("location");
+    location
+        .strip_prefix("/oauth/consent?request=")
+        .unwrap_or_else(|| panic!("not the consent screen: {location}"))
+        .to_owned()
+}
+
+async fn ask(seekd: &Seekd, client_id: &str, scope: &str, state: &str) -> Answer {
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(VERIFIER.as_bytes()));
     let resource = format!("{}/mcp", seekd.public);
     let path = format!(
@@ -216,19 +226,13 @@ async fn authorize(seekd: &Seekd, client_id: &str, scope: &str) -> String {
             ("client_id", client_id),
             ("redirect_uri", "http://127.0.0.1:4321/callback"),
             ("scope", scope),
-            ("state", "the-state"),
+            ("state", state),
             ("code_challenge", &challenge),
             ("code_challenge_method", "S256"),
             ("resource", &resource),
         ])
     );
-    let answer = request(seekd.addr, "GET", &path, &[], "").await;
-    assert_eq!(answer.status, 303, "{}", answer.body);
-    let location = answer.header("location");
-    location
-        .strip_prefix("/oauth/consent?request=")
-        .unwrap_or_else(|| panic!("not the consent screen: {location}"))
-        .to_owned()
+    request(seekd.addr, "GET", &path, &[], "").await
 }
 
 async fn approve(seekd: &Seekd, request_id: &str, scopes: &[&str]) -> Answer {
@@ -676,7 +680,7 @@ async fn an_approved_app_uses_the_tools_its_scopes_allow_until_it_is_revoked() {
 }
 
 #[tokio::test]
-async fn authorize_refuses_unknown_apps_without_redirecting_and_errors_go_back_to_known_ones() {
+async fn authorize_redirects_errors_only_to_apps_approved_before() {
     let Some(database) = TestDatabase::create().await else {
         return;
     };
@@ -713,23 +717,36 @@ async fn authorize_refuses_unknown_apps_without_redirecting_and_errors_go_back_t
     assert_eq!(wrong_redirect.status, 400);
     assert_eq!(wrong_redirect.header("location"), "");
 
-    let without_pkce = request(
-        seekd.addr,
-        "GET",
-        &format!(
-            "/oauth/authorize?{}",
-            form(&[
-                ("response_type", "code"),
-                ("client_id", &client_id),
-                ("state", "s"),
-            ])
-        ),
-        &[],
+    let without_pkce = |client_id: String| async move {
+        request(
+            seekd.addr,
+            "GET",
+            &format!(
+                "/oauth/authorize?{}",
+                form(&[
+                    ("response_type", "code"),
+                    ("client_id", &client_id),
+                    ("state", "s"),
+                ])
+            ),
+            &[],
+            "",
+        )
+        .await
+    };
+    let unapproved = without_pkce(client_id.clone()).await;
+    assert_eq!(unapproved.status, 400, "{}", unapproved.body);
+    assert_eq!(
+        unapproved.header("location"),
         "",
-    )
-    .await;
-    assert_eq!(without_pkce.status, 303);
-    let params = query(without_pkce.header("location"));
+        "an app nobody approved can't send browsers to its address"
+    );
+    assert!(unapproved.body.contains("PKCE"), "{}", unapproved.body);
+
+    let (approved_id, _) = connect(&seekd, "read", &["read"]).await;
+    let approved = without_pkce(approved_id).await;
+    assert_eq!(approved.status, 303);
+    let params = query(approved.header("location"));
     assert_eq!(params["error"], "invalid_request");
     assert_eq!(params["state"], "s");
 
@@ -765,6 +782,70 @@ async fn authorize_refuses_unknown_apps_without_redirecting_and_errors_go_back_t
         .status,
         404
     );
+
+    seekd.running.stop().await;
+    database.remove().await;
+}
+
+#[tokio::test]
+async fn strangers_registering_and_asking_push_out_the_oldest_instead_of_blocking_anyone() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let seekd = start(root.path(), &database).await;
+    let pool = seekd.running.hub().store().unwrap().pool().clone();
+    let count = |sql: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(sql)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+
+    let (approved, _) = connect(&seekd, "read", &["read"]).await;
+    let waiting = register(&seekd).await;
+    let waiting_request = authorize(&seekd, &waiting, "read").await;
+    let oldest = register(&seekd).await;
+    for _ in 0..110 {
+        register(&seekd).await;
+    }
+    assert_eq!(
+        count("SELECT count(*) FROM oauth_clients WHERE NOT approved").await,
+        100
+    );
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM oauth_clients")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(ids.contains(&approved), "approved apps stay");
+    assert!(
+        ids.contains(&waiting),
+        "an app in the middle of being approved stays"
+    );
+    assert!(!ids.contains(&oldest), "the oldest idle one went");
+    assert_eq!(
+        approve(&seekd, &waiting_request, &["read"]).await.status,
+        200
+    );
+
+    let client_id = register(&seekd).await;
+    let first = authorize(&seekd, &client_id, "read").await;
+    for _ in 0..11 {
+        authorize(&seekd, &client_id, "read").await;
+    }
+    assert_eq!(
+        count("SELECT count(*) FROM oauth_requests").await,
+        10,
+        "one app keeps at most 10 waiting"
+    );
+    assert_eq!(approve(&seekd, &first, &["read"]).await.status, 404);
+
+    let long_state = ask(&seekd, &client_id, "read", &"s".repeat(513)).await;
+    assert_eq!(long_state.status, 400);
+    assert!(long_state.body.contains("state"), "{}", long_state.body);
 
     seekd.running.stop().await;
     database.remove().await;

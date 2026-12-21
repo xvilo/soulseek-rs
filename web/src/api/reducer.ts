@@ -38,7 +38,7 @@ function without<V>(record: { [key: string]: V }, key: string): { [key: string]:
 }
 
 function emptyRoom(): Room {
-  return { members: [], messages: [], unread: 0 };
+  return { members: [], messages: [], unread: 0, joined: false };
 }
 
 function addLine<T extends Room | PrivateChat>(conversation: T, line: ChatLine): T {
@@ -159,7 +159,7 @@ export function applyEvent(state: AppState, event: Event): AppState {
       if (connection.type === "Disconnected" || connection.type === "Reconnecting") {
         const rooms: { [key: string]: Room } = {};
         for (const [name, room] of Object.entries(state.rooms)) {
-          if (room) rooms[name] = { ...room, members: [] };
+          if (room) rooms[name] = { ...room, members: [], joined: false };
         }
         next = { ...next, rooms };
       }
@@ -221,7 +221,7 @@ export function applyEvent(state: AppState, event: Event): AppState {
     case "RoomJoined": {
       const { room, members } = event.data;
       const current = state.rooms[room] ?? emptyRoom();
-      return { ...state, rooms: { ...state.rooms, [room]: { ...current, members } } };
+      return { ...state, rooms: { ...state.rooms, [room]: { ...current, members, joined: true } } };
     }
     case "RoomLeft":
       return { ...state, rooms: without(state.rooms, event.data) };

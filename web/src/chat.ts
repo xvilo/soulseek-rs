@@ -42,3 +42,30 @@ export function gapText(gap: { from: number; to: number; reason: GapReason | nul
   const what = gap.reason === "ServerDisconnected" ? "Seek wasn't connected to the Soulseek server" : "Seek was offline";
   return `${what} from ${format(gap.from)} to ${format(gap.to)}; messages may be missing.`;
 }
+
+function sameLine(a: ChatLine, b: ChatLine): boolean {
+  return a.time === b.time && a.username === b.username && a.text === b.text && a.incoming === b.incoming;
+}
+
+function startsWith(lines: ChatLine[], prefix: ChatLine[]): boolean {
+  return prefix.every((line, index) => index >= lines.length || sameLine(line, lines[index]!));
+}
+
+/** The state keeps only the latest lines of a conversation, so once older
+ * ones are loaded, lines that fall off the front of `messages` have to move
+ * to the end of `older` or they'd vanish between the two. `seen` is what
+ * `messages` was when `older` last lined up with it. Returns null when the
+ * two no longer overlap, as after more new lines than the state keeps, so
+ * the older lines have to be loaded again. Lines are compared by value: a
+ * snapshot from seekd replaces them with equal copies. */
+export function carryEvicted(older: ChatLine[], seen: ChatLine[], messages: ChatLine[]): ChatLine[] | null {
+  if (seen === messages || seen.length === 0 || messages.length === 0) return older;
+  for (let evicted = 0; evicted < seen.length; evicted++) {
+    if (startsWith(messages, seen.slice(evicted))) {
+      return evicted === 0 ? older : [...older, ...seen.slice(0, evicted)];
+    }
+  }
+  // Restored history went in front: nothing fell off.
+  if (messages.some((line) => sameLine(line, seen[0]!))) return older;
+  return null;
+}

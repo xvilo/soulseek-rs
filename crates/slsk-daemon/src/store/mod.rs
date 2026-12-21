@@ -3,8 +3,10 @@
 //! Without a database `seekd` keeps all of it in memory, as the apps do.
 //!
 //! Writes go through a channel to one task, so a slow or unreachable
-//! database never holds up the engine or the hub: a write that fails is
-//! logged and dropped. Reads, such as older chat and what to restore at
+//! database never holds up the engine or the hub: a chat line or room change
+//! that fails is logged and dropped. Changes to the saved login go to a task
+//! of their own that tries again until the database takes them, so logging
+//! out can't be lost. Reads, such as older chat and what to restore at
 //! start, query the database directly.
 
 #[cfg(feature = "postgres")]
@@ -116,4 +118,6 @@ pub struct History {
     pub lines: Vec<ChatLine>,
     /// Whether there are older lines still.
     pub more: bool,
+    /// When the newest of those older lines was sent.
+    pub next_older: Option<SystemTime>,
 }

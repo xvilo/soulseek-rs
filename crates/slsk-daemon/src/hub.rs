@@ -102,6 +102,24 @@ impl Hub {
         }
     }
 
+    /// Forgets the saved login when a front-end logs in as someone else.
+    pub fn connecting_as(&self, username: &str) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let forget = self.inner().recorder.connecting_as(username);
+        if forget {
+            store.write(Write::ForgetAccount);
+        }
+    }
+
+    /// Who the saved login is for, unless it was forgotten since `seekd`
+    /// started.
+    #[must_use]
+    pub fn saved_username(&self) -> Option<String> {
+        self.inner().recorder.saved_username().map(str::to_owned)
+    }
+
     /// The appearance settings in force, or the defaults before the engine
     /// has sent its settings.
     pub fn appearance(&self) -> slsk_config::settings::Appearance {

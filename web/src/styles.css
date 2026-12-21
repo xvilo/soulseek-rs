@@ -707,6 +707,10 @@ label.check {
   gap: 0.5rem;
 }
 
+p.composer {
+  margin: 0;
+}
+
 .messages .older {
   align-self: center;
 }

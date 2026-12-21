@@ -413,7 +413,11 @@ fn tools() -> Vec<(Scope, Tool)> {
         ),
         (
             Scope::Read,
-            tool::<EmptyArgs>("list_joined_rooms", "Lists the rooms Seek is in.", true),
+            tool::<EmptyArgs>(
+                "list_joined_rooms",
+                "Lists the rooms Seek is in. A room with joined false is one Seek is rejoining, after a restart or while offline: its chat can be read but not written to yet.",
+                true,
+            ),
         ),
         (
             Scope::Read,
@@ -580,17 +584,13 @@ fn line_json(line: &ChatLine) -> Value {
     })
 }
 
-/// The offline times that overlap the lines, or since the oldest of them
-/// when there are none older.
-fn gaps_within(gaps: &[Gap], lines: &[ChatLine], more: bool) -> Vec<Value> {
-    let from = if more {
-        lines.first().map(|line| line.time)
-    } else {
-        None
-    };
-    let to = lines.last().map_or_else(SystemTime::now, |line| line.time);
+/// The offline times between the line older than a page, or the start
+/// when there is none, and the line newer than it, or now on the newest
+/// page, so every gap shows on some page.
+fn gaps_within(gaps: &[Gap], older: Option<SystemTime>, newer: Option<SystemTime>) -> Vec<Value> {
+    let newer = newer.unwrap_or_else(SystemTime::now);
     gaps.iter()
-        .filter(|gap| from.is_none_or(|from| gap.to >= from) && gap.from <= to)
+        .filter(|gap| older.is_none_or(|older| gap.to >= older) && gap.from <= newer)
         .map(|gap| {
             json!({
                 "from": time(gap.from),
@@ -604,14 +604,19 @@ fn gaps_within(gaps: &[Gap], lines: &[ChatLine], more: bool) -> Vec<Value> {
         .collect()
 }
 
-/// A search id range for one tool call, given back when it ends.
-struct Range<'a> {
+/// A search and its id range, cancelled and given back when the tool call
+/// ends in any way, including the agent dropping the request.
+struct Searching<'a> {
     hub: &'a Hub,
     range: u32,
+    search: SearchId,
 }
 
-impl Drop for Range<'_> {
+impl Drop for Searching<'_> {
     fn drop(&mut self) {
+        // Cancelled before the range is given back, so late results can't
+        // reach whoever takes the range next.
+        self.hub.send(Command::CancelSearch(self.search));
         self.hub.release_range(self.range);
     }
 }
@@ -774,15 +779,17 @@ impl SeekMcp {
             .limit
             .unwrap_or(SEARCH_LIMIT_DEFAULT)
             .clamp(1, SEARCH_LIMIT_MAX);
-        let range = Range {
-            hub: &self.hub,
-            range: self
-                .hub
-                .take_range()
-                .ok_or("too many front-ends are attached to seekd")?,
-        };
+        let range = self
+            .hub
+            .take_range()
+            .ok_or("too many front-ends are attached to seekd")?;
         let offset = NEXT_SEARCH.fetch_add(1, Ordering::Relaxed) % SEARCH_IDS_PER_RANGE;
-        let id = SearchId(range.range * SEARCH_IDS_PER_RANGE + offset);
+        let id = SearchId(range * SEARCH_IDS_PER_RANGE + offset);
+        let searching = Searching {
+            hub: &self.hub,
+            range,
+            search: id,
+        };
         let mut events = self.hub.events();
         self.hub.send(Command::Search {
             id,
@@ -810,10 +817,7 @@ impl SeekMcp {
                 },
             }
         }
-        // Cancelled before the range is given back, so late results can't
-        // reach whoever takes the range next.
-        self.hub.send(Command::CancelSearch(id));
-        drop(range);
+        drop(searching);
         let total = results.len();
         let users = results
             .iter()
@@ -1040,6 +1044,7 @@ impl SeekMcp {
             json!({
                 "rooms": state.rooms.iter().map(|(name, room)| json!({
                     "name": name,
+                    "joined": room.joined,
                     "members": room.members.len(),
                     "unread": room.unread,
                     "last_message": room.messages.back().map(|line| time(line.time)),
@@ -1120,14 +1125,14 @@ impl SeekMcp {
             "more": history.more,
             "next_before_ms": next_before,
             "next_skip": next_skip,
-            "offline": gaps_within(&gaps, &history.lines, history.more),
+            "offline": gaps_within(&gaps, history.next_older, before),
         }))
     }
 
     async fn join_room(&self, args: RoomArgs, stop: &CancellationToken) -> Result<Value, String> {
         let room = required(&args.room, "room")?;
         self.logged_in()?;
-        if self.hub.read_state(|state| state.rooms.contains_key(&room)) {
+        if self.joined(&room) {
             return Ok(json!({ "joined": room, "already": true }));
         }
         let mut events = self.hub.events();
@@ -1147,11 +1152,16 @@ impl SeekMcp {
         })
     }
 
+    fn joined(&self, room: &str) -> bool {
+        self.hub
+            .read_state(|state| state.rooms.get(room).is_some_and(|room| room.joined))
+    }
+
     fn send_room_message(&self, args: &RoomMessageArgs) -> Result<Value, String> {
         let room = required(&args.room, "room")?;
         let text = message_text(&args.text)?;
         self.logged_in()?;
-        if !self.hub.read_state(|state| state.rooms.contains_key(&room)) {
+        if !self.joined(&room) {
             return Err(format!("Seek isn't in {room}; join it first"));
         }
         self.hub.send(Command::SayInRoom {
@@ -1247,6 +1257,81 @@ mod tests {
             Some(slsk_core::remote::search_range(id)),
             "the range is free again"
         );
+    }
+
+    #[tokio::test]
+    async fn a_search_dropped_mid_wait_still_cancels_and_gives_its_range_back() {
+        let (mcp, mut commands) = logged_in();
+        let call = {
+            let mcp = mcp.clone();
+            tokio::spawn(async move {
+                mcp.call(
+                    "search",
+                    json!({ "query": "coltrane", "wait_seconds": 30 }),
+                    &CancellationToken::new(),
+                )
+                .await
+            })
+        };
+        let Command::Search { id, .. } = next_command(&mut commands).await else {
+            panic!("not a search");
+        };
+        call.abort();
+        assert!(call.await.unwrap_err().is_cancelled());
+        assert_eq!(next_command(&mut commands).await, Command::CancelSearch(id));
+        assert_eq!(
+            mcp.hub.take_range(),
+            Some(slsk_core::remote::search_range(id)),
+            "the range is free again"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_room_restored_from_the_database_is_joined_again_before_it_takes_messages() {
+        let (mcp, mut commands) = logged_in();
+        mcp.hub.publish(Event::HistoryRestored {
+            rooms: [("jazz".to_owned(), Vec::new())].into(),
+            private_chats: std::collections::BTreeMap::new(),
+            gaps: Vec::new(),
+        });
+        let refused = mcp
+            .call(
+                "send_room_message",
+                json!({ "room": "jazz", "text": "hi" }),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+        assert!(refused.contains("join it first"), "{refused}");
+        let call = {
+            let mcp = mcp.clone();
+            tokio::spawn(async move {
+                mcp.call(
+                    "join_room",
+                    json!({ "room": "jazz" }),
+                    &CancellationToken::new(),
+                )
+                .await
+            })
+        };
+        assert_eq!(
+            next_command(&mut commands).await,
+            Command::JoinRoom("jazz".into())
+        );
+        mcp.hub.publish(Event::RoomJoined {
+            room: "jazz".into(),
+            members: Vec::new(),
+        });
+        let answer = call.await.unwrap().unwrap();
+        assert_eq!(answer["joined"], "jazz");
+        assert!(answer.get("already").is_none(), "{answer}");
+        mcp.call(
+            "send_room_message",
+            json!({ "room": "jazz", "text": "hi" }),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -1382,30 +1467,26 @@ mod tests {
     }
 
     #[test]
-    fn only_offline_times_near_the_lines_are_noted() {
+    fn every_offline_time_shows_on_the_page_whose_lines_surround_it() {
         let at = |secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
         let gap = |from, to| Gap {
             from: at(from),
             to: at(to),
             reason: GapReason::ServerDisconnected,
         };
-        let line = |secs| ChatLine {
-            username: "a".into(),
-            text: "hi".into(),
-            time: at(secs),
-            incoming: true,
+        let froms = |noted: Vec<Value>| -> Vec<String> {
+            noted
+                .iter()
+                .map(|gap| gap["from"].as_str().unwrap().to_owned())
+                .collect()
         };
-        let gaps = [gap(10, 20), gap(100, 110), gap(500, 600)];
-        let lines = [line(90), line(200)];
-        assert_eq!(
-            gaps_within(&gaps, &lines, true).len(),
-            1,
-            "only the one between the lines"
-        );
-        assert_eq!(
-            gaps_within(&gaps, &lines, false).len(),
-            2,
-            "and any before the first line"
-        );
+        // Lines at 50, 100, 200 and 300 in pages of two: [200, 300], then
+        // [50, 100]. One gap after the newest line, one between the pages,
+        // one inside the older page and one before every line.
+        let gaps = [gap(10, 20), gap(60, 70), gap(150, 160), gap(400, 410)];
+        let newest = froms(gaps_within(&gaps, Some(at(100)), None));
+        assert_eq!(newest, [time(at(150)), time(at(400))]);
+        let oldest = froms(gaps_within(&gaps, None, Some(at(200))));
+        assert_eq!(oldest, [time(at(10)), time(at(60)), time(at(150))]);
     }
 }

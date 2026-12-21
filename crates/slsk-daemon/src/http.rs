@@ -539,6 +539,7 @@ impl Session {
             }
             // Logging out means not logging in again after a restart either.
             Command::Disconnect => self.hub.forget_account(),
+            Command::Connect { username, .. } => self.hub.connecting_as(username),
             _ => {}
         }
         self.hub.send(command);

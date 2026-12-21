@@ -160,8 +160,8 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
     let (client, events) = slsk_core::start_engine_with(paths.clone(), engine_config);
     let (hub, saved_account) = match store {
         Some((store, mut restored)) => {
-            let account = restored.account.take();
-            (Hub::with_store(client, store, &restored), account)
+            let hub = Hub::with_store(client, store, &restored);
+            (hub, restored.account.take())
         }
         None => (Hub::new(client), None),
     };
@@ -443,6 +443,11 @@ async fn prepare_engine(
         tracing::info!(username, "logging in");
         hub.send(Command::Connect { username, password });
     } else if let Some(Account { username, password }) = saved_account {
+        // A front-end may have logged out, or in as someone else, while the
+        // engine was starting.
+        if hub.saved_username().as_deref() != Some(username.as_str()) {
+            return;
+        }
         tracing::info!(username, "logging in with the login saved in the database");
         hub.send(Command::Connect { username, password });
     }

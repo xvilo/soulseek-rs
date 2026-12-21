@@ -2,4 +2,10 @@
 import type { ChatLine } from "./ChatLine";
 import type { RoomMember } from "./RoomMember";
 
-export type Room = { members: Array<RoomMember>, messages: Array<ChatLine>, unread: number, };
+export type Room = { members: Array<RoomMember>, messages: Array<ChatLine>, unread: number, 
+/**
+ * The server confirmed the join and we haven't been offline since. A
+ * room restored from the database, or kept while offline, shows its
+ * chat but isn't joined until the server says so again.
+ */
+joined: boolean, };

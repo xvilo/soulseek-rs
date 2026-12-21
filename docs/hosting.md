@@ -112,7 +112,7 @@ Without a database, `seekd` keeps chat in memory, like the apps: the last 1000 l
 - every room and private chat line, so the web UI shows the last 200 lines of each after a restart and loads older ones with "Load older messages";
 - the rooms it is in, which it joins again after a restart;
 - when it ran and when it was logged in to the Soulseek server, so conversations show "Seek was offline from … to …; messages may be missing" where it couldn't hear them;
-- the Soulseek login, when you tick "Remember on this server" on the login screen (on by default). It is saved once the login succeeds, encrypted with AES-256-GCM under a key derived from the secret key, and used at the next start. `SEEK_USERNAME` and `SEEK_PASSWORD` still win over it. Logging out, from any app, forgets it, and so does logging in from the web UI with the box unticked.
+- the Soulseek login, when you tick "Remember on this server" on the login screen (on by default). It is saved once the login succeeds, encrypted with AES-256-GCM under a key derived from the secret key, and used at the next start. `SEEK_USERNAME` and `SEEK_PASSWORD` still win over it. Logging out, from any app, forgets it, and so does logging in as another user from any app, or from the web UI with the box unticked.
 
 `seekd` creates and updates its tables itself at start. It needs a secret key too, and refuses to start without one rather than store the password unencrypted:
 
@@ -131,7 +131,7 @@ INFO slsk_daemon: keeping chat and rooms in the database
 INFO slsk_daemon: seekd listens on http://127.0.0.1:2280
 ```
 
-If the database can't be reached at start, `seekd` exits with the error, and Docker or Kubernetes start it again. Once running, a database that goes away costs only the lines written meanwhile: `seekd` logs each failed write and carries on. When the URL has no user or password, `seekd` takes them from the `PGUSER` and `PGPASSWORD` variables, as `psql` does; the same goes for `PGHOST`, `PGPORT` and `PGDATABASE`.
+If the database can't be reached at start, `seekd` exits with the error, and Docker or Kubernetes start it again. Once running, a database that goes away costs only the lines written meanwhile: `seekd` logs each failed write and carries on. Saving or forgetting the login is tried again until the database is back. When the URL has no user or password, `seekd` takes them from the `PGUSER` and `PGPASSWORD` variables, as `psql` does; the same goes for `PGHOST`, `PGPORT` and `PGDATABASE`.
 
 `compose.yaml` has a `postgres` service for trying this; start it with `docker compose --profile postgres up -d` and add `SEEK_DATABASE_URL=postgres://seek:seek@postgres/seek` and a `SEEK_SECRET_KEY` to `seek.env`.
 
@@ -171,9 +171,9 @@ Pick what the app may do:
 | `chat` | `join_room`, `leave_room`, `send_room_message`, `send_private_message` |
 | `download` | `download_file`, `download_folder`, `cancel_transfer` |
 
-An app only sees, and can only call, the tools of the scopes you allowed. `chat` and `download` start ticked only when the app asked for them, and an app can't be given a scope it didn't ask for. Answers are kept short: a search waits up to 30 seconds and returns at most 100 results, free upload slots and short queues first; history reads return at most 200 lines, with the times Seek was offline noted.
+An app only sees, and can only call, the tools of the scopes you allowed. `chat` and `download` start ticked only when the app asked for them, and an app can't be given a scope it didn't ask for. Answers are kept short: a search waits up to 30 seconds and returns at most 100 results, free upload slots and short queues first; history reads return at most 200 lines, with the times Seek was offline noted. `list_joined_rooms` marks a room `joined: false` while Seek is joining it again after a restart or a lost connection; until then it can be read but not written to, and `join_room` joins it.
 
-Access tokens last an hour and the app renews them with a refresh token, which works once and lasts 30 days. Using a refresh token a second time means someone copied it, and revokes the app. Settings, General, Connected apps lists each approved app with the scopes it has and when it was last used; Revoke ends its access from its next request. An app that registered but was never approved is removed after a day, and `seekd` refuses new registrations while 100 are waiting.
+Access tokens last an hour and the app renews them with a refresh token, which works once and lasts 30 days. Using a refresh token a second time means someone copied it, and revokes the app. Settings, General, Connected apps lists each approved app with the scopes it has and when it was last used; Revoke ends its access from its next request. An app that registered but was never approved is removed after a day, and when 100 are waiting, the oldest make room for a new one. Each app can have 10 authorization requests waiting on the consent screen, and all apps together 1000; past that the oldest go. Until you approve an app once, an error in its authorization request shows on `seekd`'s own page instead of sending the browser to the app's address.
 
 Redirect addresses must be `https`, or `http` to `127.0.0.1`, `[::1]` or `localhost` with any port, as agents on your own computer use. Custom schemes such as `cursor://` are refused: the consent screen sends the browser there from a page that holds the access token, and a scheme like `javascript:` would run in it.
 
