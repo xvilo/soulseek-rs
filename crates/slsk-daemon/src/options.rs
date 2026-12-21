@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use clap::Parser;
 use slsk_config::settings::Settings;
 
+// Command-line flags are bools by nature.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Parser)]
 #[command(
     name = "seekd",
@@ -102,6 +104,12 @@ pub struct Options {
     #[arg(long, env = "SEEK_SECRET_KEY_FILE", conflicts_with = "secret_key")]
     pub secret_key_file: Option<PathBuf>,
 
+    /// Serves an MCP endpoint at `/mcp`, so AI agents can search, chat and
+    /// download through Seek once someone approves them in the web UI.
+    /// Needs a database, `--public-url` and the web UI.
+    #[arg(long, env = "SEEK_MCP")]
+    pub mcp: bool,
+
     /// Shows an icon in the menu bar (macOS) or the notification area
     /// (Windows) to see what seekd is doing and to quit it. The apps start
     /// seekd with it when they find no Seek running.
@@ -184,6 +192,12 @@ mod tests {
         assert!(parse(&[]).serves_web());
         assert!(!parse(&["--no-web"]).serves_web());
         assert!(!parse(&["--web", "false"]).serves_web());
+    }
+
+    #[test]
+    fn mcp_is_off_unless_asked_for() {
+        assert!(!parse(&[]).mcp);
+        assert!(parse(&["--mcp"]).mcp);
     }
 
     #[test]

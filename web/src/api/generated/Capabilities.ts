@@ -7,4 +7,8 @@ export type Capabilities = {
 /**
  * Keeps chat, joined rooms and optionally the login in a database.
  */
-store: boolean, };
+store: boolean, 
+/**
+ * Serves MCP at `/mcp`, so the web UI shows the apps connected to it.
+ */
+mcp: boolean, };

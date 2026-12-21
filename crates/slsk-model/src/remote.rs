@@ -101,6 +101,9 @@ pub struct Capabilities {
     /// Keeps chat, joined rooms and optionally the login in a database.
     #[serde(default)]
     pub store: bool,
+    /// Serves MCP at `/mcp`, so the web UI shows the apps connected to it.
+    #[serde(default)]
+    pub mcp: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -143,7 +146,10 @@ mod tests {
             version: PROTOCOL_VERSION,
             search_range: 2,
             state: Box::new(state),
-            capabilities: Capabilities { store: true },
+            capabilities: Capabilities {
+                store: true,
+                mcp: false,
+            },
         };
         let text = serde_json::to_string(&hello).unwrap();
         assert_eq!(serde_json::from_str::<ServerMessage>(&text).unwrap(), hello);
@@ -169,7 +175,10 @@ mod tests {
             version: PROTOCOL_VERSION,
             search_range: 1,
             state: Box::default(),
-            capabilities: Capabilities { store: true },
+            capabilities: Capabilities {
+                store: true,
+                mcp: false,
+            },
         })
         .unwrap();
         hello["data"]

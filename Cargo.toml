@@ -56,6 +56,11 @@ sqlx = { version = "0.9", default-features = false, features = ["postgres", "run
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 hkdf = "0.13"
 sha2 = "0.11"
+rmcp = { version = "3.16", default-features = false, features = ["server", "transport-streamable-http-server"] }
+schemars = "1"
+base64 = "0.22"
+url = "2"
+tokio-util = "0.7"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

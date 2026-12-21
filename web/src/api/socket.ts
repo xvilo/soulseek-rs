@@ -68,7 +68,7 @@ function socketUrl(): string {
 
 export class SeekSocket {
   private socket: WebSocket | null = null;
-  private snapshot: Snapshot = { state: emptyState(), link: "connecting", capabilities: { store: false } };
+  private snapshot: Snapshot = { state: emptyState(), link: "connecting", capabilities: { store: false, mcp: false } };
   private historyWaiters = new Map<string, ((page: HistoryPage | null) => void)[]>();
   private listeners = new Set<Listener>();
   private noticeListeners = new Set<NoticeListener>();

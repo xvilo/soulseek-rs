@@ -171,6 +171,18 @@ impl Hub {
         }
     }
 
+    /// Events from now on, for waiting on an answer without copying the
+    /// state.
+    pub fn events(&self) -> broadcast::Receiver<Arc<Event>> {
+        self.events.subscribe()
+    }
+
+    /// Looks at the shared state without copying it. `read` runs under the
+    /// hub's lock, so it must be quick.
+    pub fn read_state<R>(&self, read: impl FnOnce(&AppState) -> R) -> R {
+        read(&self.inner().state)
+    }
+
     /// The lowest free search id range, or `None` when every one is taken.
     #[must_use]
     pub fn take_range(&self) -> Option<u32> {

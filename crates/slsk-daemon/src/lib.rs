@@ -4,6 +4,10 @@
 
 mod http;
 mod hub;
+#[cfg(feature = "postgres")]
+mod mcp;
+#[cfg(feature = "postgres")]
+pub mod oauth;
 pub mod options;
 pub mod pairing;
 pub mod store;
@@ -72,6 +76,18 @@ pub enum DaemonError {
     ShortSecretKey,
     #[error("could not open the database: {0}")]
     Database(StoreError),
+    #[error("--mcp keeps the apps it lets in in the database, so it needs --database-url")]
+    McpNeedsDatabase,
+    #[error(
+        "--mcp needs --public-url, the https:// address apps reach seekd at, to send them back to"
+    )]
+    McpNeedsPublicUrl,
+    #[error("--mcp needs the web UI, which shows the consent screen; drop --no-web")]
+    McpNeedsWeb,
+    #[error("--public-url {0}")]
+    PublicUrl(String),
+    #[error("this seekd was built without MCP support (the `postgres` feature)")]
+    McpUnsupported,
     #[error("the engine stopped on its own")]
     EngineStopped,
     #[error(
@@ -127,6 +143,7 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
     let token = resolve_token(options)?;
     let credentials = resolve_credentials(options)?;
     let database = resolve_database(options)?;
+    let mcp = resolve_mcp(options, database.is_some())?;
 
     let listener = TcpListener::bind(options.listen)
         .await
@@ -159,6 +176,7 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
     let site = http::Site {
         web: options.serves_web(),
         public_url: options.public_url.clone(),
+        mcp,
     };
     let router = http::router(hub.clone(), &token, paths.themes_dir(), site);
     let mut closing = hub.closing();
@@ -360,6 +378,37 @@ fn resolve_database(options: &Options) -> Result<Option<(String, String)>, Daemo
     }
 }
 
+/// The public URL MCP and OAuth answer for, or `None` without `--mcp`.
+fn resolve_mcp(options: &Options, database: bool) -> Result<Option<http::Mcp>, DaemonError> {
+    if !options.mcp {
+        return Ok(None);
+    }
+    if !database {
+        return Err(DaemonError::McpNeedsDatabase);
+    }
+    if !options.serves_web() {
+        return Err(DaemonError::McpNeedsWeb);
+    }
+    let Some(public_url) = options
+        .public_url
+        .as_deref()
+        .filter(|url| !url.trim().is_empty())
+    else {
+        return Err(DaemonError::McpNeedsPublicUrl);
+    };
+    #[cfg(feature = "postgres")]
+    {
+        oauth::PublicUrl::parse(public_url)
+            .map(Some)
+            .map_err(DaemonError::PublicUrl)
+    }
+    #[cfg(not(feature = "postgres"))]
+    {
+        let _ = public_url;
+        Err(DaemonError::McpUnsupported)
+    }
+}
+
 async fn open_store(url: &str, secret: &str) -> Result<(Store, Restored), DaemonError> {
     let store = Store::open(url, secret)
         .await
@@ -489,6 +538,49 @@ mod tests {
             .unwrap(),
             Some(("postgres://db/seek".into(), "0123456789abcdef0123".into()))
         );
+    }
+
+    #[cfg(feature = "postgres")]
+    #[test]
+    fn mcp_needs_a_database_a_public_url_and_the_web_ui() {
+        assert!(resolve_mcp(&parse(&[]), false).unwrap().is_none());
+        assert!(matches!(
+            resolve_mcp(
+                &parse(&["--mcp", "--public-url", "https://seek.example.com"]),
+                false
+            ),
+            Err(DaemonError::McpNeedsDatabase)
+        ));
+        assert!(matches!(
+            resolve_mcp(&parse(&["--mcp"]), true),
+            Err(DaemonError::McpNeedsPublicUrl)
+        ));
+        assert!(matches!(
+            resolve_mcp(
+                &parse(&[
+                    "--mcp",
+                    "--no-web",
+                    "--public-url",
+                    "https://seek.example.com"
+                ]),
+                true
+            ),
+            Err(DaemonError::McpNeedsWeb)
+        ));
+        assert!(matches!(
+            resolve_mcp(
+                &parse(&["--mcp", "--public-url", "http://seek.example.com"]),
+                true
+            ),
+            Err(DaemonError::PublicUrl(_))
+        ));
+        let public = resolve_mcp(
+            &parse(&["--mcp", "--public-url", "https://seek.example.com/"]),
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(public.issuer(), "https://seek.example.com");
     }
 
     #[test]

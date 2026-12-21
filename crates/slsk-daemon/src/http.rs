@@ -10,7 +10,7 @@ use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{any, get};
 use futures_util::{SinkExt, StreamExt};
 use slsk_config::resolved::ResolvedTheme;
 use slsk_config::settings::Font;
@@ -52,7 +52,14 @@ struct AppContext {
     token: Arc<str>,
     themes_dir: Arc<std::path::Path>,
     public_url: Option<Arc<str>>,
+    mcp: bool,
 }
+
+/// Where MCP and OAuth say this seekd is.
+#[cfg(feature = "postgres")]
+pub type Mcp = crate::oauth::PublicUrl;
+#[cfg(not(feature = "postgres"))]
+pub type Mcp = std::convert::Infallible;
 
 /// What the HTTP side serves besides the API.
 #[derive(Debug, Clone, Default)]
@@ -61,14 +68,18 @@ pub struct Site {
     pub web: bool,
     /// Where other machines reach this seekd, for pairing links.
     pub public_url: Option<String>,
+    /// Serves MCP at `/mcp` with OAuth, which needs the store.
+    pub mcp: Option<Mcp>,
 }
 
 pub fn router(hub: Arc<Hub>, token: &str, themes_dir: std::path::PathBuf, site: Site) -> Router {
+    let token: Arc<str> = token.into();
     let context = AppContext {
-        hub,
-        token: token.into(),
+        hub: hub.clone(),
+        token: token.clone(),
         themes_dir: themes_dir.into(),
         public_url: site.public_url.map(Into::into),
+        mcp: site.mcp.is_some(),
     };
     let router = Router::new()
         .route(WEBSOCKET_PATH, get(websocket))
@@ -82,7 +93,32 @@ pub fn router(hub: Arc<Hub>, token: &str, themes_dir: std::path::PathBuf, site: 
     } else {
         router
     };
-    router.with_state(context)
+    let router = router.with_state(context);
+    match mcp_routes(hub, token, site.mcp) {
+        Some(mcp) => router.merge(mcp),
+        // Without MCP these paths are nobody's, not the web UI's.
+        None => router
+            .route("/mcp", any(not_found))
+            .route("/oauth", any(not_found))
+            .route("/oauth/{*rest}", any(not_found))
+            .route("/.well-known/{*rest}", any(not_found)),
+    }
+}
+
+#[cfg(feature = "postgres")]
+fn mcp_routes(hub: Arc<Hub>, token: Arc<str>, mcp: Option<Mcp>) -> Option<Router> {
+    let store = hub.store()?.clone();
+    let oauth = crate::oauth::OAuth::new(&store, mcp?);
+    Some(crate::oauth::routes(oauth.clone(), token, web_ui).merge(crate::mcp::routes(hub, oauth)))
+}
+
+#[cfg(not(feature = "postgres"))]
+fn mcp_routes(_hub: Arc<Hub>, _token: Arc<str>, mcp: Option<Mcp>) -> Option<Router> {
+    mcp.map(|never| match never {})
+}
+
+async fn not_found() -> StatusCode {
+    StatusCode::NOT_FOUND
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -189,7 +225,7 @@ async fn readyz(State(context): State<AppContext>) -> Response {
     }
 }
 
-fn offered_token(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn offered_token(headers: &HeaderMap) -> Option<String> {
     if let Some(value) = headers.get(header::AUTHORIZATION)
         && let Ok(value) = value.to_str()
         && let Some(token) = value.strip_prefix("Bearer ")
@@ -205,7 +241,7 @@ fn offered_token(headers: &HeaderMap) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn token_matches(offered: Option<&str>, expected: &str) -> bool {
+pub(crate) fn token_matches(offered: Option<&str>, expected: &str) -> bool {
     offered.is_some_and(|offered| bool::from(offered.as_bytes().ct_eq(expected.as_bytes())))
 }
 
@@ -243,9 +279,9 @@ async fn websocket(
     upgrade
         .protocols([SUBPROTOCOL])
         .on_upgrade(move |socket| async move {
-            Session::new(range.hub.clone(), range.range)
-                .run(socket)
-                .await;
+            let mut session = Session::new(range.hub.clone(), range.range);
+            session.mcp = context.mcp;
+            session.run(socket).await;
             drop(range);
         })
 }
@@ -274,6 +310,8 @@ struct Session {
     /// cancelled when it leaves, so their late results can't reach the next
     /// front-end given the same range.
     searches: HashSet<SearchId>,
+    /// Whether seekd serves MCP, which the hello tells the web UI.
+    mcp: bool,
 }
 
 impl Session {
@@ -284,6 +322,7 @@ impl Session {
             browses: HashSet::new(),
             user_infos: HashSet::new(),
             searches: HashSet::new(),
+            mcp: false,
         }
     }
 
@@ -400,6 +439,7 @@ impl Session {
             state: Box::new(state),
             capabilities: Capabilities {
                 store: self.hub.store().is_some(),
+                mcp: self.mcp,
             },
         }
     }
@@ -527,7 +567,7 @@ where
     sink.send(Message::Text(text.into())).await.map_err(|_| ())
 }
 
-async fn web_ui(uri: Uri) -> Response {
+pub(crate) async fn web_ui(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     if let Some(file) = WebUi::get(path).filter(|_| !path.is_empty()) {
         let mime = mime_guess::from_path(path).first_or_octet_stream();
@@ -623,10 +663,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn without_mcp_its_paths_are_not_the_web_uis() {
+        let addr = serve(Site {
+            web: true,
+            ..Site::default()
+        })
+        .await;
+        for path in [
+            "/mcp",
+            "/oauth/authorize?client_id=x",
+            "/oauth/consent?request=x",
+            "/.well-known/oauth-authorization-server",
+            "/.well-known/oauth-protected-resource/mcp",
+        ] {
+            assert_eq!(get(addr, path, None).await.0, 404, "{path}");
+        }
+    }
+
+    #[tokio::test]
     async fn pairing_needs_the_token_and_prefers_the_public_url() {
         let addr = serve(Site {
             web: false,
             public_url: Some("https://seek.example.com".into()),
+            mcp: None,
         })
         .await;
         let path = "/api/pair?url=ws%3A%2F%2F10.0.0.2%3A2280%2Fapi%2Fws&name=NAS";

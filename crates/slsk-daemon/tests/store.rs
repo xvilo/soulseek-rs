@@ -17,11 +17,11 @@ use slsk_config::settings::{Settings, SettingsFiles};
 use slsk_core::api::{ChatLine, ConnectionState, Event, GapReason, UserStats, UserStatus};
 use slsk_core::remote::{ChatTarget, ClientMessage, ServerMessage};
 use slsk_core::{EngineConfig, PortMappingMode};
-use slsk_daemon::store::{Account, LinkEnd, Store, Write};
+use slsk_daemon::store::{Account, LinkEnd, Write};
 use slsk_daemon::{Options, Running};
 use slsk_proto::server::{FromServer, RoomUser, ToServer};
-use sqlx::{AssertSqlSafe, PgPool};
 use support::TIMEOUT;
+use support::database::TestDatabase;
 use support::fake_server::FakeServer;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
@@ -29,64 +29,6 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 const SECRET: &str = "a secret key that is long enough";
 const TOKEN: &str = "let-me-in";
-
-/// A database of its own for one test, on the server
-/// `SEEK_TEST_DATABASE_URL` points at.
-struct TestDatabase {
-    admin: PgPool,
-    name: String,
-    url: String,
-}
-
-impl TestDatabase {
-    async fn create() -> Option<Self> {
-        let Some(base) = std::env::var("SEEK_TEST_DATABASE_URL")
-            .ok()
-            .filter(|url| !url.is_empty())
-        else {
-            eprintln!("SEEK_TEST_DATABASE_URL is not set, so this test checks nothing");
-            return None;
-        };
-        let admin = PgPool::connect(&base).await.unwrap();
-        let name = format!("seek_test_{:016x}", rand::random::<u64>());
-        // The name is made here of hex digits only.
-        sqlx::query(AssertSqlSafe(format!("CREATE DATABASE {name}")))
-            .execute(&admin)
-            .await
-            .unwrap();
-        let url = with_database(&base, &name);
-        Some(Self { admin, name, url })
-    }
-
-    async fn open(&self, secret: &str) -> Store {
-        Store::open(&self.url, secret).await.unwrap()
-    }
-
-    async fn remove(self) {
-        sqlx::query(AssertSqlSafe(format!(
-            "DROP DATABASE {} WITH (FORCE)",
-            self.name
-        )))
-        .execute(&self.admin)
-        .await
-        .unwrap();
-    }
-}
-
-/// `base` with its database name replaced.
-fn with_database(base: &str, name: &str) -> String {
-    let (address, query) = base.split_once('?').unwrap_or((base, ""));
-    let host_start = address.find("://").map_or(0, |at| at + 3);
-    let path_start = address[host_start..]
-        .find('/')
-        .map_or(address.len(), |at| host_start + at);
-    let query = if query.is_empty() {
-        String::new()
-    } else {
-        format!("?{query}")
-    };
-    format!("{}/{name}{query}", &address[..path_start])
-}
 
 fn at(secs: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
