@@ -501,6 +501,79 @@ mod tests {
         assert!(verifying.verify(signed.as_bytes(), &signature).is_ok());
     }
 
+    /// Reads one request from a push service stand-in and answers it with
+    /// `status`, returning its head.
+    async fn answer_one(listener: &tokio::net::TcpListener, status: &str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut received = Vec::new();
+        let mut buffer = [0_u8; 4096];
+        let head_end = loop {
+            let read = stream.read(&mut buffer).await.unwrap();
+            received.extend_from_slice(&buffer[..read]);
+            if let Some(end) = received.windows(4).position(|w| w == b"\r\n\r\n") {
+                break end + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&received[..head_end]).to_lowercase();
+        let length: usize = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .map_or(0, |value| value.trim().parse().unwrap());
+        while received.len() < head_end + length {
+            let read = stream.read(&mut buffer).await.unwrap();
+            received.extend_from_slice(&buffer[..read]);
+        }
+        let answer = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        stream.write_all(answer.as_bytes()).await.unwrap();
+        head
+    }
+
+    #[tokio::test]
+    async fn alerts_are_pushed_only_while_no_web_tab_is_attached_and_gone_browsers_are_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let push = Push::open(dir.path(), None).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        push.subscriptions().push(Subscription {
+            endpoint: format!("http://127.0.0.1:{port}/send"),
+            ..browser()
+        });
+        let hub = Hub::new(slsk_core::Client::detached().client);
+        tokio::spawn(push.clone().run(hub.clone()));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let browsed = || slsk_core::api::Event::SharesBrowsed {
+            username: "bob".into(),
+            allowed: true,
+            folder: None,
+        };
+
+        let tab = hub.attach_web();
+        hub.publish(browsed());
+        let quiet = tokio::time::timeout(Duration::from_millis(300), listener.accept()).await;
+        assert!(quiet.is_err(), "a push went out while a tab was attached");
+        drop(tab);
+
+        hub.publish(browsed());
+        let head = answer_one(&listener, "201 Created").await;
+        assert!(head.starts_with("post /send"), "{head}");
+        assert!(head.contains("content-encoding: aes128gcm"), "{head}");
+        assert!(head.contains("ttl: 43200"), "{head}");
+        assert!(head.contains("authorization: vapid t="), "{head}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(push.subscription_count(), 1);
+
+        hub.publish(browsed());
+        answer_one(&listener, "410 Gone").await;
+        for _ in 0..50 {
+            if push.subscription_count() == 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("a gone subscription was kept");
+    }
+
     #[test]
     fn the_payload_opens_the_web_uis_page_for_the_alert() {
         let payload = Payload::of(&alert());

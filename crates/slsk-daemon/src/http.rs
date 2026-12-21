@@ -800,10 +800,22 @@ mod tests {
         assert_eq!(get(without, "/api/push/key", Some("secret")).await.0, 404);
     }
 
-    #[test]
-    fn the_service_worker_is_served_as_javascript() {
-        let mime = mime_guess::from_path("sw.js").first_or_octet_stream();
-        assert!(mime.as_ref().contains("javascript"), "{mime}");
+    #[tokio::test]
+    async fn the_service_worker_is_served_as_javascript_and_never_cached() {
+        if WebUi::get("sw.js").is_none() {
+            return;
+        }
+        let response = web_ui("/sw.js".parse().unwrap()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let headers = response.headers();
+        assert!(
+            headers[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .contains("javascript"),
+            "{headers:?}"
+        );
+        assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
     }
 
     #[tokio::test]
