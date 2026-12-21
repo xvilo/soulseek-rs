@@ -5,6 +5,7 @@ use slsk_proto::Message;
 use slsk_proto::peer::PeerMessage;
 
 use super::peer_connection::{ConnectionId, Owed};
+use super::requests::Request;
 use super::{Background, Engine, Timer};
 use crate::api::{Event, NoticeLevel, UserInfo};
 
@@ -27,7 +28,7 @@ impl Engine {
                 request,
             },
         );
-        self.send_to_peer(username, PeerMessage::UserInfoRequest);
+        self.send_request(username, Request::UserInfo);
     }
 
     pub(super) fn user_info_received(&mut self, username: &str, info: UserInfo) {

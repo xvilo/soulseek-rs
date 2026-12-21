@@ -3,12 +3,16 @@
 //! and the end of the connection, back to the engine.
 
 use std::collections::HashMap;
+use std::fmt;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use slsk_proto::Message;
 use slsk_proto::distributed::DistributedMessage;
+use slsk_proto::error::DecodeError;
 use slsk_proto::frame::{CodeWidth, take_frame};
 use slsk_proto::peer::PeerMessage;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -42,15 +46,94 @@ pub(super) enum PeerEvent {
     },
     Closed {
         connection: ConnectionId,
-        reason: String,
+        reason: CloseReason,
     },
+}
+
+/// Why a connection ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum CloseReason {
+    PeerClosed,
+    Lost(String),
+    /// A message declared a length over our limit for its kind.
+    TooLarge {
+        code: u32,
+    },
+    BadFrame(String),
+    Unreadable {
+        code: u32,
+        error: DecodeError,
+    },
+    StoppedReading,
+    Idle,
+    /// We closed it.
+    Closed,
+}
+
+impl CloseReason {
+    /// Whether the message that ended the connection was a shared file list
+    /// too large for us to read.
+    pub fn is_file_list_too_large(&self) -> bool {
+        match self {
+            Self::TooLarge { code } => PeerMessage::is_shared_file_list(*code),
+            Self::Unreadable { code, error } => {
+                PeerMessage::is_shared_file_list(*code)
+                    && matches!(
+                        error,
+                        DecodeError::TooLarge(_) | DecodeError::ListTooLong(_)
+                    )
+            }
+            _ => false,
+        }
+    }
+}
+
+impl fmt::Display for CloseReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PeerClosed => f.write_str("The peer closed the connection"),
+            Self::Lost(err) => write!(f, "Lost the connection: {err}"),
+            Self::TooLarge { .. } => f.write_str("The peer sent a message that is too large"),
+            Self::BadFrame(err) => write!(f, "The peer sent bad data: {err}"),
+            Self::Unreadable { code, error } => write!(
+                f,
+                "The peer sent a message we couldn't read (code {code}): {error}"
+            ),
+            Self::StoppedReading => f.write_str("The peer stopped reading"),
+            Self::Idle => f.write_str("Closed after a quiet spell"),
+            Self::Closed => f.write_str("Closed"),
+        }
+    }
 }
 
 #[derive(Clone)]
 pub(super) struct ConnectionLimits {
     pub idle_timeout: Duration,
     pub max_message_len: usize,
+    /// The largest shared file list, which only peers we asked may send.
+    pub max_file_list_len: usize,
     pub expected_lists: ExpectedLists,
+}
+
+/// What the connection task has read, for the engine to tell a connection
+/// that is receiving a large message from one that has gone dead: neither
+/// sends a whole message for a while.
+#[derive(Default)]
+pub(super) struct ReadProgress {
+    bytes: AtomicU64,
+    /// Milliseconds from the connection's start to its last read.
+    last_read_ms: AtomicU64,
+}
+
+impl ReadProgress {
+    fn record(&self, bytes: usize, since_start: Duration) {
+        self.bytes
+            .fetch_add(u64::try_from(bytes).unwrap_or(u64::MAX), Ordering::Relaxed);
+        self.last_read_ms.store(
+            u64::try_from(since_start.as_millis()).unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
+    }
 }
 
 /// The users we asked for a file list or folder contents, and until when
@@ -83,6 +166,10 @@ pub(super) struct PeerConnection {
     /// When a message last went either way; the least recently used
     /// connection is closed first when there are too many.
     pub last_activity: Instant,
+    /// Our end of the socket, to spot a connection that reached ourselves.
+    pub local_addr: Option<SocketAddr>,
+    started: Instant,
+    progress: Arc<ReadProgress>,
     outgoing: mpsc::UnboundedSender<Outgoing>,
     task: JoinHandle<()>,
 }
@@ -151,8 +238,19 @@ impl PeerConnection {
     ) -> Self {
         let (outgoing, queued) = mpsc::unbounded_channel();
         let peer = username.clone();
+        let local_addr = stream.local_addr().ok();
+        let started = Instant::now();
+        let progress = Arc::new(ReadProgress::default());
+        let reads = Arc::clone(&progress);
         let task = tokio::spawn(async move {
-            let reason = run_connection(id, &peer, kind, stream, limits, queued, &events).await;
+            let socket = Socket {
+                id,
+                username: &peer,
+                kind,
+                started,
+                reads: &reads,
+            };
+            let reason = run_connection(socket, stream, limits, queued, &events).await;
             let _ = events.send(Background::Peer(PeerEvent::Closed {
                 connection: id,
                 reason,
@@ -161,10 +259,24 @@ impl PeerConnection {
         Self {
             username,
             kind,
-            last_activity: Instant::now(),
+            last_activity: started,
+            local_addr,
+            started,
+            progress,
             outgoing,
             task,
         }
+    }
+
+    /// Bytes read so far, which moves while a large message arrives.
+    pub fn bytes_read(&self) -> u64 {
+        self.progress.bytes.load(Ordering::Relaxed)
+    }
+
+    /// How long since anything was read, or since the connection started.
+    pub fn quiet_for(&self) -> Duration {
+        let last_read = Duration::from_millis(self.progress.last_read_ms.load(Ordering::Relaxed));
+        self.started.elapsed().saturating_sub(last_read)
     }
 
     pub fn send(&mut self, message: &PeerMessage) {
@@ -194,16 +306,30 @@ impl Drop for PeerConnection {
     }
 }
 
+/// Who the connection task reads for.
+struct Socket<'a> {
+    id: ConnectionId,
+    username: &'a str,
+    kind: ConnectionKind,
+    started: Instant,
+    reads: &'a ReadProgress,
+}
+
 /// Returns why the connection ended.
 async fn run_connection(
-    id: ConnectionId,
-    username: &str,
-    kind: ConnectionKind,
+    socket_info: Socket<'_>,
     stream: TcpStream,
     limits: ConnectionLimits,
     mut queued: mpsc::UnboundedReceiver<Outgoing>,
     events: &mpsc::UnboundedSender<Background>,
-) -> String {
+) -> CloseReason {
+    let Socket {
+        id,
+        username,
+        kind,
+        started,
+        reads,
+    } = socket_info;
     // Set from reading an expensive request until its answer is written.
     // Requests of the same kind read meanwhile were sent before the peer
     // could have seen our answer, so they are dropped: a peer can't make us
@@ -219,9 +345,9 @@ async fn run_connection(
         tokio::select! {
             read = reader.read_buf(&mut buffer) => {
                 match read {
-                    Ok(0) => return "The peer closed the connection".into(),
-                    Ok(_) => {}
-                    Err(err) => return format!("Lost the connection: {err}"),
+                    Ok(0) => return CloseReason::PeerClosed,
+                    Ok(bytes) => reads.record(bytes, started.elapsed()),
+                    Err(err) => return CloseReason::Lost(err.to_string()),
                 }
                 match drain_messages(id, username, kind, &mut buffer, &limits, &mut owed) {
                     Ok(messages) => {
@@ -236,7 +362,7 @@ async fn run_connection(
                 let (frame, answered) = match outgoing {
                     Some(Outgoing::Frame(frame)) => (Some(frame), None),
                     Some(Outgoing::Answer(kind, frame)) => (frame, Some(kind)),
-                    None => return "Closed".into(),
+                    None => return CloseReason::Closed,
                 };
                 if let Some(frame) = frame
                     && let Err(reason) = write_frame(&mut socket, &frame, limits.idle_timeout).await
@@ -247,7 +373,7 @@ async fn run_connection(
                     *owed.slot(kind) = false;
                 }
             }
-            () = idle => return "Closed after a quiet spell".into(),
+            () = idle => return CloseReason::Idle,
         }
     }
 }
@@ -258,11 +384,11 @@ async fn write_frame(
     writer: &mut tokio::net::tcp::OwnedWriteHalf,
     frame: &[u8],
     limit: Duration,
-) -> Result<(), String> {
+) -> Result<(), CloseReason> {
     tokio::time::timeout(limit, writer.write_all(frame))
         .await
-        .map_err(|_| "The peer stopped reading".to_owned())?
-        .map_err(|err| format!("Lost the connection: {err}"))
+        .map_err(|_| CloseReason::StoppedReading)?
+        .map_err(|err| CloseReason::Lost(err.to_string()))
 }
 
 /// Takes every complete message out of `buffer`. Anything that doesn't
@@ -274,18 +400,20 @@ fn drain_messages(
     buffer: &mut BytesMut,
     limits: &ConnectionLimits,
     owed: &mut OwedAnswers,
-) -> Result<Vec<PeerEvent>, String> {
+) -> Result<Vec<PeerEvent>, CloseReason> {
     let mut messages = Vec::new();
     loop {
-        if declared_length(buffer).is_some_and(|length| length > limits.max_message_len) {
-            return Err("The peer sent a message that is too large".into());
+        if let Some(length) = declared_length(buffer)
+            && length > limits.max_message_len
+        {
+            check_large_message(username, kind, buffer, length, limits)?;
         }
         let width = match kind {
             ConnectionKind::Peer => CodeWidth::U32,
             ConnectionKind::Distributed => CodeWidth::U8,
         };
         let frame =
-            take_frame(buffer, width).map_err(|err| format!("The peer sent bad data: {err}"))?;
+            take_frame(buffer, width).map_err(|err| CloseReason::BadFrame(err.to_string()))?;
         let Some(frame) = frame else {
             return Ok(messages);
         };
@@ -315,13 +443,43 @@ fn drain_messages(
                     message,
                 }),
         };
-        let event = event.map_err(|err| {
-            format!(
-                "The peer sent a message we couldn't read (code {}): {err}",
-                frame.code
-            )
+        let event = event.map_err(|error| CloseReason::Unreadable {
+            code: frame.code,
+            error,
         })?;
         messages.push(event);
+    }
+}
+
+/// Only a shared file list we asked for may be larger than the usual
+/// limit. The code follows the length, so a message that declares a large
+/// length is held until its code has arrived.
+fn check_large_message(
+    username: &str,
+    kind: ConnectionKind,
+    buffer: &[u8],
+    length: usize,
+    limits: &ConnectionLimits,
+) -> Result<(), CloseReason> {
+    let code = match kind {
+        ConnectionKind::Peer => buffer
+            .get(4..8)
+            .and_then(|code| code.try_into().ok())
+            .map(u32::from_le_bytes),
+        ConnectionKind::Distributed => buffer.get(4).copied().map(u32::from),
+    };
+    let Some(code) = code else {
+        return Ok(());
+    };
+    let allowed = kind == ConnectionKind::Peer
+        && PeerMessage::is_shared_file_list(code)
+        && length <= limits.max_file_list_len
+        && limits.expected_lists.is_expected(username);
+    if allowed {
+        Ok(())
+    } else {
+        tracing::debug!(%username, code, length, "refused a message over the size limit");
+        Err(CloseReason::TooLarge { code })
     }
 }
 
@@ -338,6 +496,7 @@ mod tests {
         ConnectionLimits {
             idle_timeout: Duration::from_secs(1),
             max_message_len,
+            max_file_list_len: max_message_len * 4,
             expected_lists: ExpectedLists::default(),
         }
     }
@@ -399,20 +558,51 @@ mod tests {
         assert!(messages.is_empty());
     }
 
+    fn large_header(length: u32, code: u32) -> BytesMut {
+        let mut buffer = BytesMut::from(&length.to_le_bytes()[..]);
+        buffer.extend_from_slice(&code.to_le_bytes());
+        buffer
+    }
+
+    fn drain_as_bob(
+        buffer: &mut BytesMut,
+        limits: &ConnectionLimits,
+    ) -> Result<usize, CloseReason> {
+        drain_messages(
+            1,
+            "bob",
+            ConnectionKind::Peer,
+            buffer,
+            limits,
+            &mut OwedAnswers::default(),
+        )
+        .map(|messages| messages.len())
+    }
+
     #[test]
     fn a_message_over_the_limit_is_refused_before_it_arrives() {
-        let mut buffer = BytesMut::from(&2048_u32.to_le_bytes()[..]);
-        assert!(
-            drain_messages(
-                1,
-                "bob",
-                ConnectionKind::Peer,
-                &mut buffer,
-                &limits(1024),
-                &mut OwedAnswers::default()
-            )
-            .is_err()
+        let mut buffer = large_header(2048, PeerMessage::UserInfoRequest.code());
+        assert_eq!(
+            drain_as_bob(&mut buffer, &limits(1024)),
+            Err(CloseReason::TooLarge { code: 15 })
         );
+    }
+
+    #[test]
+    fn only_a_share_list_we_asked_for_may_pass_the_usual_limit() {
+        let share_list = 5;
+        let limits = limits(1024);
+        assert!(drain_as_bob(&mut large_header(2048, share_list), &limits).is_err());
+
+        limits
+            .expected_lists
+            .expect("bob", Instant::now() + Duration::from_secs(60));
+        assert_eq!(
+            drain_as_bob(&mut large_header(2048, share_list), &limits),
+            Ok(0)
+        );
+        let too_large = drain_as_bob(&mut large_header(8192, share_list), &limits).unwrap_err();
+        assert!(too_large.is_file_list_too_large(), "{too_large}");
     }
 
     #[test]

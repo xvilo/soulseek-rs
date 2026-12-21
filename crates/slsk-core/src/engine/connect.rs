@@ -20,7 +20,9 @@ use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
 
 use super::files::FileConnection;
+use super::peers::LEADS_BACK_TO_US;
 use super::{Background, Engine, Timer};
+use crate::api::PortStatus;
 
 /// What to do with the connection once it's up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +104,7 @@ impl Engine {
         address: Option<SocketAddrV4>,
     ) {
         let token = self.next_token();
+        tracing::debug!(%username, ?kind, token, "reaching a peer directly and through the server");
         self.pending_connects.by_token.insert(
             token,
             PendingConnect {
@@ -141,6 +144,7 @@ impl Engine {
         let port = u16::try_from(port).unwrap_or(0);
         for token in waiting {
             if port == 0 || ip.is_unspecified() {
+                tracing::debug!(%username, token, "the server has no address for the peer");
                 self.direct_failed(token);
             } else {
                 self.start_direct(token, SocketAddrV4::new(ip, port));
@@ -159,6 +163,7 @@ impl Engine {
         };
         let timeout = self.config.peer_connect_timeout;
         let inbox = self.inbox.clone();
+        tracing::debug!(username = %pending.username, token, %address, "connecting to the peer's address");
         pending.direct = DirectAttempt::Trying(tokio::spawn(async move {
             let result = open_with(address, &init, timeout).await;
             let _ = inbox.send(Background::Connect(ConnectNews::Direct { token, result }));
@@ -171,9 +176,16 @@ impl Engine {
                 token,
                 result: Ok(stream),
             } => {
-                if let Some(pending) = self.take_pending(token) {
-                    self.connected(&pending, stream);
+                let Some(pending) = self.take_pending(token) else {
+                    return;
+                };
+                if self.peers.leads_back_to_us(stream.local_addr().ok()) {
+                    tracing::debug!(username = %pending.username, token, "the peer's address leads back to us");
+                    self.connect_failed(&pending, LEADS_BACK_TO_US);
+                    return;
                 }
+                tracing::debug!(username = %pending.username, token, "connected to the peer directly");
+                self.connected(&pending, stream);
             }
             ConnectNews::Direct {
                 token,
@@ -194,6 +206,7 @@ impl Engine {
     /// The server tells us the peer couldn't connect to us.
     pub(super) fn indirect_failed(&mut self, token: u32) {
         if let Some(pending) = self.pending_connects.by_token.get_mut(&token) {
+            tracing::debug!(username = %pending.username, token, "the peer could not connect to us");
             pending.indirect_failed = true;
             self.give_up_if_both_failed(token);
         }
@@ -215,7 +228,19 @@ impl Engine {
                 pending.indirect_failed && matches!(pending.direct, DirectAttempt::Failed)
             });
         if both_failed && let Some(pending) = self.take_pending(token) {
-            self.connect_failed(&pending, "The user can't be reached");
+            let reason = self.unreachable_reason("Neither of you could reach the other");
+            self.connect_failed(&pending, &reason);
+        }
+    }
+
+    /// Both directions failing usually means neither side's listening port
+    /// is open from the internet, so the reason points at ours, which is
+    /// the one the user can fix.
+    fn unreachable_reason(&self, what: &str) -> String {
+        let hint = format!("{what}: check that your listening port is reachable");
+        match &self.port_status {
+            PortStatus::Failed { reason } => format!("{hint} ({reason})"),
+            _ => hint,
         }
     }
 
@@ -236,7 +261,9 @@ impl Engine {
 
     pub(super) fn connect_timed_out(&mut self, token: u32) {
         if let Some(pending) = self.take_pending(token) {
-            self.connect_failed(&pending, "The user did not answer in time");
+            tracing::debug!(username = %pending.username, token, "reaching the peer timed out");
+            let reason = self.unreachable_reason("Neither of you could reach the other in time");
+            self.connect_failed(&pending, &reason);
         }
     }
 
@@ -246,6 +273,7 @@ impl Engine {
         let Some(pending) = self.take_pending(token) else {
             return Some(stream);
         };
+        tracing::debug!(username = %pending.username, token, "the peer connected to us through the server");
         self.connected(&pending, stream);
         None
     }

@@ -127,9 +127,7 @@ impl Engine {
         if port_changed {
             self.start_listening();
             if self.session.is_logged_in() {
-                self.send(ToServer::SetWaitPort {
-                    port: u32::from(self.settings.network.listen_port),
-                });
+                self.advertise_port();
             }
         } else if mapping_changed {
             self.start_port_mapping();

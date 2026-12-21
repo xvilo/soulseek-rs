@@ -60,6 +60,37 @@ async fn a_taken_port_is_reported() {
 }
 
 #[tokio::test]
+async fn a_port_that_could_not_be_bound_is_not_advertised() {
+    let taken = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let mut server = FakeServer::start().await;
+    let mut client =
+        TestClient::start_with(&server, |settings| settings.network.listen_port = port).await;
+
+    support::log_in(&mut server, &mut client).await;
+
+    server
+        .assert_not_sent_within(Duration::from_millis(200), |message| {
+            matches!(message, ToServer::SetWaitPort { .. })
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn moving_to_a_port_that_is_taken_withdraws_the_old_one() {
+    let (mut server, client) = support::logged_in(|_| {}).await;
+    let taken = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut settings = Settings::load(&client.paths).settings;
+    settings.network.listen_port = taken.local_addr().unwrap().port();
+
+    client.send(Command::UpdateSettings(Box::new(settings)));
+
+    server
+        .expect_message(ToServer::SetWaitPort { port: 0 })
+        .await;
+}
+
+#[tokio::test]
 async fn changing_the_listen_port_moves_the_listener() {
     let (mut server, client) = support::logged_in(|_| {}).await;
     let old_port = client.listen_port;

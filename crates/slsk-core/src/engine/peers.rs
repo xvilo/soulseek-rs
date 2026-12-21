@@ -3,6 +3,7 @@
 //! results arrive on whichever connection the peer chose.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 
 use bytes::Bytes;
 
@@ -10,14 +11,21 @@ use slsk_proto::peer::PeerMessage;
 use slsk_proto::peer_init::PeerInit;
 use slsk_proto::types::ConnectionType;
 use tokio::net::TcpStream;
+use tokio::time::Instant;
 
-use super::Engine;
 use super::connect::Purpose;
 use super::files::FileConnection;
 use super::listener::IncomingConnection;
 use super::peer_connection::{
-    ConnectionId, ConnectionKind, ConnectionLimits, ExpectedLists, Owed, PeerConnection, PeerEvent,
+    CloseReason, ConnectionId, ConnectionKind, ConnectionLimits, ExpectedLists, Owed,
+    PeerConnection, PeerEvent,
 };
+use super::requests::{PendingRequests, Request, Sent};
+use super::{Engine, Timer};
+
+/// Why a request fails when the address we reached is our own listener.
+pub(super) const LEADS_BACK_TO_US: &str =
+    "Their address leads back to this Seek, so they can't be reached there";
 
 #[derive(Default)]
 pub(super) struct Peers {
@@ -29,6 +37,11 @@ pub(super) struct Peers {
     queued: HashMap<String, Vec<PeerMessage>>,
     expected_lists: ExpectedLists,
     next_id: ConnectionId,
+    /// Connections that arrived from ourselves, by their source address.
+    from_ourselves: Vec<(Option<SocketAddr>, Instant)>,
+    /// When a connection from ourselves arrived that matched none of ours,
+    /// as happens through a router that rewrites the source address.
+    unmatched_from_ourselves: Option<Instant>,
 }
 
 impl Peers {
@@ -48,6 +61,18 @@ impl Peers {
         Some(removed)
     }
 
+    pub fn username_of(&self, connection: ConnectionId) -> Option<String> {
+        self.connections
+            .get(&connection)
+            .map(|open| open.username.clone())
+    }
+
+    /// Whether `address`, our end of a new connection, is where a
+    /// connection from ourselves came from.
+    pub fn leads_back_to_us(&self, address: Option<SocketAddr>) -> bool {
+        address.is_some() && self.from_ourselves.iter().any(|(from, _)| *from == address)
+    }
+
     /// The connection that has been quiet longest, other than those in
     /// `keep`.
     fn least_recently_used(&self, keep: &[ConnectionId]) -> Option<ConnectionId> {
@@ -60,6 +85,185 @@ impl Peers {
 }
 
 impl Engine {
+    fn requests(&self, request: Request) -> &PendingRequests {
+        match request {
+            Request::Browse => &self.browses,
+            Request::UserInfo => &self.user_infos,
+        }
+    }
+
+    fn requests_mut(&mut self, request: Request) -> &mut PendingRequests {
+        match request {
+            Request::Browse => &mut self.browses,
+            Request::UserInfo => &mut self.user_infos,
+        }
+    }
+
+    /// Sends a browse or user-info request. One sent on a connection that
+    /// has been quiet a while is checked on after `stale_request_timeout`,
+    /// so a connection that died unnoticed costs that long rather than the
+    /// whole request timeout.
+    pub(super) fn send_request(&mut self, username: &str, request: Request) {
+        let open = self
+            .peers
+            .by_user
+            .get(username)
+            .and_then(|id| Some((*id, self.peers.connections.get(id)?)));
+        let Some((id, connection)) = open else {
+            tracing::debug!(%username, ?request, "opening a connection for a request");
+            self.send_to_peer(username, request.message());
+            return;
+        };
+        let reused_at =
+            (!self.requests(request).has_retried(username)).then(|| connection.bytes_read());
+        let quiet = connection.quiet_for() >= self.config.stale_request_timeout;
+        tracing::debug!(%username, ?request, connection = id, quiet, "sent a request on an open connection");
+        self.send_to_peer(username, request.message());
+        self.requests_mut(request).sent(
+            username,
+            Sent {
+                connection: id,
+                reused_at,
+            },
+        );
+        if quiet && let Some(bytes) = reused_at {
+            self.start_timer(
+                self.config.stale_request_timeout,
+                Timer::StaleRequest {
+                    username: username.to_owned(),
+                    request,
+                    connection: id,
+                    bytes,
+                },
+            );
+        }
+    }
+
+    /// Nothing has arrived on the quiet connection since the request went
+    /// out, so it is taken for dead and the request is sent on a new one.
+    pub(super) fn stale_request_check(
+        &mut self,
+        username: &str,
+        request: Request,
+        connection: ConnectionId,
+        bytes: u64,
+    ) {
+        let still_waiting = self.requests(request).sent_on(username)
+            == Some(Sent {
+                connection,
+                reused_at: Some(bytes),
+            });
+        let silent = self
+            .peers
+            .connections
+            .get(&connection)
+            .is_some_and(|open| open.bytes_read() == bytes);
+        if still_waiting && silent {
+            tracing::debug!(%username, ?request, connection, "no answer on a quiet connection; trying a new one");
+            self.peers.close(connection);
+            self.retry_request(username, request);
+        }
+    }
+
+    fn retry_request(&mut self, username: &str, request: Request) {
+        if self.requests_mut(request).retry(username) {
+            self.send_request(username, request);
+        }
+    }
+
+    /// Requests that went out on a connection that has closed. One sent
+    /// on a connection that was already open, which closed before anything
+    /// came back, likely raced the peer closing an idle connection and is
+    /// sent again once; the others fail now rather than at their timeout.
+    fn connection_closed_under_requests(
+        &mut self,
+        connection: ConnectionId,
+        bytes_read: u64,
+        reason: &CloseReason,
+    ) {
+        for request in [Request::Browse, Request::UserInfo] {
+            for (username, sent) in self.requests(request).sent_on_connection(connection) {
+                if sent.reused_at == Some(bytes_read) {
+                    tracing::debug!(%username, ?request, %reason, "connection closed before an answer; trying a new one");
+                    self.retry_request(&username, request);
+                    continue;
+                }
+                let text = self.closed_request_text(request, reason);
+                self.request_failed(request, &username, &text);
+            }
+        }
+    }
+
+    fn closed_request_text(&self, request: Request, reason: &CloseReason) -> String {
+        let looped_back = self
+            .peers
+            .unmatched_from_ourselves
+            .is_some_and(|at| at.elapsed() < self.config.peer_connect_timeout);
+        if looped_back {
+            return LEADS_BACK_TO_US.to_owned();
+        }
+        if request == Request::Browse && reason.is_file_list_too_large() {
+            return "Their share list is too large for Seek to read".to_owned();
+        }
+        match (request, reason) {
+            (Request::Browse, CloseReason::Unreadable { error, .. }) => {
+                format!("Their share list couldn't be read: {error}")
+            }
+            (Request::Browse, _) => {
+                format!("The connection closed before the list arrived: {reason}")
+            }
+            (Request::UserInfo, _) => {
+                format!("The connection closed before their info arrived: {reason}")
+            }
+        }
+    }
+
+    fn request_failed(&mut self, request: Request, username: &str, reason: &str) {
+        match request {
+            Request::Browse => self.browse_failed(username, reason),
+            Request::UserInfo => self.user_info_failed(username, reason),
+        }
+    }
+
+    /// Someone connected to us with our own name: one of our own attempts
+    /// to reach a peer came back to our listener. The connection is
+    /// dropped, and whichever of ours it belongs to fails, whether that one
+    /// is already open or still connecting.
+    fn connection_from_ourselves(&mut self, stream: TcpStream) {
+        let source = stream.peer_addr().ok();
+        drop(stream);
+        tracing::debug!(?source, "a connection came from ourselves; closed it");
+        let now = Instant::now();
+        let keep = self.config.peer_connect_timeout;
+        self.peers
+            .from_ourselves
+            .retain(|(_, at)| now.duration_since(*at) < keep);
+        self.peers.from_ourselves.push((source, now));
+        let looped: Vec<ConnectionId> = self
+            .peers
+            .connections
+            .iter()
+            .filter(|(_, open)| source.is_some() && open.local_addr == source)
+            .map(|(id, _)| *id)
+            .collect();
+        if looped.is_empty() {
+            self.peers.unmatched_from_ourselves = Some(now);
+        }
+        for id in looped {
+            self.peers.close(id);
+            for request in [Request::Browse, Request::UserInfo] {
+                for (username, _) in self.requests(request).sent_on_connection(id) {
+                    self.request_failed(request, &username, LEADS_BACK_TO_US);
+                }
+            }
+        }
+    }
+
+    fn is_own_name(&self, username: &str) -> bool {
+        let own = self.session.username();
+        !own.is_empty() && own == username
+    }
+
     /// Sends on the user's connection, opening one first if needed.
     pub(super) fn send_to_peer(&mut self, username: &str, message: PeerMessage) {
         if matches!(
@@ -120,10 +324,21 @@ impl Engine {
 
     fn flush_queue(&mut self, username: &str, id: ConnectionId) {
         let queued = self.peers.queued.remove(username).unwrap_or_default();
-        if let Some(connection) = self.peers.connections.get_mut(&id) {
-            for message in &queued {
-                connection.send(message);
-            }
+        let Some(connection) = self.peers.connections.get_mut(&id) else {
+            return;
+        };
+        for message in &queued {
+            connection.send(message);
+        }
+        for request in queued.iter().filter_map(Request::of) {
+            tracing::debug!(%username, ?request, connection = id, "sent a request on a new connection");
+            self.requests_mut(request).sent(
+                username,
+                Sent {
+                    connection: id,
+                    reused_at: None,
+                },
+            );
         }
     }
 
@@ -158,6 +373,7 @@ impl Engine {
         let limits = ConnectionLimits {
             idle_timeout: self.config.peer_idle_timeout,
             max_message_len: self.config.max_peer_message_len,
+            max_file_list_len: self.config.max_file_list_len,
             expected_lists: self.peers.expected_lists.clone(),
         };
         let connection =
@@ -181,6 +397,9 @@ impl Engine {
     pub(super) fn incoming_connection(&mut self, incoming: IncomingConnection) {
         let IncomingConnection { init, stream } = incoming;
         match init {
+            PeerInit::PeerInit { username, .. } if self.is_own_name(&username) => {
+                self.connection_from_ourselves(stream);
+            }
             PeerInit::PeerInit {
                 username,
                 kind: ConnectionType::Peer,
@@ -241,6 +460,7 @@ impl Engine {
                 if closed.kind == ConnectionKind::Distributed {
                     self.parent_closed(connection);
                 }
+                self.connection_closed_under_requests(connection, closed.bytes_read(), &reason);
             }
         }
     }

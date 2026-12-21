@@ -38,7 +38,7 @@ use slsk_proto::types::UserStatus;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
 
-use crate::api::{Command, ConnectionState, Event, NoticeLevel};
+use crate::api::{Command, ConnectionState, Event, NoticeLevel, PortStatus};
 pub use config::{EngineConfig, PortMappingMode};
 use connect::PendingConnects;
 use distributed::Distributed;
@@ -127,6 +127,8 @@ struct Engine {
     inbox: mpsc::UnboundedSender<Background>,
     listener: Option<Listener>,
     port_mapping: Option<PortMapping>,
+    /// The last port status the front-ends were told, for failure reasons.
+    port_status: PortStatus,
     peers: Peers,
     pending_connects: PendingConnects,
     /// Tokens for our searches and connection requests. The server and
@@ -171,6 +173,7 @@ impl Engine {
             inbox,
             listener: None,
             port_mapping: None,
+            port_status: PortStatus::Unknown,
             peers: Peers::default(),
             pending_connects: PendingConnects::default(),
             last_token: 0,
@@ -208,6 +211,24 @@ impl Engine {
 
     fn emit_connection(&self, state: ConnectionState) {
         self.emit(Event::Connection(state));
+    }
+
+    fn set_port_status(&mut self, status: PortStatus) {
+        self.port_status = status.clone();
+        self.emit(Event::Port(status));
+    }
+
+    /// Tells the server the port peers can reach us on. Without a listener
+    /// it says 0, so peers don't spend their connect timeout on a port
+    /// nobody answers.
+    fn advertise_port(&self) {
+        let port = self.listener.as_ref().map_or(0, |listener| listener.port);
+        if port == 0 {
+            tracing::debug!("not listening; told the server we have no port");
+        }
+        self.send(ToServer::SetWaitPort {
+            port: u32::from(port),
+        });
     }
 
     /// Offline, a command for the server can't be carried out, so the user
@@ -506,9 +527,14 @@ impl Engine {
             username: self.session.username().to_owned(),
             motd,
         });
-        self.send(ToServer::SetWaitPort {
-            port: u32::from(self.settings.network.listen_port),
-        });
+        if self.listener.is_some() {
+            self.advertise_port();
+        } else {
+            self.notice(
+                NoticeLevel::Warning,
+                "Seek isn't listening for other users, so only those who accept connections can reach you",
+            );
+        }
         self.send(ToServer::SetStatus {
             status: self.own_status(),
         });

@@ -32,6 +32,11 @@ pub struct EngineConfig {
     pub peer_idle_timeout: Duration,
     /// How long a browse or user-info request waits for the peer's answer.
     pub peer_request_timeout: Duration,
+    /// A browse or user-info request sent on a connection that had been
+    /// quiet this long is sent again on a new connection if nothing at all
+    /// arrives within this time, since a quiet connection may have died
+    /// without either side noticing.
+    pub stale_request_timeout: Duration,
     pub max_peer_connections: usize,
     /// Accepted connections that haven't said who they are yet. More are
     /// closed at once, so silent sockets can't use up our file descriptors.
@@ -40,9 +45,14 @@ pub struct EngineConfig {
     /// to other users' searches are dropped and the server's requests to
     /// connect to a peer are declined.
     pub max_pending_connects: usize,
-    /// The largest message a peer may send. A shared file list of a big
-    /// share is the largest legitimate one.
+    /// The largest message a peer may send, other than a shared file list
+    /// we asked for.
     pub max_peer_message_len: usize,
+    /// The largest shared file list we read from a peer we asked.
+    pub max_file_list_len: usize,
+    /// How long a peer browsing us before our shares have loaded for the
+    /// first time waits for them, before getting an empty list.
+    pub first_share_load_wait: Duration,
     pub max_results_per_search: usize,
     /// How long each step of starting a transfer may take: the token and
     /// offset on a file connection, and the uploader's connection after we
@@ -92,10 +102,13 @@ impl Default for EngineConfig {
             peer_connect_timeout: Duration::from_secs(20),
             peer_idle_timeout: Duration::from_mins(2),
             peer_request_timeout: Duration::from_mins(2),
+            stale_request_timeout: Duration::from_secs(20),
             max_peer_connections: 200,
             max_pending_handshakes: 100,
             max_pending_connects: 100,
             max_peer_message_len: 64 * 1024 * 1024,
+            max_file_list_len: slsk_proto::peer::MAX_FILE_LIST_MESSAGE_LEN,
+            first_share_load_wait: Duration::from_mins(1),
             max_results_per_search: 2000,
             file_handshake_timeout: Duration::from_mins(1),
             transfer_retry_delay: Duration::from_secs(30),

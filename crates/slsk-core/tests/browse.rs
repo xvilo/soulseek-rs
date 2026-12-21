@@ -638,3 +638,240 @@ async fn nobody_sees_our_files_when_browsing_is_off_until_it_is_on_again() {
     };
     assert!(!folders.is_empty(), "expected our folders");
 }
+
+#[tokio::test]
+async fn browsing_while_logged_out_fails_at_once() {
+    let server = FakeServer::start().await;
+    let mut client = TestClient::start(&server).await;
+
+    client.send(Command::BrowseUser("bob".into()));
+
+    assert_eq!(
+        browse_result(&mut client).await,
+        Err("Not logged in to the server".to_owned())
+    );
+}
+
+/// A client whose requests wait a minute, so a failure that arrives within
+/// the test's timeout came from something other than the request timer.
+async fn patient_client(config: slsk_core::EngineConfig) -> (FakeServer, TestClient) {
+    let mut server = FakeServer::start().await;
+    let config = slsk_core::EngineConfig {
+        peer_request_timeout: Duration::from_mins(1),
+        ..config
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    support::log_in(&mut server, &mut client).await;
+    (server, client)
+}
+
+#[tokio::test]
+async fn a_connection_closing_under_a_browse_fails_it_with_the_reason() {
+    let (mut server, mut client) = patient_client(support::fast_config()).await;
+    let bob = FakePeer::listen().await;
+
+    client.send(Command::BrowseUser("bob".into()));
+    server.answer_peer_address("bob", bob.port).await;
+    let mut connection = bob.accept().await;
+    connection.recv_init().await;
+    assert_eq!(connection.recv().await, PeerMessage::GetSharedFileList);
+    drop(connection);
+
+    let reason = browse_result(&mut client).await.unwrap_err();
+    assert!(
+        reason.starts_with("The connection closed before the list arrived"),
+        "{reason}"
+    );
+}
+
+#[tokio::test]
+async fn a_share_list_too_large_to_read_fails_the_browse_with_that_reason() {
+    let config = slsk_core::EngineConfig {
+        max_peer_message_len: 256,
+        max_file_list_len: 1024,
+        ..support::fast_config()
+    };
+    let (mut server, mut client) = patient_client(config).await;
+    let bob = FakePeer::listen().await;
+
+    client.send(Command::BrowseUser("bob".into()));
+    server.answer_peer_address("bob", bob.port).await;
+    let mut connection = bob.accept().await;
+    connection.recv_init().await;
+    connection.recv().await;
+    let folders = (0..1000)
+        .map(|n| SharedFolder {
+            path: format!("Bob\\{n:x}{}", n * 7919),
+            files: Vec::new(),
+        })
+        .collect();
+    connection
+        .send(PeerMessage::SharedFileList {
+            folders,
+            private_folders: Vec::new(),
+        })
+        .await;
+
+    assert_eq!(
+        browse_result(&mut client).await,
+        Err("Their share list is too large for Seek to read".to_owned())
+    );
+}
+
+/// Browses bob once over a connection he accepts, and returns it.
+async fn browse_bob_once(
+    server: &mut FakeServer,
+    client: &mut TestClient,
+    bob: &FakePeer,
+) -> PeerStream {
+    client.send(Command::BrowseUser("bob".into()));
+    server.answer_peer_address("bob", bob.port).await;
+    let mut connection = bob.accept().await;
+    connection.recv_init().await;
+    answer_browse(&mut connection).await;
+    assert_eq!(browse_result(client).await, Ok(bobs_folders()));
+    connection
+}
+
+async fn answer_browse(connection: &mut PeerStream) {
+    assert_eq!(connection.recv().await, PeerMessage::GetSharedFileList);
+    connection
+        .send(PeerMessage::SharedFileList {
+            folders: bobs_folders(),
+            private_folders: Vec::new(),
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_browse_on_a_quiet_connection_that_died_is_sent_again_on_a_new_one() {
+    let config = slsk_core::EngineConfig {
+        stale_request_timeout: Duration::from_millis(200),
+        ..support::fast_config()
+    };
+    let (mut server, mut client) = patient_client(config).await;
+    let bob = FakePeer::listen().await;
+    let mut dead = browse_bob_once(&mut server, &mut client, &bob).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    client.send(Command::BrowseUser("bob".into()));
+    assert_eq!(dead.recv().await, PeerMessage::GetSharedFileList);
+    server.answer_peer_address("bob", bob.port).await;
+    let mut fresh = bob.accept().await;
+    fresh.recv_init().await;
+    answer_browse(&mut fresh).await;
+
+    assert_eq!(browse_result(&mut client).await, Ok(bobs_folders()));
+    dead.expect_closed().await;
+}
+
+#[tokio::test]
+async fn a_browse_whose_reused_connection_closes_unanswered_is_sent_again() {
+    let (mut server, mut client) = patient_client(support::fast_config()).await;
+    let bob = FakePeer::listen().await;
+    let mut old = browse_bob_once(&mut server, &mut client, &bob).await;
+
+    client.send(Command::BrowseUser("bob".into()));
+    assert_eq!(old.recv().await, PeerMessage::GetSharedFileList);
+    drop(old);
+    server.answer_peer_address("bob", bob.port).await;
+    let mut fresh = bob.accept().await;
+    fresh.recv_init().await;
+    answer_browse(&mut fresh).await;
+
+    assert_eq!(browse_result(&mut client).await, Ok(bobs_folders()));
+}
+
+#[tokio::test]
+async fn asking_to_browse_a_user_twice_sends_one_request() {
+    let (mut server, mut client) = support::logged_in(|_| {}).await;
+    let bob = FakePeer::listen().await;
+
+    client.send(Command::BrowseUser("bob".into()));
+    client.send(Command::BrowseUser("bob".into()));
+    server.answer_peer_address("bob", bob.port).await;
+    let mut connection = bob.accept().await;
+    connection.recv_init().await;
+    answer_browse(&mut connection).await;
+
+    assert_eq!(browse_result(&mut client).await, Ok(bobs_folders()));
+    assert_eq!(
+        connection
+            .count_until_quiet(Duration::from_millis(200))
+            .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn browsing_an_address_that_leads_back_to_us_fails_with_that_reason() {
+    let (mut server, mut client) = patient_client(support::fast_config()).await;
+
+    client.send(Command::BrowseUser("bob".into()));
+    server.answer_peer_address("bob", client.listen_port).await;
+
+    let reason = browse_result(&mut client).await.unwrap_err();
+    assert!(reason.contains("leads back to this Seek"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_peer_neither_side_can_reach_is_blamed_on_our_listening_port() {
+    let occupied = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = occupied.local_addr().unwrap().port();
+    let mut server = FakeServer::start().await;
+    let config = slsk_core::EngineConfig {
+        peer_connect_timeout: Duration::from_mins(1),
+        peer_request_timeout: Duration::from_mins(1),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(
+        server.port,
+        |settings| settings.network.listen_port = port,
+        config,
+    )
+    .await;
+    support::log_in(&mut server, &mut client).await;
+
+    client.send(Command::BrowseUser("bob".into()));
+    let (token, _) = server.expect_connect_to_peer("bob").await;
+    server.answer_peer_address("bob", 0).await;
+    server.send(FromServer::CantConnectToPeer { token }).await;
+
+    let reason = browse_result(&mut client).await.unwrap_err();
+    assert!(
+        reason.starts_with("Neither of you could reach the other"),
+        "{reason}"
+    );
+    assert!(
+        reason.contains(&format!("Could not listen on port {port}")),
+        "{reason}"
+    );
+}
+
+#[tokio::test]
+async fn a_peer_browsing_before_our_shares_load_gets_them_once_loaded() {
+    let share_root = tempfile::tempdir().unwrap();
+    let music = share_root.path().join("Music");
+    for n in 0..2000 {
+        let folder = music.join(format!("Album {}", n / 20));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(format!("track {n}.mp3")), b"not audio").unwrap();
+    }
+    let server = FakeServer::start().await;
+    let client = TestClient::start_unscanned(
+        tempfile::tempdir().unwrap(),
+        server.port,
+        |settings| settings.shares.folders = vec![music],
+        support::fast_config(),
+    )
+    .await;
+    let mut bob = PeerStream::connect_as(client.listen_port, "bob", ConnectionType::Peer).await;
+
+    bob.send(PeerMessage::GetSharedFileList).await;
+
+    let PeerMessage::SharedFileList { folders, .. } = bob.recv().await else {
+        panic!("expected our file list");
+    };
+    let files: usize = folders.iter().map(|folder| folder.files.len()).sum();
+    assert_eq!(files, 2000);
+}

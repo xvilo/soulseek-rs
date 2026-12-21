@@ -102,6 +102,7 @@ impl Engine {
         self.shares.index = Arc::new(index);
         self.shares.generation += 1;
         self.shares.share_list.forget_frame();
+        self.shares_ready_for_browsing();
         let (folders, files) = self.shares.counts();
         self.emit(Event::SharesScanned { folders, files });
         if self.session.is_logged_in() {

@@ -15,7 +15,7 @@ use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
 use super::{Background, Engine};
-use crate::api::{Event, NoticeLevel, PortStatus};
+use crate::api::{NoticeLevel, PortStatus};
 
 /// A real peer-init message is a username and a few bytes; anything longer
 /// is not a Soulseek peer.
@@ -156,9 +156,9 @@ impl Engine {
             Err(err) => {
                 self.stop_port_mapping();
                 let reason = format!("Could not listen on port {port}: {err}");
-                self.emit(Event::Port(PortStatus::Failed {
+                self.set_port_status(PortStatus::Failed {
                     reason: reason.clone(),
-                }));
+                });
                 self.notice(NoticeLevel::Error, reason);
             }
         }

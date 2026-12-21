@@ -91,6 +91,24 @@ impl TestClient {
         edit: impl FnOnce(&mut Settings),
         config: EngineConfig,
     ) -> Self {
+        let mut client = Self::start_unscanned(root, server_port, edit, config).await;
+        client.initial_shares = client
+            .expect_event_keeping_others(|event| match event {
+                Event::SharesScanned { folders, files } => Some((*folders, *files)),
+                _ => None,
+            })
+            .await;
+        client
+    }
+
+    /// Starts an engine and returns once it listens, likely before the
+    /// share scan it starts with has finished.
+    pub async fn start_unscanned(
+        root: TempDir,
+        server_port: u16,
+        edit: impl FnOnce(&mut Settings),
+        config: EngineConfig,
+    ) -> Self {
         let paths = Paths::under(root.path());
         paths.ensure_dirs().unwrap();
         let mut settings = Settings::default_for(&paths);
@@ -119,12 +137,6 @@ impl TestClient {
         test_client.initial_port = test_client
             .expect_event_keeping_others(|event| match event {
                 Event::Port(status) => Some(status.clone()),
-                _ => None,
-            })
-            .await;
-        test_client.initial_shares = test_client
-            .expect_event_keeping_others(|event| match event {
-                Event::SharesScanned { folders, files } => Some((*folders, *files)),
                 _ => None,
             })
             .await;

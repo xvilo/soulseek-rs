@@ -12,7 +12,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use super::{Background, Engine, PortMappingMode};
-use crate::api::{Event, PortStatus};
+use crate::api::PortStatus;
 
 const DESCRIPTION: &str = "Seek";
 
@@ -50,21 +50,21 @@ impl PortMapping {
 impl Engine {
     pub(super) fn start_port_mapping(&mut self) {
         self.stop_port_mapping();
-        let Some(listener) = &self.listener else {
+        let Some(port) = self.listener.as_ref().map(|listener| listener.port) else {
             return;
         };
         if self.config.port_mapping == PortMappingMode::Disabled
             || !self.settings.network.port_mapping
         {
-            self.emit(Event::Port(PortStatus::Unmapped));
+            self.set_port_status(PortStatus::Unmapped);
             return;
         }
-        self.emit(Event::Port(PortStatus::Unknown));
+        self.set_port_status(PortStatus::Unknown);
         let times = MappingTimes {
             timeout: self.config.port_mapping_timeout,
             lease: self.config.port_mapping_lease,
         };
-        self.port_mapping = Some(PortMapping::start(listener.port, times, self.inbox.clone()));
+        self.port_mapping = Some(PortMapping::start(port, times, self.inbox.clone()));
     }
 
     /// The old mapping is removed in the background.

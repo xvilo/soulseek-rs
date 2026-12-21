@@ -8,13 +8,15 @@ use bytes::Bytes;
 use slsk_proto::peer::PeerMessage;
 
 use super::Engine;
+use super::browse::BuiltShareList;
 use super::connect::ConnectNews;
 use super::listener::IncomingConnection;
 use super::peer_connection::{ConnectionId, Owed, PeerEvent};
+use super::requests::Request;
 use super::server::LinkId;
 use super::shares::SharesNews;
 use super::transfers::{TransferNews, TransferTimer};
-use crate::api::{Event, PortStatus};
+use crate::api::PortStatus;
 
 #[derive(Debug)]
 pub(super) enum Background {
@@ -32,10 +34,11 @@ pub(super) enum Background {
         answering: Owed,
         frame: Vec<u8>,
     },
-    /// Our encoded share list, built from the index of this generation.
+    /// Our share list, built from the index of this generation; `None`
+    /// when building it failed.
     ShareList {
         generation: u64,
-        frame: Bytes,
+        built: Option<BuiltShareList>,
     },
     SendToPeer {
         username: String,
@@ -61,6 +64,17 @@ pub(super) enum Timer {
     Transfer(TransferTimer),
     /// The server took too long to answer the login on this connection.
     Login(LinkId),
+    /// Time to check whether anything arrived on a quiet connection a
+    /// request went out on, which had read `bytes` by then.
+    StaleRequest {
+        username: String,
+        request: Request,
+        connection: ConnectionId,
+        bytes: u64,
+    },
+    /// Peers asked for our share list before our shares first loaded, and
+    /// have waited long enough.
+    FirstShareLoad,
 }
 
 impl Engine {
@@ -70,15 +84,15 @@ impl Engine {
             Background::Incoming(incoming) => self.incoming_connection(incoming),
             Background::Connect(news) => self.handle_connect_news(news),
             Background::Shares(news) => self.handle_shares_news(news),
-            Background::Port(status) => self.emit(Event::Port(status)),
+            Background::Port(status) => self.set_port_status(status),
             Background::Timer(timer) => self.timer_fired(timer),
             Background::Reply {
                 connection,
                 answering,
                 frame,
             } => self.send_answer_on(connection, answering, Bytes::from(frame)),
-            Background::ShareList { generation, frame } => {
-                self.share_list_built(generation, frame);
+            Background::ShareList { generation, built } => {
+                self.share_list_built(generation, built);
             }
             Background::SendToPeer { username, message } => self.send_to_peer(&username, message),
             Background::Transfer(news) => self.handle_transfer_news(news),
@@ -104,6 +118,13 @@ impl Engine {
             }
             Timer::Transfer(timer) => self.transfer_timer_fired(timer),
             Timer::Login(link) => self.login_timed_out(link),
+            Timer::StaleRequest {
+                username,
+                request,
+                connection,
+                bytes,
+            } => self.stale_request_check(&username, request, connection, bytes),
+            Timer::FirstShareLoad => self.first_share_load_overdue(),
         }
     }
 }
