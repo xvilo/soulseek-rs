@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Pairing } from "../api/socket";
 import type { Settings } from "../api/types";
 import { Link } from "../components/Link";
+import { formatDateTime } from "../format";
+import type { Grant } from "../oauth";
 import type { RouteOf } from "../router";
 import { useSeek, useSocket } from "../store";
 import { AppearanceSettings } from "./AppearanceSettings";
@@ -236,6 +238,65 @@ function PairDevice({ hidden }: { hidden: boolean }) {
   );
 }
 
+/** The MCP apps someone approved on the consent screen, each with a way to
+ * cut it off. */
+function ConnectedApps({ hidden }: { hidden: boolean }) {
+  const socket = useSocket();
+  const [grants, setGrants] = useState<Grant[] | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (hidden) return;
+    let current = true;
+    void socket.grants().then((result) => {
+      if (!current) return;
+      setGrants(result);
+      setFailed(result === null);
+    });
+    return () => {
+      current = false;
+    };
+  }, [socket, hidden]);
+
+  const revoke = (grant: Grant) => {
+    void socket.revokeGrant(grant.id).then((done) => {
+      if (done) setGrants((list) => list?.filter((other) => other.id !== grant.id) ?? null);
+      else setFailed(true);
+    });
+  };
+
+  return (
+    <fieldset hidden={hidden} className="pair">
+      <legend>Connected apps</legend>
+      <p className="muted">
+        AI agents you let in through MCP at <code>{`${location.origin}/mcp`}</code>. Revoking one ends its access at
+        once.
+      </p>
+      {grants === null && !failed && <p className="muted">Loading…</p>}
+      {grants?.length === 0 && <p className="muted">No apps are connected.</p>}
+      {grants && grants.length > 0 && (
+        <ul className="grants">
+          {grants.map((grant) => (
+            <li key={grant.id}>
+              <div className="grow">
+                <strong>{grant.client_name}</strong>
+                <div className="muted">
+                  {grant.scopes.join(", ")} · approved {formatDateTime(grant.created_at)} ·{" "}
+                  {grant.last_used_at ? `last used ${formatDateTime(grant.last_used_at)}` : "never used"}
+                </div>
+              </div>
+              <button type="button" onClick={() => revoke(grant)}>
+                Revoke
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {failed && <p className="error">seekd couldn't list or revoke the connected apps.</p>}
+    </fieldset>
+  );
+}
+
 export function SettingsScreen({ route, onForgetToken }: { route: RouteOf<"settings">; onForgetToken: () => void }) {
   const socket = useSocket();
   const { state, capabilities } = useSeek();
@@ -275,6 +336,7 @@ export function SettingsScreen({ route, onForgetToken }: { route: RouteOf<"setti
             hidden={page !== "general"}
           />
           <PairDevice hidden={page !== "general"} />
+          {capabilities.mcp && <ConnectedApps hidden={page !== "general"} />}
         </>
       ) : (
         <p className="empty">Waiting for settings…</p>

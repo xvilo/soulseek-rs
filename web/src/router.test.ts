@@ -138,6 +138,16 @@ describe("round trips", () => {
   });
 });
 
+describe("the consent page", () => {
+  it("is the one page under /oauth, and needs a request", () => {
+    expect(parse("/oauth/consent?request=abc-_123")).toEqual({ page: "consent", request: "abc-_123" });
+    expect(roundTrip({ page: "consent", request: "a+b/c=" })).toEqual({ page: "consent", request: "a+b/c=" });
+    expect(parse("/oauth/consent")).toBeNull();
+    expect(parse("/oauth/authorize?request=abc")).toBeNull();
+    expect(parse("/oauth/consent/extra?request=abc")).toBeNull();
+  });
+});
+
 describe("isReserved", () => {
   it("covers the paths seekd serves itself", () => {
     for (const path of ["/api", "/api/ws", "/oauth/consent", "/oauth", "/mcp", "/healthz", "/readyz"]) {

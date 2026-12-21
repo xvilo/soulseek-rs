@@ -9,6 +9,7 @@ import {
   startBrowse,
   startSearch,
 } from "./reducer";
+import type { ConsentRequest, Grant, Scope } from "../oauth";
 import type { Appearance } from "../theme";
 import type {
   AppState,
@@ -246,6 +247,58 @@ export class SeekSocket {
       return response.ok ? ((await response.json()) as Pairing) : null;
     } catch {
       return null;
+    }
+  }
+
+  /** A pending MCP authorization request, or why it can't be shown. */
+  async consentRequest(id: string): Promise<ConsentRequest | { error: string }> {
+    try {
+      const response = await fetch(`/api/oauth/requests/${encodeURIComponent(id)}`, {
+        headers: { Authorization: `Bearer ${this.token}` },
+      });
+      if (response.ok) return (await response.json()) as ConsentRequest;
+      return { error: (await response.text()) || `seekd answered ${response.status}.` };
+    } catch {
+      return { error: "Couldn't reach seekd." };
+    }
+  }
+
+  /** Approves with `scopes`, or denies when `scopes` is `null`. Returns the
+   * address to send the browser back to the app with. */
+  async answerConsent(id: string, scopes: Scope[] | null): Promise<{ redirect: string } | { error: string }> {
+    const action = scopes ? "approve" : "deny";
+    try {
+      const response = await fetch(`/api/oauth/requests/${encodeURIComponent(id)}/${action}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
+        body: scopes ? JSON.stringify({ scopes }) : undefined,
+      });
+      if (response.ok) return (await response.json()) as { redirect: string };
+      return { error: (await response.text()) || `seekd answered ${response.status}.` };
+    } catch {
+      return { error: "Couldn't reach seekd." };
+    }
+  }
+
+  /** The MCP apps someone approved, or `null` when seekd didn't say. */
+  async grants(): Promise<Grant[] | null> {
+    try {
+      const response = await fetch("/api/oauth/grants", { headers: { Authorization: `Bearer ${this.token}` } });
+      return response.ok ? ((await response.json()) as Grant[]) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async revokeGrant(id: number): Promise<boolean> {
+    try {
+      const response = await fetch(`/api/oauth/grants/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${this.token}` },
+      });
+      return response.ok || response.status === 404;
+    } catch {
+      return false;
     }
   }
 

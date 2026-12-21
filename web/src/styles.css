@@ -224,6 +224,53 @@ a.link:hover {
   width: min(400px, 100%);
 }
 
+.consent-name {
+  word-break: break-word;
+}
+
+.consent-scopes {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin: 0.4rem 0;
+}
+
+.consent-scopes label.check {
+  align-items: flex-start;
+}
+
+.consent-scopes small {
+  display: block;
+  font-size: 0.85em;
+}
+
+.grants {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.grants li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+}
+
+.grants li:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.grants .grow {
+  min-width: 0;
+  word-break: break-word;
+}
+
 label {
   display: flex;
   flex-direction: column;
@@ -727,7 +774,8 @@ fieldset > button {
   align-self: flex-start;
 }
 
-.settings + .pair {
+.settings + .pair,
+.pair + .pair {
   max-width: 640px;
   margin-top: 1rem;
 }

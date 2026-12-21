@@ -13,9 +13,13 @@ export type ShellRoute =
   | { page: "users"; user: string | null }
   | { page: "settings"; tab: SettingsTab };
 
+/** The page an MCP app's authorization request waits on, drawn without the
+ * shell. */
+export type ConsentRoute = { page: "consent"; request: string };
+
 /** Every route; a page drawn without the shell joins this union and gets
  * its own case in `App`. */
-export type Route = ShellRoute;
+export type Route = ShellRoute | ConsentRoute;
 
 export type Page = ShellRoute["page"];
 export type RouteOf<P extends Page> = Extract<ShellRoute, { page: P }>;
@@ -23,7 +27,7 @@ export type RouteOf<P extends Page> = Extract<ShellRoute, { page: P }>;
 const SHELL_PAGES: Page[] = ["search", "transfers", "rooms", "chat", "browse", "users", "settings"];
 
 export function isShellRoute(route: Route): route is ShellRoute {
-  return SHELL_PAGES.includes(route.page);
+  return (SHELL_PAGES as string[]).includes(route.page);
 }
 
 const TRANSFER_FILTERS: TransferFilter[] = ["all", "active", "queued", "done", "failed"];
@@ -111,6 +115,10 @@ export function parseRoute(pathname: string, search: string): Route | null {
       const tab = SETTINGS_TABS.find((t) => t === rest[0]);
       return tab && rest.length === 1 ? { page: "settings", tab } : null;
     }
+    case "oauth": {
+      const request = params.get("request");
+      return rest.length === 1 && rest[0] === "consent" && request ? { page: "consent", request } : null;
+    }
     default:
       return null;
   }
@@ -146,6 +154,8 @@ export function formatRoute(route: Route): string {
       return withName("browse", "user", route.user, [["folder", route.user ? route.folder : null]]);
     case "settings":
       return route.tab === "general" ? "/settings" : `/settings/${route.tab}`;
+    case "consent":
+      return withQuery("/oauth/consent", [["request", route.request]]);
   }
 }
 
