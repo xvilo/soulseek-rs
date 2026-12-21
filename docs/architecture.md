@@ -72,6 +72,8 @@ On the app side, `slsk_remote::connect` (`crates/slsk-remote/src/client.rs`) ret
 
 The web UI (`web/`) speaks the same protocol. Its TypeScript types are generated from the Rust ones with `ts-rs` (`cargo test -p slsk-model --features ts --lib export_bindings`), and `web/src/api/reducer.ts` copies `AppState::apply`. `crates/slsk-model/tests/web_fixture.rs` writes a list of events and the state the Rust reducer builds from them to `web/src/api/fixtures/golden.json`, and the web UI's tests replay it, so the two reducers can't drift apart.
 
+Every page and selection in the web UI has a URL, so it can be linked, reloaded or opened in a new tab: `/search?q=QUERY`, `/transfers` and `/transfers/uploads` (with `?filter=active`, `queued`, `done` or `failed`), `/rooms/ROOM`, `/chat/USER`, `/browse/USER?folder=PATH`, `/users/USER` and `/settings/appearance`. `web/src/router.ts` reads and writes them with the History API, and `seekd` answers any path it doesn't serve itself with `index.html`. Opening a link does what reaching the page by hand would: a room link joins the room, a browse link asks for the shares, and a search link starts the search unless a tab already has it. Names go in the path percent-encoded, except names made only of dots, which browsers drop from paths; those use `?room=` or `?user=`. `/api`, `/oauth`, `/mcp`, `/healthz` and `/readyz` are left to `seekd`.
+
 Tests: `two_front_ends_share_one_session`, `a_wrong_token_is_refused` and `front_ends_cannot_stop_the_daemon_or_borrow_search_ids` in `crates/slsk-daemon/tests/attach.rs`.
 
 ## Connection kinds
@@ -138,6 +140,7 @@ Unit tests sit next to the code they test, in `#[cfg(test)]` modules. Tests that
 | `slsk-gui` | `src/ui_tests.rs` | The root view driven through GPUI's `TestAppContext`. |
 | `slsk-daemon` | `tests/attach.rs` | A real `seekd` against the fake server, with apps attached over the WebSocket. |
 | `web/` | `src/api/reducer.test.ts` | The TypeScript reducer replays the golden fixture (`npm test`). |
+| `web/` | `src/router.test.ts` | Every URL the web UI writes reads back as the same page, including names with `/`, `#`, `%`, spaces and dots. |
 
 The `slsk-core` tests share `crates/slsk-core/tests/support/`. `FakeServer` (`fake_server.rs`) accepts the engine's server connection on a loopback port and lets a test read what the engine sends and script the replies. `FakePeer` (`fake_peer.rs`) connects to the engine's listening port or accepts the engine's connections. `TestClient` (`mod.rs`) starts a real engine in a temporary folder with short timeouts and port mapping off. The fakes use the `slsk-proto` types, so they speak exactly the messages the engine does.
 

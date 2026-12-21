@@ -6,6 +6,8 @@ This page covers `seekd`, which runs the Seek engine without a window: on your o
 
 `seekd` starts the same engine the apps start, and serves it over a WebSocket at `/api/ws` on its HTTP port. Every attached app, including the web UI in a browser, sees the same connection, transfers, rooms, private chats and settings. Search tabs and browsed shares belong to the app that opened them. Quitting an app leaves `seekd` and its downloads running. The [architecture page](architecture.md#seekd-and-attached-apps) describes the protocol. Appearance is a setting too, so a theme picked in the web UI also changes the attached apps. The web UI offers the built-in themes and those in `seekd`'s own themes folder; an app that doesn't have a custom theme in its own themes folder falls back to the default.
 
+Every page in the web UI has its own URL, such as `/rooms/ROOM`, `/browse/USER` or `/search?q=QUERY`, so you can bookmark or share one; whoever opens it still needs the access token. Opening one before entering the access token or logging in to Soulseek shows that page afterwards. The [architecture page](architecture.md#seekd-and-attached-apps) lists them.
+
 Every app has to send the **access token** `seekd` was started with. Use letters, digits, `-`, `_` and `.` only, since the browser sends it in a header that allows nothing else; `openssl rand -hex 24` makes a good one. Anyone with it can do anything the account can, so treat it like a password, and put `seekd` behind TLS (an ingress, or a reverse proxy) when it's reachable from outside your network.
 
 ## Run seekd on your own machine
@@ -63,7 +65,7 @@ If the connection drops later, the app shows a notice, keeps trying every few se
 
 ## Pair a device
 
-A pairing link holds `seekd`'s address and token, so an app can attach without anyone typing either. Seek Remote on a phone scans it as a QR code. Get one in the web UI under Settings → General → Pair a device, or on the machine `seekd` runs on:
+A pairing link holds `seekd`'s address and token, so an app can attach without anyone typing either. Seek Remote on a phone scans it as a QR code. Get one in the web UI under Settings → General → Pair a device (`/settings`), or on the machine `seekd` runs on:
 
 ```sh
 seekd --public-url https://seek.example.com pair --name "Home"
