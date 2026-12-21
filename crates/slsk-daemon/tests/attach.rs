@@ -322,6 +322,43 @@ async fn front_ends_cannot_stop_the_daemon_or_borrow_search_ids() {
     setup.daemon.stop().await;
 }
 
+#[tokio::test]
+async fn a_browse_asked_for_again_after_reconnecting_gets_its_outcome() {
+    let mut setup = logged_in_daemon().await;
+    let browse = r#"{"type":"Command","data":{"type":"BrowseUser","data":"bob"}}"#;
+    let mut first = raw_socket(&setup.daemon).await;
+    next_message(&mut first).await;
+    first.send(Message::Text(browse.into())).await.unwrap();
+    let (token, _) = setup.server.expect_connect_to_peer("bob").await;
+    drop(first);
+
+    let mut second = raw_socket(&setup.daemon).await;
+    next_message(&mut second).await;
+    second.send(Message::Text(browse.into())).await.unwrap();
+    setup
+        .server
+        .assert_not_sent_within(Duration::from_millis(200), |message| {
+            matches!(message, ToServer::ConnectToPeer { username, .. } if username == "bob")
+        })
+        .await;
+    setup.server.answer_peer_address("bob", 0).await;
+    setup
+        .server
+        .send(FromServer::CantConnectToPeer { token })
+        .await;
+
+    let outcome = loop {
+        if let ServerMessage::Event(Event::BrowseFailed { username, reason }) =
+            next_message(&mut second).await
+        {
+            break (username, reason);
+        }
+    };
+    assert_eq!(outcome.0, "bob");
+    assert!(outcome.1.starts_with("Neither of you"), "{}", outcome.1);
+    setup.daemon.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_app_hears_that_seekd_stopped_rather_than_lost_it() {
     let setup = logged_in_daemon().await;

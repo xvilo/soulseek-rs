@@ -587,6 +587,55 @@ mod tests {
     }
 
     #[test]
+    fn a_browse_result_larger_than_a_default_frame_arrives() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let path = "a".repeat(20 << 20);
+        let answer = ServerMessage::Event(Event::BrowseResult {
+            username: "bob".into(),
+            folders: vec![slsk_model::api::SharedFolder {
+                path: path.clone(),
+                files: Vec::new(),
+            }],
+        });
+        let daemon = runtime.spawn(async move {
+            serve_once(&listener, move |message| {
+                let replies = if is_browse_of_bob(&message) {
+                    vec![answer.clone()]
+                } else {
+                    Vec::new()
+                };
+                (replies, true)
+            })
+            .await
+        });
+
+        let (client, mut events) = connect(&format!("ws://127.0.0.1:{port}/api/ws"), None).unwrap();
+        client.send(Command::BrowseUser("bob".into()));
+        let folders = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(20), async {
+                loop {
+                    match events.recv().await {
+                        Some(Event::BrowseResult { folders, .. }) => return folders,
+                        Some(Event::Connection(ConnectionState::Disconnected {
+                            reason: Some(reason),
+                        })) => panic!("{reason}"),
+                        Some(_) => {}
+                        None => panic!("the client stopped"),
+                    }
+                }
+            })
+            .await
+            .expect("no browse result")
+        });
+        assert_eq!(folders[0].path.len(), path.len());
+        daemon.abort();
+    }
+
+    #[test]
     fn an_unreachable_daemon_is_an_error() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
