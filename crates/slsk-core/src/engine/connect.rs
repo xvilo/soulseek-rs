@@ -180,6 +180,7 @@ impl Engine {
                     return;
                 };
                 if self.peers.leads_back_to_us(stream.local_addr().ok()) {
+                    self.peers.unmatched_from_ourselves = None;
                     tracing::debug!(username = %pending.username, token, "the peer's address leads back to us");
                     self.connect_failed(&pending, LEADS_BACK_TO_US);
                     return;

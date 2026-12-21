@@ -429,6 +429,7 @@ fn drain_messages(
                 if Owed::of(frame.code)
                     .is_some_and(|kind| std::mem::replace(owed.slot(kind), true)) =>
             {
+                tracing::debug!(%username, code = frame.code, "dropped a request repeated before our answer");
                 continue;
             }
             ConnectionKind::Peer => {

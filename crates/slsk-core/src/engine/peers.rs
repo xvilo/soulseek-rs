@@ -41,7 +41,7 @@ pub(super) struct Peers {
     from_ourselves: Vec<(Option<SocketAddr>, Instant)>,
     /// When a connection from ourselves arrived that matched none of ours,
     /// as happens through a router that rewrites the source address.
-    unmatched_from_ourselves: Option<Instant>,
+    pub unmatched_from_ourselves: Option<Instant>,
 }
 
 impl Peers {

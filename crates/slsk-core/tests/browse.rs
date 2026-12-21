@@ -815,6 +815,33 @@ async fn browsing_an_address_that_leads_back_to_us_fails_with_that_reason() {
 }
 
 #[tokio::test]
+async fn reaching_ourselves_once_does_not_colour_the_next_failure() {
+    let (mut server, mut client) = patient_client(support::fast_config()).await;
+    client.send(Command::BrowseUser("bob".into()));
+    server.answer_peer_address("bob", client.listen_port).await;
+    browse_result(&mut client).await.unwrap_err();
+    let carol = FakePeer::listen().await;
+
+    client.send(Command::BrowseUser("carol".into()));
+    server.answer_peer_address("carol", carol.port).await;
+    let mut connection = carol.accept().await;
+    connection.recv_init().await;
+    connection.recv().await;
+    drop(connection);
+
+    let reason = client
+        .expect_event(|event| match event {
+            Event::BrowseFailed { username, reason } if username == "carol" => Some(reason.clone()),
+            _ => None,
+        })
+        .await;
+    assert!(
+        reason.starts_with("The connection closed before the list arrived"),
+        "{reason}"
+    );
+}
+
+#[tokio::test]
 async fn a_peer_neither_side_can_reach_is_blamed_on_our_listening_port() {
     let occupied = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = occupied.local_addr().unwrap().port();
