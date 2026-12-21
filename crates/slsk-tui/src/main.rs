@@ -242,11 +242,12 @@ fn check_update_now() -> ExitCode {
 }
 
 /// `ratatui::init` restores the screen on a panic but doesn't know about
-/// mouse capture, which would leave the shell reporting mouse movement.
+/// mouse capture or focus reports, which would leave the shell printing
+/// them.
 fn release_mouse_on_panic() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = execute!(stdout(), DisableMouseCapture);
+        let _ = execute!(stdout(), DisableMouseCapture, DisableFocusChange);
         previous(info);
     }));
 }
