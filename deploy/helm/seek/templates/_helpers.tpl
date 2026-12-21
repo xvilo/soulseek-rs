@@ -52,3 +52,39 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if .Values.ingress.tls -}}https://{{ $host }}{{- else -}}http://{{ $host }}{{- end -}}
 {{- end -}}
 {{- end }}
+
+{{- define "seek.cnpgCluster" -}}
+{{- printf "%s-db" (include "seek.fullname" .) | trunc 50 | trimSuffix "-" }}
+{{- end }}
+
+{{/* The secret holding the database connection. */}}
+{{- define "seek.databaseSecret" -}}
+{{- if .Values.database.existingSecret -}}
+{{- .Values.database.existingSecret -}}
+{{- else if .Values.database.cnpg.enabled -}}
+{{- include "seek.cnpgCluster" . }}-app
+{{- else -}}
+{{- fail "database.enabled needs database.existingSecret or database.cnpg.enabled" -}}
+{{- end -}}
+{{- end }}
+
+{{- define "seek.appSecretName" -}}
+{{- default (printf "%s-app-secret" (include "seek.fullname" .)) .Values.appSecret.existingSecret }}
+{{- end }}
+
+{{/* One PG* variable, from a key of the database secret or a plain value. */}}
+{{- define "seek.databaseVar" -}}
+- name: {{ .name }}
+  {{- if .key }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ .secret }}
+      key: {{ .key }}
+  {{- else if .value }}
+  value: {{ .value | quote }}
+  {{- else if has .what (list "user" "password") }}
+  {{- fail (printf "database.keys.%s is needed with database.keys.password" .what) }}
+  {{- else }}
+  {{- fail (printf "database.keys.%s or database.%s is needed with database.keys.password" .what .what) }}
+  {{- end }}
+{{- end }}

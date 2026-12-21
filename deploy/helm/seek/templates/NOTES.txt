@@ -22,5 +22,17 @@ The server sends peers to the address our traffic leaves from, not the
 service's. If the two differ, use peer.hostPort or hostNetwork instead.
 {{- end }}
 
+{{- if .Values.database.enabled }}
+
+Chat, rooms and a saved login are kept in Postgres, from the secret
+{{ include "seek.databaseSecret" . }}.
+{{- if .Values.database.cnpg.enabled }} CloudNativePG is creating the cluster {{ include "seek.cnpgCluster" . }}; seekd
+restarts until it accepts connections:
+  kubectl -n {{ .Release.Namespace }} get cluster {{ include "seek.cnpgCluster" . }}
+{{- end }}
+The saved login is encrypted with the key in the secret {{ include "seek.appSecretName" . }}.
+Losing that key only loses the saved login: log in again to save it anew.
+{{- end }}
+
 Attach the terminal app:
   SEEK_TOKEN=<token> slsk-tui --remote wss://<host>/api/ws

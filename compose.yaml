@@ -20,6 +20,26 @@ services:
       - ~/Music:/shares/music:ro
     stop_grace_period: 30s
 
+  # A database for chat, rooms and the saved login, to try it locally:
+  # `docker compose --profile postgres up -d`, with these in seek.env:
+  #   SEEK_DATABASE_URL=postgres://seek:seek@postgres/seek
+  #   SEEK_SECRET_KEY=<the output of openssl rand -hex 32>
+  # The tests in crates/slsk-daemon/tests/store.rs use it with
+  # SEEK_TEST_DATABASE_URL=postgres://seek:seek@127.0.0.1:5432/seek
+  postgres:
+    image: postgres:17-alpine
+    profiles: [postgres]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: seek
+      POSTGRES_PASSWORD: seek
+      POSTGRES_DB: seek
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - seek-postgres:/var/lib/postgresql/data
+
 volumes:
   seek-data:
   seek-downloads:
+  seek-postgres:

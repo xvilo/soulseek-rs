@@ -24,6 +24,53 @@ auth:
     username: username
     password: password
 
+# A Postgres database for chat, the rooms seekd is in and the login it may
+# save, so they outlast a restart. The chart never runs Postgres itself
+# unless cnpg.enabled asks a CloudNativePG operator for a cluster. Needs a
+# secret key, see appSecret.
+database:
+  enabled: false
+  # The secret holding the connection. With cnpg.enabled it defaults to
+  # the cluster's <cluster>-app secret.
+  existingSecret: ""
+  # The key in that secret holding a postgres:// URI. CloudNativePG and
+  # Crunchy secrets have it as "uri".
+  uriKey: uri
+  # For secrets without a URI, such as the ones Zalando's postgres-operator
+  # makes, which hold only username and password: set keys.user and
+  # keys.password. host, port and dbname come from keys of the secret when
+  # set here, or else from the plain values below.
+  keys:
+    host: ""
+    port: ""
+    user: ""
+    password: ""
+    dbname: ""
+  host: ""
+  port: 5432
+  dbname: ""
+  # Renders a CloudNativePG Cluster (postgresql.cnpg.io/v1). The operator
+  # must be installed in the cluster already.
+  cnpg:
+    enabled: false
+    instances: 1
+    # Empty uses the operator's default PostgreSQL image.
+    imageName: ""
+    storage:
+      size: 5Gi
+      storageClass: ""
+    database: seek
+    owner: seek
+
+# The secret key the saved login is encrypted with. Only used with
+# database.enabled. Prefer a secret of your own (existingSecret); otherwise
+# the chart makes one with a random key and keeps it on upgrades and
+# uninstall. helm template and Argo CD can't look the generated one up and
+# would make a new key each time, so set existingSecret there.
+appSecret:
+  existingSecret: ""
+  key: secret-key
+
 # The port other Soulseek users connect to. Soulseek only tells the server a
 # port number; the server pairs it with the address our connection to it
 # comes from. So peers reach us only if traffic to that address and port

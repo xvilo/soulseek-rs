@@ -19,3 +19,11 @@ env:
 resources:
   limits:
     memory: 1Gi
+database:
+  enabled: true
+  cnpg:
+    enabled: true
+    instances: 2
+    storage:
+      size: 2Gi
+      storageClass: fast

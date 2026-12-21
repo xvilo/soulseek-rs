@@ -75,6 +75,26 @@ spec:
             - name: SEEK_SHARES
               value: {{ include "seek.sharePaths" . | quote }}
             {{- end }}
+            {{- if .Values.database.enabled }}
+            {{- $dbSecret := include "seek.databaseSecret" . }}
+            {{- with .Values.database }}
+            {{- if .keys.password }}
+            {{- /* User and password stay out of the URL, so no character in them needs escaping; seekd reads PGUSER and PGPASSWORD. */}}
+            {{- include "seek.databaseVar" (dict "name" "PGHOST" "secret" $dbSecret "key" .keys.host "value" .host "what" "host") | nindent 12 }}
+            {{- include "seek.databaseVar" (dict "name" "PGPORT" "secret" $dbSecret "key" .keys.port "value" (toString .port) "what" "port") | nindent 12 }}
+            {{- include "seek.databaseVar" (dict "name" "PGDATABASE" "secret" $dbSecret "key" .keys.dbname "value" .dbname "what" "dbname") | nindent 12 }}
+            {{- include "seek.databaseVar" (dict "name" "PGUSER" "secret" $dbSecret "key" .keys.user "value" "" "what" "user") | nindent 12 }}
+            {{- include "seek.databaseVar" (dict "name" "PGPASSWORD" "secret" $dbSecret "key" .keys.password "value" "" "what" "password") | nindent 12 }}
+            - name: SEEK_DATABASE_URL
+              value: "postgres://$(PGHOST):$(PGPORT)/$(PGDATABASE)"
+            {{- else }}
+            - name: SEEK_DATABASE_URL_FILE
+              value: /run/secrets/seek-db/{{ .uriKey }}
+            {{- end }}
+            {{- end }}
+            - name: SEEK_SECRET_KEY_FILE
+              value: /run/secrets/seek-app/{{ .Values.appSecret.key }}
+            {{- end }}
             {{- range $name, $value := .Values.env }}
             - name: {{ $name }}
               value: {{ $value | quote }}
@@ -111,6 +131,16 @@ spec:
             - name: secrets
               mountPath: /run/secrets/seek
               readOnly: true
+            {{- if .Values.database.enabled }}
+            {{- if not .Values.database.keys.password }}
+            - name: database
+              mountPath: /run/secrets/seek-db
+              readOnly: true
+            {{- end }}
+            - name: app-secret
+              mountPath: /run/secrets/seek-app
+              readOnly: true
+            {{- end }}
             - name: data
               mountPath: /data
             - name: downloads
@@ -129,6 +159,22 @@ spec:
         - name: secrets
           secret:
             secretName: {{ $secret }}
+        {{- if .Values.database.enabled }}
+        {{- if not .Values.database.keys.password }}
+        - name: database
+          secret:
+            secretName: {{ include "seek.databaseSecret" . }}
+            items:
+              - key: {{ .Values.database.uriKey }}
+                path: {{ .Values.database.uriKey }}
+        {{- end }}
+        - name: app-secret
+          secret:
+            secretName: {{ include "seek.appSecretName" . }}
+            items:
+              - key: {{ .Values.appSecret.key }}
+                path: {{ .Values.appSecret.key }}
+        {{- end }}
         {{- range $name := list "data" "downloads" }}
         {{- $volume := index $.Values.persistence $name }}
         - name: {{ $name }}

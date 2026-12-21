@@ -1,0 +1,25 @@
+{{- if and .Values.database.enabled .Values.database.cnpg.enabled }}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ include "seek.cnpgCluster" . }}
+  labels:
+    {{- include "seek.labels" . | nindent 4 }}
+  annotations:
+    # Uninstalling the chart keeps the chat, as it keeps the volumes.
+    helm.sh/resource-policy: keep
+spec:
+  instances: {{ .Values.database.cnpg.instances }}
+  {{- with .Values.database.cnpg.imageName }}
+  imageName: {{ . }}
+  {{- end }}
+  storage:
+    size: {{ .Values.database.cnpg.storage.size }}
+    {{- with .Values.database.cnpg.storage.storageClass }}
+    storageClass: {{ . | quote }}
+    {{- end }}
+  bootstrap:
+    initdb:
+      database: {{ .Values.database.cnpg.database }}
+      owner: {{ .Values.database.cnpg.owner }}
+{{- end }}

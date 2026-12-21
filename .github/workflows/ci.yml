@@ -81,10 +81,15 @@ jobs:
         run: |
           helm lint deploy/helm/seek --strict --set auth.token=x
           helm lint deploy/helm/seek --strict -f deploy/helm/seek/ci/full-values.yaml
+          zalando="--set auth.token=x --set database.enabled=true --set database.existingSecret=db"
+          zalando="$zalando --set database.keys.user=username --set database.keys.password=password"
+          zalando="$zalando --set database.host=db --set database.dbname=seek --set appSecret.existingSecret=app"
           for values in "--set auth.token=x" "-f deploy/helm/seek/ci/full-values.yaml" \
-                        "--set auth.token=x --set peer.hostPort=true" "--set auth.existingSecret=s"; do
+                        "--set auth.token=x --set peer.hostPort=true" "--set auth.existingSecret=s" "$zalando"; do
             # shellcheck disable=SC2086
-            helm template seek deploy/helm/seek $values | kubeconform -strict -summary
+            helm template seek deploy/helm/seek $values | kubeconform -strict -summary \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
           done
 
   image:
