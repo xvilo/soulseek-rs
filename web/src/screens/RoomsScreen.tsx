@@ -133,6 +133,7 @@ export function RoomsScreen({ route }: { route: RouteOf<"rooms"> }) {
           </div>
           <div className="room-body">
             <Conversation
+              target={{ type: "Room", data: current }}
               messages={room.messages}
               placeholder={`Message #${current}`}
               onSend={(text) => socket.send({ type: "SayInRoom", data: { room: current, text } })}

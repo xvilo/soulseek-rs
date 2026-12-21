@@ -238,7 +238,7 @@ function PairDevice({ hidden }: { hidden: boolean }) {
 
 export function SettingsScreen({ route, onForgetToken }: { route: RouteOf<"settings">; onForgetToken: () => void }) {
   const socket = useSocket();
-  const { state } = useSeek();
+  const { state, capabilities } = useSeek();
   const page = route.tab;
   return (
     <section className="screen scroll">
@@ -254,7 +254,15 @@ export function SettingsScreen({ route, onForgetToken }: { route: RouteOf<"setti
         <span className="grow muted">
           {state.connection.type === "LoggedIn" ? `Logged in as ${state.connection.data.username}` : ""}
         </span>
-        <button onClick={() => socket.send({ type: "Disconnect" })}>Log out of Soulseek</button>
+        <button
+          title={capabilities.store ? "Also forgets the login seekd saved" : undefined}
+          onClick={() => {
+            if (capabilities.store) socket.forgetAccount();
+            socket.send({ type: "Disconnect" });
+          }}
+        >
+          Log out of Soulseek
+        </button>
         <button onClick={onForgetToken}>Disconnect from seekd</button>
       </div>
       {state.settings ? (

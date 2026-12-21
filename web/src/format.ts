@@ -43,6 +43,10 @@ export function formatTime(millis: number): string {
   return new Date(millis).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
+export function formatDateTime(millis: number): string {
+  return new Date(millis).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+
 export function fileName(path: string): string {
   return path.slice(path.lastIndexOf("\\") + 1);
 }

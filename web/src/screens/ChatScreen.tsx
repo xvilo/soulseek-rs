@@ -53,6 +53,7 @@ export function ChatScreen({ route }: { route: RouteOf<"chat"> }) {
             </button>
           </div>
           <Conversation
+            target={{ type: "Private", data: current }}
             messages={chat?.messages ?? []}
             placeholder={`Message ${current}`}
             onSend={(text) => socket.send({ type: "SendPrivateMessage", data: { username: current, text } })}
