@@ -106,12 +106,14 @@ code {
 
 button,
 input,
+select,
 textarea {
   font: inherit;
   color: inherit;
 }
 
 input,
+select,
 textarea {
   background: var(--chrome);
   border: 1px solid var(--border);
@@ -130,6 +132,7 @@ a.user-link:hover {
 }
 
 input:focus,
+select:focus,
 textarea:focus,
 button:focus-visible,
 a:focus-visible {
@@ -280,6 +283,7 @@ label {
 }
 
 label input,
+label select,
 label textarea {
   color: var(--text);
   font-size: 1rem;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Pairing } from "../api/socket";
-import type { Settings } from "../api/types";
+import type { BrowsePermission, Notifications, Settings } from "../api/types";
+import { browserNotifications, syncPush, turnOff, turnOn, type BrowserNotifications } from "../push";
 import { Link } from "../components/Link";
 import { formatDateTime } from "../format";
 import type { Grant } from "../oauth";
@@ -18,6 +19,68 @@ function parseRooms(text: string): string[] {
     .split("\n")
     .map((room) => room.trim())
     .filter(Boolean);
+}
+
+const NOTIFICATION_KINDS: [keyof Omit<Notifications, "terminal">, string][] = [
+  ["private_messages", "Someone sends me a private message"],
+  ["mentions", "Someone says my username in a room"],
+  ["browses", "Someone browses my shares"],
+  ["downloads", "My downloads finish or fail"],
+  ["uploads", "Someone starts downloading from me"],
+];
+
+const BROWSER_STATUS: Record<BrowserNotifications, string> = {
+  unsupported: "This browser can't show notifications.",
+  insecure: "Browsers only allow notifications on https:// or http://localhost, so they can't be turned on here.",
+  blocked: "This browser blocks notifications from Seek. Allow them in the site's settings.",
+  off: "Notifications are off in this browser.",
+  "tab-only": "Notifications show while a Seek tab is open.",
+  on: "Notifications show in this browser, also when no Seek tab is open.",
+};
+
+/** Turns notifications on or off for this browser. Permission is only ever
+ * asked for from the button. */
+function BrowserNotificationsPanel({ hidden }: { hidden: boolean }) {
+  const socket = useSocket();
+  const [push, setPush] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const status = browserNotifications(push);
+
+  useEffect(() => {
+    let current = true;
+    void syncPush(socket).then((on) => current && setPush(on));
+    return () => {
+      current = false;
+    };
+  }, [socket]);
+
+  const on = status === "on" || status === "tab-only";
+  return (
+    <fieldset hidden={hidden} className="pair">
+      <legend>Notifications in this browser</legend>
+      <p className="muted">{problem ?? BROWSER_STATUS[status]}</p>
+      {(on || status === "off") && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            setProblem(null);
+            const done = on
+              ? turnOff(socket).then(() => setPush(false))
+              : turnOn(socket).then((result) => {
+                  setPush(result.push);
+                  setProblem(result.problem);
+                });
+            void done.finally(() => setBusy(false));
+          }}
+        >
+          {on ? "Turn off notifications" : "Turn on notifications"}
+        </button>
+      )}
+    </fieldset>
+  );
 }
 
 /** Edits everything but the appearance, which its own page saves as it
@@ -138,9 +201,36 @@ function Editor({ initial, current, hidden }: { initial: Settings; current: Sett
           />
           Rescan shares when seekd starts
         </label>
+        <label>
+          Who may browse your shares
+          <select
+            value={draft.shares.browsable_by}
+            onChange={(e) => set("shares", { browsable_by: e.target.value as BrowsePermission })}
+          >
+            <option value="everyone">Everyone</option>
+            <option value="buddies">Buddies only</option>
+            <option value="nobody">Nobody</option>
+          </select>
+        </label>
+        <p className="muted">Others get an empty list. They can still find and download your files by searching.</p>
         <button type="button" onClick={() => socket.send({ type: "RescanShares" })}>
           Rescan now
         </button>
+      </fieldset>
+
+      <fieldset>
+        <legend>Notify me when</legend>
+        {NOTIFICATION_KINDS.map(([key, label]) => (
+          <label className="check" key={key}>
+            <input
+              type="checkbox"
+              checked={draft.notifications[key]}
+              onChange={(e) => set("notifications", { [key]: e.target.checked })}
+            />
+            {label}
+          </label>
+        ))}
+        <p className="muted">These apply to every app attached to seekd.</p>
       </fieldset>
 
       <fieldset>
@@ -335,6 +425,7 @@ export function SettingsScreen({ route, onForgetToken }: { route: RouteOf<"setti
             current={state.settings}
             hidden={page !== "general"}
           />
+          <BrowserNotificationsPanel hidden={page !== "general"} />
           <PairDevice hidden={page !== "general"} />
           {capabilities.mcp && <ConnectedApps hidden={page !== "general"} />}
         </>

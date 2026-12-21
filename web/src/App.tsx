@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { SeekSocket, saveToken, savedToken } from "./api/socket";
 import { Shell } from "./components/Shell";
+import { showAlert, syncPush } from "./push";
 import { useRoute } from "./router";
 import { ConsentScreen } from "./screens/ConsentScreen";
 import { TokenScreen } from "./screens/TokenScreen";
@@ -16,6 +17,8 @@ export function App() {
   useEffect(() => {
     if (!socket) return;
     socket.start();
+    void syncPush(socket);
+    const stopAlerts = socket.onAlert((alert) => void showAlert(alert));
     const stop = socket.subscribe(() => {
       if (socket.getSnapshot().link === "rejected") {
         saveToken(null);
@@ -25,6 +28,7 @@ export function App() {
     });
     return () => {
       stop();
+      stopAlerts();
       socket.close();
     };
   }, [socket]);

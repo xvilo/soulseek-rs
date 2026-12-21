@@ -9,9 +9,11 @@ import {
   startBrowse,
   startSearch,
 } from "./reducer";
+import { alertFor } from "../notifications";
 import type { ConsentRequest, Grant, Scope } from "../oauth";
 import type { Appearance } from "../theme";
 import type {
+  Alert,
   AppState,
   Capabilities,
   ChatLine,
@@ -52,6 +54,13 @@ export interface HistoryPage {
 
 type Listener = () => void;
 type NoticeListener = (notification: Notification) => void;
+type AlertListener = (alert: Alert) => void;
+
+/** A browser's push subscription, as `PushSubscription.toJSON()` gives it. */
+export interface PushSubscriptionJson {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
 
 export function savedToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -73,6 +82,7 @@ export class SeekSocket {
   private historyWaiters = new Map<string, ((page: HistoryPage | null) => void)[]>();
   private listeners = new Set<Listener>();
   private noticeListeners = new Set<NoticeListener>();
+  private alertListeners = new Set<AlertListener>();
   private nextSearchId = 1;
   private searchRange: number | null = null;
   private stoppedAt = new Map<number, number>();
@@ -99,6 +109,12 @@ export class SeekSocket {
   onNotice(listener: NoticeListener): () => void {
     this.noticeListeners.add(listener);
     return () => this.noticeListeners.delete(listener);
+  }
+
+  /** Events that call for a notification, as `alertFor` decides. */
+  onAlert(listener: AlertListener): () => void {
+    this.alertListeners.add(listener);
+    return () => this.alertListeners.delete(listener);
   }
 
   close() {
@@ -280,6 +296,38 @@ export class SeekSocket {
     }
   }
 
+  /** The key to subscribe to seekd's web push with; `null` when seekd sends
+   * none or can't be asked. */
+  async pushKey(): Promise<string | null> {
+    try {
+      const response = await fetch("/api/push/key", { headers: { Authorization: `Bearer ${this.token}` } });
+      return response.ok ? ((await response.json()) as { key: string }).key : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async pushSubscribe(subscription: PushSubscriptionJson): Promise<boolean> {
+    return this.postJson("/api/push/subscribe", subscription);
+  }
+
+  async pushUnsubscribe(endpoint: string): Promise<boolean> {
+    return this.postJson("/api/push/unsubscribe", { endpoint });
+  }
+
+  private async postJson(path: string, body: unknown): Promise<boolean> {
+    try {
+      const response = await fetch(path, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }
+
   /** The MCP apps someone approved, or `null` when seekd didn't say. */
   async grants(): Promise<Grant[] | null> {
     try {
@@ -345,7 +393,9 @@ export class SeekSocket {
       return;
     }
     const event = message.data;
+    const alert = alertFor(this.snapshot.state, event);
     this.update((state) => applyEvent(state, event));
+    if (alert) for (const listener of this.alertListeners) listener(alert);
     if (event.type === "Notice") this.notify(event.data.level, event.data.text);
   }
 
