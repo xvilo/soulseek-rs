@@ -10,7 +10,7 @@ use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
+use axum::routing::{any, get, post};
 use futures_util::{SinkExt, StreamExt};
 use slsk_config::resolved::ResolvedTheme;
 use slsk_config::settings::Font;
@@ -27,6 +27,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::hub::{Hub, Subscription};
+use crate::push::{Push, SubscribeError};
 use crate::store::Account;
 
 /// How often an idle WebSocket is pinged. Proxies such as an ingress close
@@ -53,6 +54,7 @@ struct AppContext {
     themes_dir: Arc<std::path::Path>,
     public_url: Option<Arc<str>>,
     mcp: bool,
+    push: Option<Arc<Push>>,
 }
 
 /// Where MCP and OAuth say this seekd is.
@@ -70,6 +72,8 @@ pub struct Site {
     pub public_url: Option<String>,
     /// Serves MCP at `/mcp` with OAuth, which needs the store.
     pub mcp: Option<Mcp>,
+    /// Sends web push, and serves `/api/push/*` for the web UI to subscribe.
+    pub push: Option<Arc<Push>>,
 }
 
 pub fn router(hub: Arc<Hub>, token: &str, themes_dir: std::path::PathBuf, site: Site) -> Router {
@@ -80,12 +84,16 @@ pub fn router(hub: Arc<Hub>, token: &str, themes_dir: std::path::PathBuf, site: 
         themes_dir: themes_dir.into(),
         public_url: site.public_url.map(Into::into),
         mcp: site.mcp.is_some(),
+        push: site.push,
     };
     let router = Router::new()
         .route(WEBSOCKET_PATH, get(websocket))
         .route("/api/auth", get(check_token))
         .route("/api/appearance", get(appearance))
         .route("/api/pair", get(pair))
+        .route("/api/push/key", get(push_key))
+        .route("/api/push/subscribe", post(push_subscribe))
+        .route("/api/push/unsubscribe", post(push_unsubscribe))
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(readyz));
     let router = if site.web {
@@ -119,6 +127,59 @@ fn mcp_routes(_hub: Arc<Hub>, _token: Arc<str>, mcp: Option<Mcp>) -> Option<Rout
 
 async fn not_found() -> StatusCode {
     StatusCode::NOT_FOUND
+}
+
+/// The VAPID public key the browser subscribes with; 404 when this seekd
+/// sends no web push.
+async fn push_key(State(context): State<AppContext>, headers: HeaderMap) -> Response {
+    if !token_matches(offered_token(&headers).as_deref(), &context.token) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match &context.push {
+        Some(push) => axum::Json(serde_json::json!({ "key": push.public_key() })).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn push_subscribe(
+    State(context): State<AppContext>,
+    headers: HeaderMap,
+    axum::Json(subscription): axum::Json<crate::push::Subscription>,
+) -> Response {
+    if !token_matches(offered_token(&headers).as_deref(), &context.token) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(push) = &context.push else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match push.subscribe(subscription) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err @ (SubscribeError::NotHttps | SubscribeError::BadKeys)) => {
+            (StatusCode::BAD_REQUEST, err.to_string()).into_response()
+        }
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct Unsubscribe {
+    endpoint: String,
+}
+
+async fn push_unsubscribe(
+    State(context): State<AppContext>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<Unsubscribe>,
+) -> StatusCode {
+    if !token_matches(offered_token(&headers).as_deref(), &context.token) {
+        return StatusCode::UNAUTHORIZED;
+    }
+    match &context.push {
+        Some(push) => {
+            push.unsubscribe(&body.endpoint);
+            StatusCode::NO_CONTENT
+        }
+        None => StatusCode::NOT_FOUND,
+    }
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -263,6 +324,9 @@ async fn websocket(
     if !token_matches(offered_token(&headers).as_deref(), &context.token) {
         return (StatusCode::UNAUTHORIZED, "wrong or missing token").into_response();
     }
+    // Browsers can't set headers on a WebSocket, so only the web UI sends
+    // its token as a subprotocol; the apps send a header.
+    let from_browser = headers.get(header::AUTHORIZATION).is_none();
     let Some(range) = context.hub.take_range() else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -279,6 +343,7 @@ async fn websocket(
     upgrade
         .protocols([SUBPROTOCOL])
         .on_upgrade(move |socket| async move {
+            let _web = from_browser.then(|| range.hub.attach_web());
             let mut session = Session::new(range.hub.clone(), range.range);
             session.mcp = context.mcp;
             session.run(socket).await;
@@ -637,13 +702,40 @@ mod tests {
 
     /// The status code and body of a plain HTTP/1.1 GET.
     async fn get(addr: std::net::SocketAddr, path: &str, token: Option<&str>) -> (u16, String) {
+        send_request(addr, "GET", path, token, None).await
+    }
+
+    async fn post_json(
+        addr: std::net::SocketAddr,
+        path: &str,
+        token: Option<&str>,
+        body: &serde_json::Value,
+    ) -> (u16, String) {
+        send_request(addr, "POST", path, token, Some(body.to_string())).await
+    }
+
+    async fn send_request(
+        addr: std::net::SocketAddr,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: Option<String>,
+    ) -> (u16, String) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
         let auth = token.map_or(String::new(), |token| {
             format!("Authorization: Bearer {token}\r\n")
         });
-        let request =
-            format!("GET {path} HTTP/1.1\r\nHost: seek\r\n{auth}Connection: close\r\n\r\n");
+        let body = body.map_or(String::new(), |body| {
+            format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        });
+        let ending = if body.is_empty() { "\r\n" } else { "" };
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: seek\r\n{auth}Connection: close\r\n{ending}{body}"
+        );
         stream.write_all(request.as_bytes()).await.unwrap();
         let mut response = String::new();
         stream.read_to_string(&mut response).await.unwrap();
@@ -661,6 +753,57 @@ mod tests {
         assert_eq!(get(addr, "/index.html", None).await.0, 404);
         assert_eq!(get(addr, "/healthz", None).await.0, 200);
         assert_eq!(get(addr, "/api/auth", Some("secret")).await.0, 204);
+    }
+
+    #[tokio::test]
+    async fn push_subscriptions_need_the_token_and_an_https_endpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let push = Push::open(dir.path(), None).unwrap();
+        let addr = serve(Site {
+            web: true,
+            push: Some(push.clone()),
+            ..Site::default()
+        })
+        .await;
+        let (status, body) = get(addr, "/api/push/key", Some("secret")).await;
+        assert_eq!(status, 200);
+        assert!(body.contains(push.public_key()), "{body}");
+        assert_eq!(get(addr, "/api/push/key", None).await.0, 401);
+
+        let subscription = |endpoint: &str| {
+            serde_json::json!({
+                "endpoint": endpoint,
+                "expirationTime": null,
+                "keys": {
+                    "p256dh": "BLn9b-VR0ca83knDNZ32dCHGyjJp-1riX9ZTN40MqV8K_LpQmLqxC_DoHvqvFXO_nGdAB4W9dogZb_sM-uV4JbY",
+                    "auth": "_ordMnz7uTCmrpBTeUV4Bw",
+                },
+            })
+        };
+        let good = subscription("https://push.example.com/x");
+        assert_eq!(
+            post_json(addr, "/api/push/subscribe", None, &good).await.0,
+            401
+        );
+        let plain = subscription("http://10.0.0.1/x");
+        let (status, body) = post_json(addr, "/api/push/subscribe", Some("secret"), &plain).await;
+        assert_eq!(status, 400, "{body}");
+        let (status, body) = post_json(addr, "/api/push/subscribe", Some("secret"), &good).await;
+        assert_eq!(status, 204, "{body}");
+        assert_eq!(push.subscription_count(), 1);
+        let forget = serde_json::json!({ "endpoint": "https://push.example.com/x" });
+        let (status, _) = post_json(addr, "/api/push/unsubscribe", Some("secret"), &forget).await;
+        assert_eq!(status, 204);
+        assert_eq!(push.subscription_count(), 0);
+
+        let without = serve(Site::default()).await;
+        assert_eq!(get(without, "/api/push/key", Some("secret")).await.0, 404);
+    }
+
+    #[test]
+    fn the_service_worker_is_served_as_javascript() {
+        let mime = mime_guess::from_path("sw.js").first_or_octet_stream();
+        assert!(mime.as_ref().contains("javascript"), "{mime}");
     }
 
     #[tokio::test]
@@ -686,7 +829,7 @@ mod tests {
         let addr = serve(Site {
             web: false,
             public_url: Some("https://seek.example.com".into()),
-            mcp: None,
+            ..Site::default()
         })
         .await;
         let path = "/api/pair?url=ws%3A%2F%2F10.0.0.2%3A2280%2Fapi%2Fws&name=NAS";

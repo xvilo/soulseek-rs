@@ -4,6 +4,7 @@
 //! With a store it also passes chat and rooms on to the database.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
@@ -11,6 +12,7 @@ use slsk_core::api::{Command, ConnectionState, Event};
 use slsk_core::remote::MAX_RANGES;
 use slsk_core::state::AppState;
 use slsk_core::{Client, EventReceiver};
+use slsk_model::alert::{Alert, alert_for};
 use tokio::sync::{broadcast, watch};
 
 use crate::store::{Account, Recorder, Restored, Store, Write};
@@ -18,11 +20,15 @@ use crate::store::{Account, Recorder, Restored, Store, Write};
 /// Events one slow front-end may fall behind by before it is sent the whole
 /// state again instead.
 const EVENT_BACKLOG: usize = 4096;
+/// Alerts the web push sender may fall behind by.
+const ALERT_BACKLOG: usize = 256;
 
 pub struct Hub {
     client: Client,
     inner: Mutex<Inner>,
     events: broadcast::Sender<Arc<Event>>,
+    alerts: broadcast::Sender<Arc<Alert>>,
+    web_sessions: AtomicUsize,
     ready: watch::Sender<bool>,
     closing: watch::Sender<bool>,
     store: Option<Store>,
@@ -39,6 +45,16 @@ struct Inner {
 pub struct Status {
     pub logged_in_as: Option<String>,
     pub active_transfers: usize,
+}
+
+pub struct WebSession {
+    hub: Arc<Hub>,
+}
+
+impl Drop for WebSession {
+    fn drop(&mut self) {
+        self.hub.web_sessions.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// What a front-end gets when it attaches, or catches up after falling
@@ -74,6 +90,8 @@ impl Hub {
                 recorder,
             }),
             events,
+            alerts: broadcast::channel(ALERT_BACKLOG).0,
+            web_sessions: AtomicUsize::new(0),
             ready: watch::Sender::new(false),
             closing: watch::Sender::new(false),
             store,
@@ -195,6 +213,25 @@ impl Hub {
         self.events.subscribe()
     }
 
+    /// The notification each engine event calls for, as
+    /// [`slsk_model::alert::alert_for`] decides it.
+    pub fn alerts(&self) -> broadcast::Receiver<Arc<Alert>> {
+        self.alerts.subscribe()
+    }
+
+    /// Counts a web UI tab as attached until the guard is dropped. A tab
+    /// shows notifications itself, so web push waits until none is left.
+    #[must_use]
+    pub fn attach_web(self: &Arc<Self>) -> WebSession {
+        self.web_sessions.fetch_add(1, Ordering::SeqCst);
+        WebSession { hub: self.clone() }
+    }
+
+    #[must_use]
+    pub fn web_sessions(&self) -> usize {
+        self.web_sessions.load(Ordering::SeqCst)
+    }
+
     /// Looks at the shared state without copying it. `read` runs under the
     /// hub's lock, so it must be quick.
     pub fn read_state<R>(&self, read: impl FnOnce(&AppState) -> R) -> R {
@@ -232,6 +269,9 @@ impl Hub {
             }
             gap = observed.gap;
             rejoin = observed.rejoin;
+        }
+        if let Some(alert) = alert_for(&inner.state, &event) {
+            let _ = self.alerts.send(Arc::new(alert));
         }
         self.fold(&mut inner, event);
         if let Some(gap) = gap {
@@ -330,6 +370,37 @@ mod tests {
         assert!(state.user_infos.is_empty(), "{:?}", state.user_infos);
         assert!(state.browses.is_empty(), "{:?}", state.browses);
         assert!(state.searches.is_empty(), "{:?}", state.searches);
+    }
+
+    #[test]
+    fn events_that_call_for_a_notification_are_passed_on_as_alerts() {
+        let hub = hub();
+        let mut alerts = hub.alerts();
+        hub.publish(Event::SharesBrowsed {
+            username: "bob".into(),
+            allowed: true,
+            folder: None,
+        });
+        hub.publish(Event::Notice {
+            level: NoticeLevel::Info,
+            text: "hi".into(),
+        });
+        assert_eq!(
+            alerts.try_recv().unwrap().title,
+            "bob is browsing your shares"
+        );
+        assert!(alerts.try_recv().is_err());
+    }
+
+    #[test]
+    fn web_sessions_count_until_their_guard_goes() {
+        let hub = hub();
+        let first = hub.attach_web();
+        let second = hub.attach_web();
+        assert_eq!(hub.web_sessions(), 2);
+        drop(first);
+        drop(second);
+        assert_eq!(hub.web_sessions(), 0);
     }
 
     #[test]

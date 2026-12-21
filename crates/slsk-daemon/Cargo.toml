@@ -26,6 +26,13 @@ serde.workspace = true
 serde_json.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
+base64.workspace = true
+# Web push: payload encryption (RFC 8291) from web-push-native, the VAPID
+# signature (RFC 8292) signed with p256 here, sent with ureq.
+web-push-native = { version = "0.6", default-features = false }
+p256 = { version = "0.14", features = ["ecdsa"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -36,7 +43,6 @@ sha2 = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 rmcp = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
-base64 = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
 
@@ -60,7 +66,6 @@ postgres = [
     "dep:chrono",
     "dep:rmcp",
     "dep:schemars",
-    "dep:base64",
     "dep:url",
     "dep:tokio-util",
 ]

@@ -10,6 +10,7 @@ mod mcp;
 pub mod oauth;
 pub mod options;
 pub mod pairing;
+pub mod push;
 pub mod store;
 
 use std::future::Future;
@@ -137,6 +138,21 @@ impl Running {
     }
 }
 
+/// Web push is a convenience: a push file seekd can't read leaves it off
+/// rather than stopping seekd.
+fn open_push(data_dir: &Path, public_url: Option<&str>, hub: &Arc<Hub>) -> Option<Arc<push::Push>> {
+    match push::Push::open(data_dir, public_url) {
+        Ok(push) => {
+            tokio::spawn(push.clone().run(hub.clone()));
+            Some(push)
+        }
+        Err(err) => {
+            tracing::warn!("web push is off: {err}");
+            None
+        }
+    }
+}
+
 /// Starts the engine and the HTTP server. Returns once both are up.
 pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Running, DaemonError> {
     let paths = paths_for(options)?;
@@ -180,10 +196,16 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
         saved_account,
     ));
 
+    let push = if options.serves_web() {
+        open_push(&paths.data_dir, options.public_url.as_deref(), &hub)
+    } else {
+        None
+    };
     let site = http::Site {
         web: options.serves_web(),
         public_url: options.public_url.clone(),
         mcp,
+        push,
     };
     let router = http::router(hub.clone(), &token, paths.themes_dir(), site);
     let mut closing = hub.closing();
