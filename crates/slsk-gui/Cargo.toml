@@ -21,6 +21,9 @@ gpui-kit-assets.workspace = true
 tokio.workspace = true
 jiff.workspace = true
 notify.workspace = true
+# Native notifications: Notification Center on macOS, toasts on Windows,
+# freedesktop on Linux.
+notify-rust = "4.19"
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

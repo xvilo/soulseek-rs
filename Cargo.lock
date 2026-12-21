@@ -8227,6 +8227,7 @@ dependencies = [
  "gpui_platform",
  "jiff 1.1.1",
  "notify",
+ "notify-rust",
  "slsk-config",
  "slsk-core",
  "slsk-demo",

@@ -12,7 +12,7 @@ use gpui_component::slider::Slider;
 use gpui_component::switch::Switch;
 use gpui_kit_assets::IconName;
 use slsk_config::paths::Paths;
-use slsk_config::settings::{Contrast, Corners, Density, Font, Settings};
+use slsk_config::settings::{BrowsePermission, Contrast, Corners, Density, Font, Settings};
 use slsk_config::theme::{Color, Theme};
 use slsk_core::api::Command;
 use slsk_update::build::{BuildInfo, Channel};
@@ -74,6 +74,7 @@ pub fn content(app: &mut SeekApp, window: &mut Window, cx: &mut Context<SeekApp>
         SettingsPage::Shares => shares(app, window, cx),
         SettingsPage::Downloads => downloads(app, window, cx),
         SettingsPage::Limits => limits(app),
+        SettingsPage::Notifications => notifications(app, cx),
         SettingsPage::Appearance => appearance(app, cx),
     };
     div()
@@ -567,6 +568,23 @@ fn shares(app: &mut SeekApp, _window: &mut Window, cx: &mut Context<SeekApp>) ->
         folders = folders.child(note(REMOTE_FOLDERS.to_owned(), &theme));
     }
     let folders = folders.children(rows).child(actions);
+    let browsing = group("Who may browse your shares", &theme)
+        .child(segmented(
+            "browsable-by",
+            &[
+                (BrowsePermission::Everyone, "Everyone"),
+                (BrowsePermission::Buddies, "Buddies only"),
+                (BrowsePermission::Nobody, "Nobody"),
+            ],
+            &settings.shares.browsable_by,
+            &theme,
+            cx,
+            |settings, who| settings.shares.browsable_by = who,
+        ))
+        .child(note(
+            "Others get an empty list. They can still find and download your files by searching.",
+            &theme,
+        ));
     let scanning = group("Scanning", &theme).child(switch_row(
         "rescan-on-start",
         "Rescan when Seek starts",
@@ -581,7 +599,69 @@ fn shares(app: &mut SeekApp, _window: &mut Window, cx: &mut Context<SeekApp>) ->
         .flex_col()
         .gap(theme.gap * 2.0)
         .child(folders)
+        .child(browsing)
         .child(scanning)
+        .into_any_element()
+}
+
+fn notifications(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
+    let theme = app.theme.clone();
+    let wanted = app.settings().notifications;
+    let notify = group("Notify me when", &theme)
+        .child(note(
+            "Notifications show when Seek isn't in front, or shows something else.",
+            &theme,
+        ))
+        .child(switch_row(
+            "notify-private-messages",
+            "Someone sends me a private message",
+            "Unless that conversation is open.",
+            wanted.private_messages,
+            &theme,
+            cx,
+            |settings, on| settings.notifications.private_messages = on,
+        ))
+        .child(switch_row(
+            "notify-mentions",
+            "Someone says my username in a room",
+            "Your name on its own, in any case.",
+            wanted.mentions,
+            &theme,
+            cx,
+            |settings, on| settings.notifications.mentions = on,
+        ))
+        .child(switch_row(
+            "notify-browses",
+            "Someone browses my shares",
+            "Once a minute per user, also when they weren't allowed to.",
+            wanted.browses,
+            &theme,
+            cx,
+            |settings, on| settings.notifications.browses = on,
+        ))
+        .child(switch_row(
+            "notify-downloads",
+            "My downloads finish or fail",
+            "Once per folder, when its last file is done.",
+            wanted.downloads,
+            &theme,
+            cx,
+            |settings, on| settings.notifications.downloads = on,
+        ))
+        .child(switch_row(
+            "notify-uploads",
+            "Someone starts downloading from me",
+            "Once until their downloads are done.",
+            wanted.uploads,
+            &theme,
+            cx,
+            |settings, on| settings.notifications.uploads = on,
+        ));
+    div()
+        .flex()
+        .flex_col()
+        .gap(theme.gap * 2.0)
+        .child(notify)
         .into_any_element()
 }
 

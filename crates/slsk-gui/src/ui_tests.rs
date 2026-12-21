@@ -69,6 +69,7 @@ fn open_with(
         current_server: None,
         notice: None,
         quit_with_daemon: false,
+        desktop_notifications: false,
     };
     let (app, cx) = cx.add_window_view(|window, cx| SeekApp::new(startup, window, cx));
     cx.run_until_parked();
@@ -439,6 +440,7 @@ fn the_keychain_is_read_once_per_username(cx: &mut TestAppContext) {
         current_server: None,
         notice: None,
         quit_with_daemon: false,
+        desktop_notifications: false,
     };
     let (_app, cx) = cx.add_window_view(|window, cx| SeekApp::new(startup, window, cx));
     cx.run_until_parked();
@@ -1037,4 +1039,50 @@ fn a_pasted_pairing_link_saves_a_server_and_forget_removes_it(cx: &mut TestAppCo
 
     h.app.update(h.cx, |app, cx| app.forget_server(&nas, cx));
     assert_eq!(Servers::load(&files.paths).servers, Vec::new());
+}
+
+#[gpui::test]
+fn a_private_message_elsewhere_is_due_a_notification_unless_turned_off(cx: &mut TestAppContext) {
+    let message = |text: &str| Event::PrivateMessage {
+        username: "erin".into(),
+        line: slsk_core::api::ChatLine {
+            username: "erin".into(),
+            text: text.into(),
+            time: std::time::SystemTime::now(),
+            incoming: true,
+        },
+    };
+    let mut h = open(cx);
+    h.send(logged_in());
+    h.send(message("hi"));
+    let alert = h
+        .app
+        .read_with(h.cx, |app, _| app.last_alert.clone())
+        .unwrap();
+    assert_eq!(alert.title, "Message from erin");
+
+    let mut settings = slsk_config::settings::Settings::default();
+    settings.notifications.private_messages = false;
+    h.app.update_in(h.cx, |app, _, _| app.last_alert = None);
+    h.send(Event::SettingsChanged(Box::new(settings)));
+    h.send(message("still there?"));
+    assert_eq!(h.app.read_with(h.cx, |app, _| app.last_alert.clone()), None);
+}
+
+#[gpui::test]
+fn opening_an_alerts_target_shows_the_conversation(cx: &mut TestAppContext) {
+    use crate::app::Section;
+    let mut h = open(cx);
+    h.send(logged_in());
+    h.app.update_in(h.cx, |app, _, cx| {
+        app.open_alert_target(
+            &slsk_core::alert::AlertTarget::PrivateChat("erin".into()),
+            cx,
+        );
+    });
+    let (section, chat) = h
+        .app
+        .read_with(h.cx, |app, _| (app.ui.section, app.ui.active_chat.clone()));
+    assert_eq!(section, Section::Chat);
+    assert_eq!(chat.as_deref(), Some("erin"));
 }

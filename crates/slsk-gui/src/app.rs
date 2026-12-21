@@ -18,6 +18,7 @@ use slsk_config::servers::{SavedServer, ServerFiles, Servers};
 use slsk_config::settings::Settings;
 use slsk_config::theme::ThemeLibrary;
 use slsk_config::watch::watch_themes;
+use slsk_core::alert::{Alert, AlertTarget, alert_for};
 use slsk_core::api::{
     Command, ConnectionState, Direction, Event, NoticeLevel, RemoteFile, SearchId,
 };
@@ -81,15 +82,17 @@ pub enum SettingsPage {
     Shares,
     Downloads,
     Limits,
+    Notifications,
     Appearance,
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Shares,
         Self::Downloads,
         Self::Network,
         Self::Limits,
+        Self::Notifications,
         Self::Appearance,
         Self::Account,
         Self::Servers,
@@ -103,6 +106,7 @@ impl SettingsPage {
             Self::Shares => "Shares",
             Self::Downloads => "Downloads",
             Self::Limits => "Limits",
+            Self::Notifications => "Notifications",
             Self::Appearance => "Appearance",
         }
     }
@@ -247,11 +251,17 @@ pub struct Startup {
     /// Attached to a seekd on this computer: quit when it is quit from
     /// its menu-bar icon.
     pub quit_with_daemon: bool,
+    /// Shows alerts as native notifications. Off for the demo and tests.
+    pub desktop_notifications: bool,
 }
 
 pub struct SeekApp {
     pub client: Client,
     pub remote: bool,
+    /// Shows a native notification; the receiver resolves on a click.
+    notify: Option<fn(&Alert) -> tokio::sync::oneshot::Receiver<()>>,
+    /// The last alert that was due a notification, shown or not.
+    pub last_alert: Option<Alert>,
     server_files: Option<ServerFiles>,
     quit_with_daemon: bool,
     pub servers: Option<Vec<SavedServer>>,
@@ -313,6 +323,10 @@ impl SeekApp {
         let mut app = Self {
             client: startup.client,
             remote: startup.remote,
+            notify: startup
+                .desktop_notifications
+                .then_some(crate::notifier::show as fn(&Alert) -> _),
+            last_alert: None,
             server_files: startup.servers,
             quit_with_daemon: startup.quit_with_daemon,
             servers,
@@ -637,7 +651,11 @@ impl SeekApp {
             return;
         }
         let was_logged_in = self.state.is_logged_in();
+        let alert = alert_for(&self.state, event);
         self.state.apply(event);
+        if let Some(alert) = alert {
+            self.alert(alert, window, cx);
+        }
         match event {
             Event::SettingsChanged(settings) => {
                 self.inputs.fill_from_settings(settings, window, cx);
@@ -672,6 +690,56 @@ impl SeekApp {
                 self.ui.active_room = self.state.rooms.keys().next().cloned();
             }
             _ => {}
+        }
+    }
+
+    /// Notifies unless the window is in front showing what the alert is
+    /// about.
+    fn alert(&mut self, alert: Alert, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_window_active() && self.shows(&alert.target) {
+            return;
+        }
+        self.last_alert = Some(alert.clone());
+        let Some(notify) = self.notify else {
+            return;
+        };
+        let clicked = notify(&alert);
+        cx.spawn_in(window, async move |this, cx| {
+            if clicked.await.is_ok() {
+                let _ = this.update_in(cx, |app, window, cx| {
+                    window.activate_window();
+                    app.open_alert_target(&alert.target, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn shows(&self, target: &AlertTarget) -> bool {
+        if !self.shows_main_layout() {
+            return false;
+        }
+        let section = self.ui.section;
+        match target {
+            AlertTarget::PrivateChat(user) => {
+                section == Section::Chat && self.ui.active_chat.as_ref() == Some(user)
+            }
+            AlertTarget::Room(room) => {
+                section == Section::Rooms && self.ui.active_room.as_ref() == Some(room)
+            }
+            AlertTarget::Browse(user) => {
+                section == Section::Browse && self.ui.browse_user.as_ref() == Some(user)
+            }
+            AlertTarget::Transfers { .. } => section == Section::Transfers,
+        }
+    }
+
+    pub fn open_alert_target(&mut self, target: &AlertTarget, cx: &mut Context<Self>) {
+        match target {
+            AlertTarget::PrivateChat(user) => self.open_chat(user, cx),
+            AlertTarget::Room(room) => self.open_room(room, cx),
+            AlertTarget::Browse(user) => self.browse_user(user, cx),
+            AlertTarget::Transfers { .. } => self.select_section(Section::Transfers, cx),
         }
     }
 

@@ -12,6 +12,7 @@ pub mod fonts;
 pub mod inputs;
 pub mod menus;
 pub mod model;
+pub mod notifier;
 pub mod platform;
 pub mod theme;
 pub mod views;

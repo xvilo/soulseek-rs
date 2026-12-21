@@ -121,6 +121,7 @@ fn main() {
         current_server,
         notice,
         quit_with_daemon,
+        desktop_notifications: !demo_mode,
     };
 
     // macOS hands over seek:// links to a running app as events, not
