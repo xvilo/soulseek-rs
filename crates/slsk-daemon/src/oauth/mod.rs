@@ -39,7 +39,7 @@ pub struct PublicUrl(String);
 
 impl PublicUrl {
     /// `https://…`, or `http://` to this machine, without a path, query or
-    /// fragment.
+    /// fragment: every route is served from the root.
     pub fn parse(text: &str) -> Result<Self, String> {
         let url = Url::parse(text.trim()).map_err(|err| format!("{text:?}: {err}"))?;
         let local = rules::check_redirect_uri(url.as_str()).is_ok() && url.scheme() == "http";
@@ -48,8 +48,10 @@ impl PublicUrl {
                 "{text:?} must use https (or http to 127.0.0.1, [::1] or localhost)"
             ));
         }
-        if url.query().is_some() || url.fragment().is_some() {
-            return Err(format!("{text:?} must not have a query or fragment"));
+        if url.query().is_some() || url.fragment().is_some() || url.path() != "/" {
+            return Err(format!(
+                "{text:?} must be the address seekd answers at, without a path, query or fragment"
+            ));
         }
         Ok(Self(url.as_str().trim_end_matches('/').to_owned()))
     }
@@ -219,18 +221,16 @@ impl OAuth {
             None => "Unnamed app".to_owned(),
         };
         sqlx::query(
-            "DELETE FROM oauth_clients c WHERE created_at < now() - make_interval(hours => $1)
-             AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id)",
+            "DELETE FROM oauth_clients WHERE NOT approved
+             AND created_at < now() - make_interval(hours => $1)",
         )
         .bind(i32::try_from(UNAPPROVED_CLIENT_HOURS).unwrap_or(i32::MAX))
         .execute(&self.pool)
         .await?;
-        let unapproved: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM oauth_clients c
-             WHERE NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id)",
-        )
-        .fetch_one(&self.pool)
-        .await?;
+        let unapproved: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM oauth_clients WHERE NOT approved")
+                .fetch_one(&self.pool)
+                .await?;
         if unapproved >= MAX_UNAPPROVED_CLIENTS {
             return Err(OAuthError::refused(
                 "temporarily_unavailable",
@@ -494,6 +494,10 @@ impl OAuth {
             ));
         }
         let mut transaction = self.pool.begin().await?;
+        sqlx::query("UPDATE oauth_clients SET approved = true WHERE id = $1")
+            .bind(client_id)
+            .execute(&mut *transaction)
+            .await?;
         let grant: i64 = sqlx::query_scalar(
             "INSERT INTO oauth_grants (client_id, scopes) VALUES ($1, $2) RETURNING id",
         )
@@ -551,20 +555,18 @@ impl OAuth {
             return Err(invalid());
         }
         let granted = Scopes::from_names(&scopes);
-        let scopes = match scope {
-            Some(scope) => {
-                let asked = Scopes::parse_param(Some(scope))
-                    .map_err(|err| OAuthError::refused("invalid_scope", err))?;
-                if !asked.is_subset_of(granted) {
-                    return Err(OAuthError::refused(
-                        "invalid_scope",
-                        "asked for more than was granted",
-                    ));
-                }
-                asked
+        // Tokens carry the grant's scopes, so a narrower `scope` can't be
+        // honoured; the answer's `scope` says what the token really has.
+        if let Some(scope) = scope {
+            let asked = Scopes::parse_param(Some(scope))
+                .map_err(|err| OAuthError::refused("invalid_scope", err))?;
+            if !asked.is_subset_of(granted) {
+                return Err(OAuthError::refused(
+                    "invalid_scope",
+                    "asked for more than was granted",
+                ));
             }
-            None => granted,
-        };
+        }
         sqlx::query("UPDATE oauth_tokens SET used_at = now() WHERE hash = $1")
             .bind(rules::hash_secret(refresh_token))
             .execute(&mut *transaction)
@@ -573,7 +575,7 @@ impl OAuth {
             .bind(grant)
             .execute(&mut *transaction)
             .await?;
-        let tokens = issue(&mut transaction, grant, scopes).await?;
+        let tokens = issue(&mut transaction, grant, granted).await?;
         transaction.commit().await?;
         Ok(tokens)
     }
@@ -700,5 +702,6 @@ mod tests {
         assert!(PublicUrl::parse("http://seek.example.com").is_err());
         assert!(PublicUrl::parse("https://seek.example.com/?a=b").is_err());
         assert!(PublicUrl::parse("seek.example.com").is_err());
+        assert!(PublicUrl::parse("https://example.com/seek").is_err());
     }
 }

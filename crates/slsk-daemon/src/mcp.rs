@@ -46,7 +46,7 @@ const SEARCH_WAIT_MAX: u64 = 30;
 const SEARCH_COLLECT_MAX: usize = 5000;
 const SEARCH_LIMIT_DEFAULT: usize = 25;
 const SEARCH_LIMIT_MAX: usize = 100;
-const BROWSE_WAIT: Duration = Duration::from_secs(60);
+const BROWSE_WAIT: Duration = Duration::from_secs(30);
 const USER_INFO_WAIT: Duration = Duration::from_secs(20);
 const ROOM_LIST_WAIT: Duration = Duration::from_secs(5);
 const JOIN_WAIT: Duration = Duration::from_secs(10);
@@ -85,9 +85,15 @@ pub fn routes(hub: Arc<Hub>, oauth: OAuth) -> Router {
         .with_sse_keep_alive(None)
         .with_allowed_hosts(hosts)
         .with_max_request_body_bytes(REQUEST_BODY_LIMIT)
-        .with_cancellation_token(cancel);
+        .with_cancellation_token(cancel.clone());
+    let stopping = cancel;
     let service = StreamableHttpService::new(
-        move || Ok(SeekMcp { hub: hub.clone() }),
+        move || {
+            Ok(SeekMcp {
+                hub: hub.clone(),
+                stopping: stopping.clone(),
+            })
+        },
         Arc::new(LocalSessionManager::default()),
         config,
     );
@@ -138,6 +144,9 @@ async fn require_bearer(State(oauth): State<OAuth>, mut request: Request, next: 
 #[derive(Clone)]
 struct SeekMcp {
     hub: Arc<Hub>,
+    /// Cancelled when seekd stops, so a tool waiting on an answer doesn't
+    /// hold up the stop past the time Kubernetes allows.
+    stopping: CancellationToken,
 }
 
 fn authorized(context: &RequestContext<RoleServer>) -> Option<&Authorized> {
@@ -216,7 +225,16 @@ impl ServerHandler for SeekMcp {
             ));
         }
         let arguments = Value::Object(request.arguments.unwrap_or_default());
-        let result = self.call(&request.name, arguments).await;
+        let stop = self.stopping.child_token();
+        let _stop_on_return = stop.clone().drop_guard();
+        let watch = stop.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = context.ct.cancelled() => watch.cancel(),
+                () = watch.cancelled() => {}
+            }
+        });
+        let result = self.call(&request.name, arguments, &stop).await;
         Ok(match result {
             Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
             Err(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
@@ -279,8 +297,11 @@ struct RoomHistoryArgs {
     /// Lines to return, newest last, at most 200. Defaults to 50.
     limit: Option<u32>,
     /// Only lines at or before this time, in milliseconds since the Unix
-    /// epoch: `next_before_ms` of an earlier answer pages back.
+    /// epoch. Pass `next_before_ms` and `next_skip` of an earlier answer to
+    /// page back.
     before_ms: Option<u64>,
+    /// How many of the newest lines at or before `before_ms` to leave out.
+    skip: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -289,8 +310,11 @@ struct PrivateHistoryArgs {
     /// Lines to return, newest last, at most 200. Defaults to 50.
     limit: Option<u32>,
     /// Only lines at or before this time, in milliseconds since the Unix
-    /// epoch: `next_before_ms` of an earlier answer pages back.
+    /// epoch. Pass `next_before_ms` and `next_skip` of an earlier answer to
+    /// page back.
     before_ms: Option<u64>,
+    /// How many of the newest lines at or before `before_ms` to leave out.
+    skip: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -597,28 +621,45 @@ impl Drop for Range<'_> {
 static NEXT_SEARCH: AtomicU32 = AtomicU32::new(0);
 
 impl SeekMcp {
-    async fn call(&self, name: &str, arguments: Value) -> Result<Value, String> {
+    /// Runs a tool. Waits end early once `stop` is cancelled: the agent
+    /// cancelled the request or seekd is stopping.
+    async fn call(
+        &self,
+        name: &str,
+        arguments: Value,
+        stop: &CancellationToken,
+    ) -> Result<Value, String> {
         match name {
-            "search" => self.search(parse(arguments)?).await,
+            "search" => self.search(parse(arguments)?, stop).await,
             "list_transfers" => self.list_transfers(&parse(arguments)?),
-            "browse_user" => self.browse_user(parse(arguments)?).await,
-            "user_info" => self.user_info(parse(arguments)?).await,
-            "list_rooms" => self.list_rooms(parse(arguments)?).await,
+            "browse_user" => self.browse_user(parse(arguments)?, stop).await,
+            "user_info" => self.user_info(parse(arguments)?, stop).await,
+            "list_rooms" => self.list_rooms(parse(arguments)?, stop).await,
             "list_joined_rooms" => Ok(self.list_joined_rooms()),
             "read_room_history" => {
                 let args: RoomHistoryArgs = parse(arguments)?;
                 let room = required(&args.room, "room")?;
-                self.history(ChatTarget::Room(room), args.limit, args.before_ms)
-                    .await
+                self.history(
+                    ChatTarget::Room(room),
+                    args.limit,
+                    args.before_ms,
+                    args.skip,
+                )
+                .await
             }
             "list_private_chats" => Ok(self.list_private_chats()),
             "read_private_history" => {
                 let args: PrivateHistoryArgs = parse(arguments)?;
                 let username = required(&args.username, "username")?;
-                self.history(ChatTarget::Private(username), args.limit, args.before_ms)
-                    .await
+                self.history(
+                    ChatTarget::Private(username),
+                    args.limit,
+                    args.before_ms,
+                    args.skip,
+                )
+                .await
             }
-            "join_room" => self.join_room(parse(arguments)?).await,
+            "join_room" => self.join_room(parse(arguments)?, stop).await,
             "leave_room" => {
                 let args: RoomArgs = parse(arguments)?;
                 let room = required(&args.room, "room")?;
@@ -699,6 +740,7 @@ impl SeekMcp {
     async fn wait_for<T>(
         &self,
         events: &mut tokio::sync::broadcast::Receiver<Arc<Event>>,
+        stop: &CancellationToken,
         limit: Duration,
         mut pick: impl FnMut(&Event) -> Option<T>,
     ) -> Option<T> {
@@ -706,6 +748,7 @@ impl SeekMcp {
         loop {
             tokio::select! {
                 () = tokio::time::sleep_until(deadline) => return None,
+                () = stop.cancelled() => return None,
                 event = events.recv() => match event {
                     Ok(event) => {
                         if let Some(found) = pick(&event) {
@@ -719,7 +762,7 @@ impl SeekMcp {
         }
     }
 
-    async fn search(&self, args: SearchArgs) -> Result<Value, String> {
+    async fn search(&self, args: SearchArgs, stop: &CancellationToken) -> Result<Value, String> {
         let query = required(&args.query, "query")?;
         self.logged_in()?;
         let wait = Duration::from_secs(
@@ -750,6 +793,7 @@ impl SeekMcp {
         loop {
             tokio::select! {
                 () = tokio::time::sleep_until(deadline) => break,
+                () = stop.cancelled() => break,
                 event = events.recv() => match event {
                     Ok(event) => {
                         if let Event::SearchResults { id: got, results: found } = &*event
@@ -827,13 +871,17 @@ impl SeekMcp {
         }))
     }
 
-    async fn browse_user(&self, args: BrowseArgs) -> Result<Value, String> {
+    async fn browse_user(
+        &self,
+        args: BrowseArgs,
+        stop: &CancellationToken,
+    ) -> Result<Value, String> {
         let username = required(&args.username, "username")?;
         self.logged_in()?;
         let mut events = self.hub.events();
         self.hub.send(Command::BrowseUser(username.clone()));
         let answer = self
-            .wait_for(&mut events, BROWSE_WAIT, |event| match event {
+            .wait_for(&mut events, stop, BROWSE_WAIT, |event| match event {
                 Event::BrowseResult {
                     username: who,
                     folders,
@@ -909,13 +957,13 @@ impl SeekMcp {
         }))
     }
 
-    async fn user_info(&self, args: UserArgs) -> Result<Value, String> {
+    async fn user_info(&self, args: UserArgs, stop: &CancellationToken) -> Result<Value, String> {
         let username = required(&args.username, "username")?;
         self.logged_in()?;
         let mut events = self.hub.events();
         self.hub.send(Command::GetUserInfo(username.clone()));
         let info = self
-            .wait_for(&mut events, USER_INFO_WAIT, |event| match event {
+            .wait_for(&mut events, stop, USER_INFO_WAIT, |event| match event {
                 Event::UserInfo {
                     username: who,
                     info,
@@ -946,14 +994,18 @@ impl SeekMcp {
         }))
     }
 
-    async fn list_rooms(&self, args: ListRoomsArgs) -> Result<Value, String> {
+    async fn list_rooms(
+        &self,
+        args: ListRoomsArgs,
+        stop: &CancellationToken,
+    ) -> Result<Value, String> {
         self.logged_in()?;
         let mut rooms = self.hub.read_state(|state| state.room_list.clone());
         if rooms.is_empty() {
             let mut events = self.hub.events();
             self.hub.send(Command::RefreshRoomList);
             if let Some(list) = self
-                .wait_for(&mut events, ROOM_LIST_WAIT, |event| match event {
+                .wait_for(&mut events, stop, ROOM_LIST_WAIT, |event| match event {
                     Event::RoomList(list) => Some(list.clone()),
                     _ => None,
                 })
@@ -1017,6 +1069,7 @@ impl SeekMcp {
         target: ChatTarget,
         limit: Option<u32>,
         before_ms: Option<u64>,
+        skip: Option<u32>,
     ) -> Result<Value, String> {
         let Some(store) = self.hub.store() else {
             return Err("this seekd keeps no chat history".into());
@@ -1026,7 +1079,7 @@ impl SeekMcp {
             .clamp(1, HISTORY_LIMIT_MAX.min(MAX_HISTORY_PAGE));
         let before = before_ms.map(|ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms));
         let history = store
-            .history(&target, before, 0, limit)
+            .history(&target, before, skip.unwrap_or(0), limit)
             .await
             .map_err(|err| {
                 tracing::warn!("could not read chat history for MCP: {err}");
@@ -1039,25 +1092,39 @@ impl SeekMcp {
             ChatTarget::Room(room) => ("room", room),
             ChatTarget::Private(username) => ("username", username),
         };
-        let next_before = history
-            .more
-            .then(|| {
-                history
+        let (next_before, next_skip) = match history.lines.first() {
+            Some(oldest) if history.more => {
+                let at = millis(oldest.time);
+                // Lines can share a time, so the next page starts at that
+                // time and skips the ones this page already has.
+                let same = history
                     .lines
-                    .first()
-                    .map(|line| millis(line.time).saturating_sub(1))
-            })
-            .flatten();
+                    .iter()
+                    .take_while(|line| millis(line.time) == at)
+                    .count();
+                let carried = if before_ms == Some(at) {
+                    skip.unwrap_or(0)
+                } else {
+                    0
+                };
+                (
+                    Some(at),
+                    Some(u32::try_from(same).unwrap_or(u32::MAX) + carried),
+                )
+            }
+            _ => (None, None),
+        };
         Ok(json!({
             kind: name,
             "lines": history.lines.iter().map(line_json).collect::<Vec<_>>(),
             "more": history.more,
             "next_before_ms": next_before,
+            "next_skip": next_skip,
             "offline": gaps_within(&gaps, &history.lines, history.more),
         }))
     }
 
-    async fn join_room(&self, args: RoomArgs) -> Result<Value, String> {
+    async fn join_room(&self, args: RoomArgs, stop: &CancellationToken) -> Result<Value, String> {
         let room = required(&args.room, "room")?;
         self.logged_in()?;
         if self.hub.read_state(|state| state.rooms.contains_key(&room)) {
@@ -1066,7 +1133,7 @@ impl SeekMcp {
         let mut events = self.hub.events();
         self.hub.send(Command::JoinRoom(room.clone()));
         let members = self
-            .wait_for(&mut events, JOIN_WAIT, |event| match event {
+            .wait_for(&mut events, stop, JOIN_WAIT, |event| match event {
                 Event::RoomJoined {
                     room: joined,
                     members,
@@ -1121,6 +1188,152 @@ mod tests {
             avg_speed: speed,
             queue_length: queue,
         }
+    }
+
+    fn logged_in() -> (SeekMcp, tokio::sync::mpsc::UnboundedReceiver<Command>) {
+        let detached = slsk_core::Client::detached();
+        let hub = Hub::new(detached.client);
+        hub.publish(Event::Connection(ConnectionState::LoggedIn {
+            username: "me".into(),
+            motd: String::new(),
+        }));
+        let mcp = SeekMcp {
+            hub,
+            stopping: CancellationToken::new(),
+        };
+        (mcp, detached.commands)
+    }
+
+    async fn next_command(commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>) -> Command {
+        tokio::time::timeout(Duration::from_secs(5), commands.recv())
+            .await
+            .expect("a command in time")
+            .expect("the channel is open")
+    }
+
+    #[tokio::test]
+    async fn a_search_collects_its_own_results_then_cancels_and_gives_its_range_back() {
+        let (mcp, mut commands) = logged_in();
+        let stop = CancellationToken::new();
+        let call = {
+            let mcp = mcp.clone();
+            let stop = stop.clone();
+            tokio::spawn(async move {
+                mcp.call(
+                    "search",
+                    json!({ "query": "coltrane", "wait_seconds": 1 }),
+                    &stop,
+                )
+                .await
+            })
+        };
+        let Command::Search { id, query } = next_command(&mut commands).await else {
+            panic!("not a search");
+        };
+        assert_eq!(query, "coltrane");
+        for (id, username) in [(id, "erin"), (SearchId(id.0 + 1), "someone else's")] {
+            mcp.hub.publish(Event::SearchResults {
+                id,
+                results: vec![result(username, true, 0, 100)],
+            });
+        }
+        let answer = call.await.unwrap().unwrap();
+        assert_eq!(answer["total_results"], 1);
+        assert_eq!(answer["results"][0]["username"], "erin");
+        assert_eq!(answer["results"][0]["path"], "Music\\a.flac");
+        assert_eq!(next_command(&mut commands).await, Command::CancelSearch(id));
+        assert_eq!(
+            mcp.hub.take_range(),
+            Some(slsk_core::remote::search_range(id)),
+            "the range is free again"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_browse_lists_folders_or_one_folders_files() {
+        let (mcp, mut commands) = logged_in();
+        let stop = CancellationToken::new();
+        let folders = vec![slsk_core::api::SharedFolder {
+            path: "Music\\Album".into(),
+            files: vec![slsk_core::api::FileEntry {
+                name: "01.flac".into(),
+                size: 10,
+                attributes: FileAttributes::default(),
+            }],
+        }];
+        for folder in [None, Some("music\\album")] {
+            let call = {
+                let mcp = mcp.clone();
+                let stop = stop.clone();
+                tokio::spawn(async move {
+                    mcp.call(
+                        "browse_user",
+                        json!({ "username": "bob", "folder": folder }),
+                        &stop,
+                    )
+                    .await
+                })
+            };
+            assert_eq!(
+                next_command(&mut commands).await,
+                Command::BrowseUser("bob".into())
+            );
+            mcp.hub.publish(Event::BrowseResult {
+                username: "bob".into(),
+                folders: folders.clone(),
+            });
+            let answer = call.await.unwrap().unwrap();
+            if folder.is_none() {
+                assert_eq!(
+                    answer["folders"][0],
+                    json!({ "path": "Music\\Album", "files": 1, "size": 10 })
+                );
+            } else {
+                assert_eq!(answer["files"][0]["path"], "Music\\Album\\01.flac");
+                assert_eq!(answer["files"][0]["size"], 10);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn tools_that_need_the_server_refuse_at_once_when_logged_out() {
+        let detached = slsk_core::Client::detached();
+        let mcp = SeekMcp {
+            hub: Hub::new(detached.client),
+            stopping: CancellationToken::new(),
+        };
+        let stop = CancellationToken::new();
+        let refused = mcp
+            .call("search", json!({ "query": "coltrane" }), &stop)
+            .await
+            .unwrap_err();
+        assert!(refused.contains("isn't logged in"), "{refused}");
+        let wrong = mcp
+            .call("search", json!({ "q": 1 }), &stop)
+            .await
+            .unwrap_err();
+        assert!(wrong.starts_with("wrong arguments"), "{wrong}");
+    }
+
+    #[tokio::test]
+    async fn a_wait_ends_as_soon_as_seekd_stops() {
+        let (mcp, mut commands) = logged_in();
+        let stop = CancellationToken::new();
+        let call = {
+            let mcp = mcp.clone();
+            let stop = stop.clone();
+            tokio::spawn(async move {
+                mcp.call("browse_user", json!({ "username": "bob" }), &stop)
+                    .await
+            })
+        };
+        next_command(&mut commands).await;
+        stop.cancel();
+        let answer = tokio::time::timeout(Duration::from_secs(2), call)
+            .await
+            .expect("the wait ended")
+            .unwrap();
+        assert!(answer.is_err());
     }
 
     #[test]

@@ -1,9 +1,12 @@
 -- Apps that registered themselves for the MCP endpoint (RFC 7591). Anyone
--- can register, so a client means nothing until someone approves it.
+-- can register, so a client means nothing until someone approves it; ones
+-- never approved are removed after a day. An approved one stays, so it can
+-- ask again after being revoked.
 CREATE TABLE oauth_clients (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     redirect_uris TEXT[] NOT NULL,
+    approved BOOLEAN NOT NULL DEFAULT false,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

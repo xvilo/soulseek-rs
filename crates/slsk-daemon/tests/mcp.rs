@@ -45,14 +45,13 @@ struct Seekd {
 }
 
 async fn start(root: &std::path::Path, database: &TestDatabase) -> Seekd {
-    let port = free_port();
-    let public = format!("http://127.0.0.1:{port}");
+    let public = "https://seek.example.com".to_owned();
     let options = Options::try_parse_from([
         "seekd",
         "--data-dir",
         root.to_str().unwrap(),
         "--listen",
-        &format!("127.0.0.1:{port}"),
+        "127.0.0.1:0",
         "--token",
         TOKEN,
         "--port-mapping",
@@ -109,9 +108,15 @@ async fn request(
 ) -> Answer {
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
     let mut text = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        "{method} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n",
         body.len()
     );
+    if !headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("host"))
+    {
+        let _ = write!(text, "Host: {addr}\r\n");
+    }
     for (name, value) in headers {
         let _ = write!(text, "{name}: {value}\r\n");
     }
@@ -366,6 +371,18 @@ async fn an_approved_app_uses_the_tools_its_scopes_allow_until_it_is_revoked() {
             incoming: true,
         },
     });
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_123);
+    for text in ["one", "two", "three"] {
+        store.write(Write::Line {
+            target: ChatTarget::Private("erin".into()),
+            line: ChatLine {
+                username: "erin".into(),
+                text: text.into(),
+                time: now,
+                incoming: true,
+            },
+        });
+    }
     store.flush().await;
     store.close().await;
     let root = tempfile::tempdir().unwrap();
@@ -496,6 +513,92 @@ async fn an_approved_app_uses_the_tools_its_scopes_allow_until_it_is_revoked() {
     let history: Value = serde_json::from_str(text).unwrap();
     assert_eq!(history["lines"][0]["text"], "anyone up for some coltrane?");
     assert_eq!(history["room"], "jazz");
+
+    let call_text = |answer: Value| -> Value {
+        serde_json::from_str(answer["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    let newest = call_text(
+        mcp(
+            &seekd,
+            &tokens.access,
+            30,
+            "tools/call",
+            json!({ "name": "read_private_history", "arguments": { "username": "erin", "limit": 2 } }),
+        )
+        .await
+        .unwrap(),
+    );
+    assert_eq!(newest["lines"][0]["text"], "two", "{newest}");
+    assert_eq!(newest["more"], true);
+    let older = call_text(
+        mcp(
+            &seekd,
+            &tokens.access,
+            31,
+            "tools/call",
+            json!({ "name": "read_private_history", "arguments": {
+                "username": "erin",
+                "limit": 2,
+                "before_ms": newest["next_before_ms"],
+                "skip": newest["next_skip"],
+            } }),
+        )
+        .await
+        .unwrap(),
+    );
+    assert_eq!(
+        older["lines"][0]["text"], "one",
+        "lines that share a time aren't lost: {older}"
+    );
+    assert_eq!(older["lines"].as_array().unwrap().len(), 1);
+
+    let foreign_host = request(
+        seekd.addr,
+        "POST",
+        "/mcp",
+        &[
+            ("Host", "evil.example"),
+            ("Authorization", &format!("Bearer {}", tokens.access)),
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+        ],
+        &json!({ "jsonrpc": "2.0", "id": 9, "method": "tools/list", "params": {} }).to_string(),
+    )
+    .await;
+    assert_ne!(foreign_host.status, 200, "{}", foreign_host.body);
+    let public_host = request(
+        seekd.addr,
+        "POST",
+        "/mcp",
+        &[
+            ("Host", "seek.example.com"),
+            ("Authorization", &format!("Bearer {}", tokens.access)),
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+            ("MCP-Protocol-Version", "2025-06-18"),
+        ],
+        &json!({ "jsonrpc": "2.0", "id": 10, "method": "tools/list", "params": {} }).to_string(),
+    )
+    .await;
+    assert_eq!(public_host.status, 200, "{}", public_host.body);
+
+    let preflight = request(
+        seekd.addr,
+        "OPTIONS",
+        "/mcp",
+        &[
+            ("Origin", "https://inspector.example"),
+            ("Access-Control-Request-Method", "POST"),
+        ],
+        "",
+    )
+    .await;
+    assert_eq!(preflight.status, 204);
+    assert!(
+        preflight
+            .header("access-control-allow-headers")
+            .contains("Authorization")
+    );
 
     let join = mcp(
         &seekd,

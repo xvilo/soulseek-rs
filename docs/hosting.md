@@ -300,7 +300,7 @@ Without it the chart makes `seek-app-secret` with a random key and keeps it acro
 
 ### MCP
 
-`mcp.enabled: true` sets `SEEK_MCP=true` (see [Connect AI agents](#connect-ai-agents)). It needs `database.enabled`, a public URL (`http.publicUrl`, or an ingress host, which the chart uses when `http.publicUrl` is empty) and `http.web`; `helm template` fails with the reason when one is missing:
+`mcp.enabled: true` sets `SEEK_MCP=true` (see [Connect AI agents](#connect-ai-agents)). It needs `database.enabled`, an `https://` public URL (`http.publicUrl`, or an ingress host with `ingress.tls`, which the chart uses when `http.publicUrl` is empty) and `http.web`; `helm template` fails with the reason when one is missing:
 
 ```
 Error: execution error at (seek/templates/deployment.yaml:67:16): mcp.enabled needs database.enabled: approved apps and their tokens live in the database

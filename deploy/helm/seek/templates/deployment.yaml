@@ -69,6 +69,9 @@ spec:
             {{- if not (include "seek.publicUrl" .) }}
             {{- fail "mcp.enabled needs http.publicUrl or an ingress host, the address apps are sent back to" }}
             {{- end }}
+            {{- if not (hasPrefix "https://" (include "seek.publicUrl" .)) }}
+            {{- fail "mcp.enabled needs an https:// public URL: set http.publicUrl, or ingress.tls for the ingress host" }}
+            {{- end }}
             {{- if not .Values.http.web }}
             {{- fail "mcp.enabled needs http.web: the web UI shows the consent screen" }}
             {{- end }}

@@ -62,7 +62,10 @@ where
         .route("/oauth/{*rest}", get(not_found).post(not_found))
         .route("/.well-known/{*rest}", get(not_found))
         .with_state(Context { oauth, token })
-        .route("/oauth/consent", get(web_ui))
+        .route(
+            "/oauth/consent",
+            get(web_ui).layer(middleware::from_fn(no_framing)),
+        )
 }
 
 /// The `WWW-Authenticate` header of a 401 from the MCP endpoint, which tells
@@ -104,6 +107,19 @@ pub async fn cors(request: Request, next: Next) -> Response {
     headers.insert(
         header::ACCESS_CONTROL_EXPOSE_HEADERS,
         HeaderValue::from_static("WWW-Authenticate, Mcp-Session-Id"),
+    );
+    response
+}
+
+/// Another site could frame the consent screen and trick a click on
+/// Approve, so browsers are told not to frame it.
+async fn no_framing(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("frame-ancestors 'none'"),
     );
     response
 }
