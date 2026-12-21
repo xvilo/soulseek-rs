@@ -12,12 +12,12 @@ use crate::wire::{Reader, Writer};
 const MIB: usize = 1024 * 1024;
 
 /// The largest shared file list or folder contents we read, once inflated.
-/// Nicotine+ reads share lists of up to 448 MiB compressed and inflates
-/// them without a limit; a share of a million files inflates to about
-/// 120 MiB, so this leaves room for several times that.
+/// Nicotine+ reads share lists of up to 448 MiB compressed. A file entry
+/// is its name plus 20 to 60 bytes, so a million files with 60-byte names
+/// come to about 120 MiB, and this leaves room for several times that.
 pub const MAX_FILE_LIST_INFLATED_LEN: usize = 512 * MIB;
-/// The largest compressed shared file list we accept on the wire. Lists
-/// compress to between a third and a fifth of their inflated size.
+/// The largest compressed shared file list we accept on the wire, half
+/// the inflated limit, since file lists compress well.
 pub const MAX_FILE_LIST_MESSAGE_LEN: usize = 256 * MIB;
 /// Entries one file list may hold, its private section included.
 pub const MAX_FILE_LIST_FOLDERS: u32 = 1_000_000;
