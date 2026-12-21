@@ -56,9 +56,9 @@ fn the_demo_logs_in_by_itself_and_answers_searches() {
     session.log_out();
     until(|| matches!(session.connection(), Connection::LoggedOut { .. }));
     session.log_in("someone".into(), "anything".into());
-    until(|| {
-        matches!(session.connection(), Connection::LoggedIn { username, .. } if username == "someone")
-    });
+    until(
+        || matches!(session.connection(), Connection::LoggedIn { username, .. } if username == "someone"),
+    );
 
     session.disconnect();
 }
