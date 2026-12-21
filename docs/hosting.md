@@ -105,6 +105,18 @@ The overrides are written to `settings.toml`, so the web UI shows them, but the 
 
 `/healthz` answers `ok` while the process runs, and `/readyz` answers `ready` once the engine has loaded its settings.
 
+## Notifications in the browser
+
+The web UI shows the same notifications as the apps (see [Getting started](getting-started.md#notifications)). Each browser needs them turned on once: Settings → General → Notifications in this browser → "Turn on notifications", which asks the browser for permission. The page never asks by itself.
+
+While a web UI tab is open, the page shows them itself, unless the tab is in front showing what they are about. When no web UI tab is attached to `seekd`, `seekd` sends them as web push instead, so they still arrive with the browser in the background or the tab closed; the browser itself has to be running, and on iOS the web UI has to be added to the home screen first. Clicking one focuses an open tab, or opens one, at the page it is about. While any tab is attached `seekd` sends no push, so a browser doesn't get the same notification twice, but another browser without a tab open doesn't get it either.
+
+Browsers allow notifications only in a secure context: over `https`, or over `http` to `localhost` or `127.0.0.1`. On `http://192.168.1.20:8080` the button says so and stays off; put `seekd` behind a reverse proxy with TLS to use them from other machines.
+
+`seekd` makes a VAPID key (RFC 8292) the first time it starts with the web UI, and keeps it with the browsers' subscriptions in `push.json` in its data folder, readable only by its user. Keep the file with your backups: with a new key, every browser has to turn notifications on again, which the web UI does by itself the next time it is opened. Push services that answer that a subscription is gone (404 or 410) lose it. The key names `SEEK_PUBLIC_URL` as the contact for the push services when it is `https`, and the project's page otherwise. Pushes are encrypted for each browser (RFC 8291), so the push service can't read them. Subscriptions stay in the file with or without a database.
+
+The web UI's endpoints for this are `GET /api/push/key`, `POST /api/push/subscribe` and `POST /api/push/unsubscribe`, which need the access token like the rest of `/api`. A subscription's endpoint must be `https`. A `seekd` without the web UI (`--no-web`) sends no push.
+
 ## Keep chat in a database
 
 Without a database, `seekd` keeps chat in memory, like the apps: the last 1000 lines per room or private chat, gone after a restart, and you log in again after each restart unless `SEEK_USERNAME` is set. Give it a Postgres database and it keeps:

@@ -26,7 +26,7 @@ An arrow means "depends on". Dependencies only point down, and `slsk-remote` sit
 
 | Crate | What it owns |
 |---|---|
-| `slsk-model` | `Command`, `Event`, `AppState`, `Settings`, the data types inside them, the seekd protocol messages, and the `Client` handle |
+| `slsk-model` | `Command`, `Event`, `AppState`, `Settings`, the data types inside them, the seekd protocol messages, which events notify (`alert_for`), and the `Client` handle |
 | `slsk-remote` | Attaching a `Client` to `seekd` over a WebSocket |
 | `slsk-demo` | A pretend engine with made-up events behind a `Client`: the desktop app's `--demo` and Seek Remote's Try the demo |
 | `seek-remote-ffi` | The core of Seek Remote, the iOS and Android apps (`mobile/`): a `seekd` session and views of its state, exposed to Swift and Kotlin through UniFFI |
@@ -151,6 +151,21 @@ Seek joins the distributed network as a leaf: it connects to one parent from the
 
 Tests: `searches_from_the_server_are_answered_with_our_files` in `crates/slsk-core/tests/shares.rs`, and `we_join_the_first_reachable_parent_and_answer_its_searches`, `searches_embedded_by_the_server_are_answered` and `we_take_no_children` in `crates/slsk-core/tests/distributed.rs`.
 
+## Browsing and notifications
+
+When a peer asks for our share list (`PeerMessage::GetSharedFileList`) or one folder (`FolderContentsRequest`), `share_list_requested` and `folder_contents_requested` in `engine/browse.rs` first check `may_browse`: banned peers never may, and `shares.browsable_by` in the settings lets everyone, only buddies (`users.buddies`) or nobody. A peer who may not gets an empty share list, and their folder requests go unanswered, as for banned peers. Either way the engine sends `Event::SharesBrowsed { username, allowed, folder }`, at most once per peer per `EngineConfig::browse_report_interval` (a minute), so one browse session of many folder requests is one event.
+
+Which events notify is decided in one place, `alert_for` in `crates/slsk-model/src/alert.rs`. It takes the state before the event, because a finished download is a change from an unfinished one, and returns an `Alert` with a title, a body and an `AlertTarget`: a private chat, a room, the transfers or a browse. It honours the `notifications` settings and never notifies for snapshots, restored history or our own lines. Downloads notify once per folder when the last file from that peer finishes, uploads once per peer until their uploads finish, so neither floods. The web UI keeps a copy in `web/src/notifications.ts`, and the golden fixture holds the alert each step calls for, so the copies agree.
+
+Whether an alert is shown depends on what is on screen, which only a front-end knows:
+
+- The desktop app (`SeekApp::alert` in `crates/slsk-gui/src/app.rs`) shows it unless its window is active and showing the target, through `crates/slsk-gui/src/notifier.rs` and `notify-rust`. On macOS and Linux a thread waits for a click, which opens the target; at most eight wait at a time.
+- The terminal app (`App::alert` in `crates/slsk-tui/src/app.rs`) puts it in the notice line unless the target is on screen in a focused terminal (crossterm reports focus changes), and queues the bell or an OSC 9 or 777 sequence (`crates/slsk-tui/src/alerts.rs`), which the main loop writes after the next frame. Control characters in the text become spaces, since usernames and chat lines come from other peers.
+- The web UI (`web/src/push.ts`) shows it through the service worker's `showNotification` unless the page is visible on the target's URL.
+- `seekd`'s hub computes the alert in `Hub::publish` and passes it on a channel to `Push::run` (`crates/slsk-daemon/src/push.rs`), which sends it as web push to every subscribed browser, but only while no web UI tab is attached: a WebSocket whose token came as a subprotocol, which only browsers send, counts as one (`Hub::attach_web`). `web-push-native` encrypts the payload (RFC 8291), `seekd` signs the VAPID JWT (RFC 8292) with `p256`, and `ureq` posts it from a blocking task. `web/public/sw.js` shows each push and focuses or opens the web UI at the payload's URL, which `AlertTarget::web_path` writes the way the router does.
+
+Tests: `a_browse_session_is_reported_once_until_the_interval_passes`, `only_buddies_see_our_files_when_shares_are_for_buddies` and `nobody_sees_our_files_when_browsing_is_off_until_it_is_on_again` in `crates/slsk-core/tests/browse.rs`; the unit tests in `alert.rs`, `push.rs`, `crates/slsk-tui/src/alerts.rs` and `hub.rs`; `web/src/notifications.test.ts`.
+
 ## Tests
 
 Unit tests sit next to the code they test, in `#[cfg(test)]` modules. Tests that need more than one module:
@@ -165,6 +180,7 @@ Unit tests sit next to the code they test, in `#[cfg(test)]` modules. Tests that
 | `slsk-daemon` | `tests/attach.rs` | A real `seekd` against the fake server, with apps attached over the WebSocket. |
 | `slsk-daemon` | `tests/store.rs` | The Postgres store, and a `seekd` restarting with it. Runs only with `SEEK_TEST_DATABASE_URL` set. |
 | `web/` | `src/api/reducer.test.ts` | The TypeScript reducer replays the golden fixture (`npm test`). |
+| `web/` | `src/notifications.test.ts` | The TypeScript `alertFor` calls for the golden fixture's alerts, and mentions match whole names only. |
 | `web/` | `src/router.test.ts` | Every URL the web UI writes reads back as the same page, including names with `/`, `#`, `%`, spaces and dots. |
 
 The `slsk-core` tests share `crates/slsk-core/tests/support/`. `FakeServer` (`fake_server.rs`) accepts the engine's server connection on a loopback port and lets a test read what the engine sends and script the replies. `FakePeer` (`fake_peer.rs`) connects to the engine's listening port or accepts the engine's connections. `TestClient` (`mod.rs`) starts a real engine in a temporary folder with short timeouts and port mapping off. The fakes use the `slsk-proto` types, so they speak exactly the messages the engine does.
