@@ -3,10 +3,10 @@ source: crates/slsk-tui/tests/settings.rs
 expression: "harness.render(80, 24)"
 ---
 " seek  Search  Transfers  Browse  Chat  Rooms  Users  Settings           ? keys "
-"Shares                                                                          "
 "  /Users/me/Music         x to remove                                           "
 "  Add a folder…                                                                 "
 "  Rescan shares                                                                 "
+"  Who may browse          ‹ Everyone ›                                          "
 "                                                                                "
 "Downloads                                                                       "
 "  Download folder         /Users/me/Downloads/Seek                              "

@@ -17,11 +17,13 @@ use slsk_config::servers::{SavedServer, Servers};
 use slsk_config::settings::Settings;
 use slsk_config::theme::ThemeLibrary;
 use slsk_core::Client;
+use slsk_core::alert::{Alert, AlertTarget, alert_for};
 use slsk_core::api::{Command, ConnectionState, Event, NoticeLevel};
 use slsk_core::remote::{Launch, PairingLink};
 use slsk_core::state::{AppState, Notice};
 use slsk_core::throughput::{Speeds, ThroughputHistory};
 
+use crate::alerts::{DesktopEscape, terminal_output};
 use crate::screens::Section;
 use crate::screens::browse::BrowseScreen;
 use crate::screens::chat::ChatScreen;
@@ -115,6 +117,12 @@ pub struct App {
     server_files: Option<ServerFiles>,
     relaunch: Option<Vec<String>>,
     daemon: DaemonTie,
+    /// Terminals that report focus changes say when we're in the
+    /// background; the others count as focused.
+    focused: bool,
+    desktop_escape: DesktopEscape,
+    /// Bells and notification sequences to write between frames.
+    terminal_output: Vec<String>,
 }
 
 /// Whether the app quits along with the seekd it runs against.
@@ -167,7 +175,24 @@ impl App {
             server_files: None,
             relaunch: None,
             daemon: DaemonTie::None,
+            focused: true,
+            desktop_escape: DesktopEscape::default(),
+            terminal_output: Vec::new(),
         }
+    }
+
+    pub fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
+    }
+
+    pub fn set_desktop_escape(&mut self, escape: DesktopEscape) {
+        self.desktop_escape = escape;
+    }
+
+    /// What to write to the terminal after the next frame. Writing it
+    /// between frames keeps it out of ratatui's drawing.
+    pub fn take_terminal_output(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.terminal_output)
     }
 
     /// Lets the user switch between this computer and saved servers in the
@@ -286,6 +311,7 @@ impl App {
             self.quit = true;
         }
         let was_logged_in = self.state.is_logged_in();
+        let alert = alert_for(&self.state, event);
         self.state.apply(event);
         match event {
             Event::Connection(ConnectionState::LoggedIn { username, .. }) if !was_logged_in => {
@@ -298,6 +324,50 @@ impl App {
             _ => {}
         }
         self.mark_visible_conversation_read();
+        if let Some(alert) = alert {
+            self.alert(&alert);
+        }
+    }
+
+    /// Shows an alert in the notice line and gets the terminal's attention,
+    /// unless what it is about is on screen in a focused terminal.
+    fn alert(&mut self, alert: &Alert) {
+        if self.focused && self.shows(&alert.target) {
+            return;
+        }
+        self.notify(
+            NoticeLevel::Info,
+            &format!("{}: {}", alert.title, alert.body),
+        );
+        let setting = self
+            .state
+            .settings
+            .as_ref()
+            .map_or_else(Default::default, |settings| settings.notifications.terminal);
+        if let Some(output) = terminal_output(setting, self.desktop_escape, alert) {
+            self.terminal_output.push(output);
+        }
+    }
+
+    fn shows(&self, target: &AlertTarget) -> bool {
+        if self.showing_login() || self.overlay.is_some() {
+            return false;
+        }
+        match target {
+            AlertTarget::PrivateChat(user) => {
+                self.section == Section::Chat
+                    && self.chat.current(&names(&self.state.private_chats)) == Some(user.as_str())
+            }
+            AlertTarget::Room(room) => {
+                self.section == Section::Rooms
+                    && self.rooms.current(&names(&self.state.rooms)) == Some(room.as_str())
+            }
+            AlertTarget::Browse(user) => {
+                self.section == Section::Browse
+                    && self.browse.current(&names(&self.state.browses)) == Some(user.as_str())
+            }
+            AlertTarget::Transfers { .. } => self.section == Section::Transfers,
+        }
     }
 
     /// `AppState::apply` counts every incoming line as unread, including
@@ -595,6 +665,10 @@ impl App {
             expires_at: None,
         });
     }
+}
+
+fn names<V>(map: &std::collections::BTreeMap<String, V>) -> Vec<&str> {
+    map.keys().map(String::as_str).collect()
 }
 
 /// F1-F7, or Alt+1-7 for terminals that pass Option through as Meta.

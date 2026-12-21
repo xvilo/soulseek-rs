@@ -287,3 +287,35 @@ fn room_chat_in_a_narrow_terminal() {
     let mut harness = joined_room();
     insta::assert_snapshot!(harness.render(80, 24));
 }
+
+#[test]
+fn a_message_in_another_chat_shows_in_the_notice_line_and_rings_the_bell() {
+    let mut harness = private_chats();
+    harness.event(Event::SettingsChanged(Box::new(
+        common::with_notifications(),
+    )));
+    private(&mut harness, "frank", "got a minute?", 3, true);
+    assert!(
+        harness
+            .screen()
+            .contains("Message from frank: got a minute?"),
+        "{}",
+        harness.screen()
+    );
+    assert_eq!(harness.app.take_terminal_output(), ["\x07"]);
+}
+
+#[test]
+fn a_message_in_the_chat_on_screen_stays_quiet_until_the_terminal_loses_focus() {
+    let mut harness = private_chats();
+    harness.event(Event::SettingsChanged(Box::new(
+        common::with_notifications(),
+    )));
+    harness.key(KeyCode::F(4));
+    private(&mut harness, "erin", "still there?", 3, true);
+    assert_eq!(harness.app.take_terminal_output(), Vec::<String>::new());
+
+    harness.app.set_focused(false);
+    private(&mut harness, "erin", "hello?", 4, true);
+    assert_eq!(harness.app.take_terminal_output(), ["\x07"]);
+}

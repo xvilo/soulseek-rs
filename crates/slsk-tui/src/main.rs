@@ -2,13 +2,16 @@
 //! engine (or attaches to `seekd`, see `slsk_core::remote::start_or_attach`),
 //! and runs the draw/input loop until the user quits.
 
-use std::io::{self, stdout};
+use std::io::{self, Write, stdout};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event as TermEvent};
+use crossterm::event::{
+    self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
+    Event as TermEvent,
+};
 use crossterm::execute;
 use ratatui::DefaultTerminal;
 use slsk_config::credentials::{CredentialStore, KeychainStore, MemoryStore};
@@ -19,6 +22,7 @@ use slsk_config::watch::watch_themes;
 use slsk_core::EventReceiver;
 use slsk_core::api::NoticeLevel;
 use slsk_core::remote::{AttachError, Launch, Launched, Session, find_seekd, launch};
+use slsk_tui::alerts::DesktopEscape;
 use slsk_tui::app::{App, ServerFiles};
 use slsk_tui::theme::ColorMode;
 use slsk_tui::{platform, ui};
@@ -126,7 +130,10 @@ fn main() -> ExitCode {
     };
 
     let mut terminal = ratatui::init();
-    let _ = execute!(stdout(), EnableMouseCapture);
+    let _ = execute!(stdout(), EnableMouseCapture, EnableFocusChange);
+    app.set_desktop_escape(DesktopEscape::for_term(
+        &std::env::var("TERM").unwrap_or_default(),
+    ));
     release_mouse_on_panic();
     let result = run(
         &mut terminal,
@@ -137,7 +144,7 @@ fn main() -> ExitCode {
         &themes_dir,
         paths_are_elsewhere,
     );
-    let _ = execute!(stdout(), DisableMouseCapture);
+    let _ = execute!(stdout(), DisableMouseCapture, DisableFocusChange);
     ratatui::restore();
     if !client.shutdown(ENGINE_STOP_TIMEOUT) {
         eprintln!("Seek quit before it finished saving the download queue.");
@@ -303,6 +310,14 @@ fn run(
             terminal.draw(|frame| ui::draw(frame, app))?;
             last_draw = Some(now);
         }
+        let output = app.take_terminal_output();
+        if !output.is_empty() {
+            let backend = terminal.backend_mut();
+            for text in output {
+                backend.write_all(text.as_bytes())?;
+            }
+            backend.flush()?;
+        }
         if app.should_quit() {
             return Ok(());
         }
@@ -312,6 +327,8 @@ fn run(
                 match event::read()? {
                     TermEvent::Key(key) => app.handle_key(key),
                     TermEvent::Mouse(mouse) => app.handle_mouse(mouse),
+                    TermEvent::FocusGained => app.set_focused(true),
+                    TermEvent::FocusLost => app.set_focused(false),
                     _ => {}
                 }
                 if !event::poll(Duration::ZERO)? {

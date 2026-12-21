@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use slsk_config::servers::SavedServer;
-use slsk_config::settings::{Borders, Contrast, Density, Glyphs, Settings, TerminalColors};
+use slsk_config::settings::{
+    Borders, BrowsePermission, Contrast, Density, Glyphs, Settings, TerminalAlert, TerminalColors,
+};
 use slsk_config::theme::{Color, ThemeLibrary};
 use slsk_core::api::Command;
 use slsk_core::remote::PairingLink;
@@ -34,6 +36,7 @@ pub enum Item {
     SharedFolder(usize),
     AddShare,
     Rescan,
+    BrowsableBy,
     DownloadFolder,
     IncompleteFolder,
     PerUserFolders,
@@ -50,6 +53,12 @@ pub enum Item {
     Colors,
     Borders,
     Glyphs,
+    NotifyPrivateMessages,
+    NotifyMentions,
+    NotifyBrowses,
+    NotifyDownloads,
+    NotifyUploads,
+    TerminalAlert,
     CheckForUpdates,
 }
 
@@ -70,7 +79,7 @@ impl Item {
             Self::ThisComputer | Self::Server(_) | Self::AddServer => "Servers",
             Self::Username => "Account",
             Self::ListenPort | Self::PortMapping => "Network",
-            Self::SharedFolder(_) | Self::AddShare | Self::Rescan => "Shares",
+            Self::SharedFolder(_) | Self::AddShare | Self::Rescan | Self::BrowsableBy => "Shares",
             Self::DownloadFolder | Self::IncompleteFolder | Self::PerUserFolders => "Downloads",
             Self::UploadSlots
             | Self::UploadLimit
@@ -83,6 +92,12 @@ impl Item {
             | Self::ReduceMotion
             | Self::FontScale => "Appearance",
             Self::Colors | Self::Borders | Self::Glyphs => "Terminal",
+            Self::NotifyPrivateMessages
+            | Self::NotifyMentions
+            | Self::NotifyBrowses
+            | Self::NotifyDownloads
+            | Self::NotifyUploads
+            | Self::TerminalAlert => "Notifications",
             Self::CheckForUpdates => "Updates",
         }
     }
@@ -109,6 +124,7 @@ impl Item {
             }
             Self::AddShare => "Add a folder…",
             Self::Rescan => "Rescan shares",
+            Self::BrowsableBy => "Who may browse",
             Self::DownloadFolder => "Download folder",
             Self::IncompleteFolder => "Incomplete downloads",
             Self::PerUserFolders => "A folder per user",
@@ -125,6 +141,12 @@ impl Item {
             Self::Colors => "Colours",
             Self::Borders => "Borders",
             Self::Glyphs => "Characters",
+            Self::NotifyPrivateMessages => "Private messages",
+            Self::NotifyMentions => "My name said in a room",
+            Self::NotifyBrowses => "Someone browses my shares",
+            Self::NotifyDownloads => "Downloads finish or fail",
+            Self::NotifyUploads => "Someone downloads from me",
+            Self::TerminalAlert => "How to alert",
             Self::CheckForUpdates => "Check for updates at start",
         };
         label.to_owned()
@@ -136,13 +158,20 @@ impl Item {
             Self::PortMapping
             | Self::PerUserFolders
             | Self::ReduceMotion
+            | Self::NotifyPrivateMessages
+            | Self::NotifyMentions
+            | Self::NotifyBrowses
+            | Self::NotifyDownloads
+            | Self::NotifyUploads
             | Self::CheckForUpdates => Kind::Switch,
             Self::Theme
             | Self::Contrast
             | Self::Density
             | Self::Colors
             | Self::Borders
-            | Self::Glyphs => Kind::Choice,
+            | Self::Glyphs
+            | Self::BrowsableBy
+            | Self::TerminalAlert => Kind::Choice,
             Self::SharedFolder(_) | Self::Rescan | Self::ThisComputer | Self::Server(_) => {
                 Kind::Button
             }
@@ -197,6 +226,23 @@ impl Item {
             Self::CheckForUpdates => switch(settings.updates.check_on_start),
             Self::SharedFolder(_) => "x to remove".into(),
             Self::AddShare | Self::Rescan => String::new(),
+            Self::BrowsableBy => match settings.shares.browsable_by {
+                BrowsePermission::Everyone => "Everyone",
+                BrowsePermission::Buddies => "Buddies only",
+                BrowsePermission::Nobody => "Nobody",
+            }
+            .to_owned(),
+            Self::NotifyPrivateMessages => switch(settings.notifications.private_messages),
+            Self::NotifyMentions => switch(settings.notifications.mentions),
+            Self::NotifyBrowses => switch(settings.notifications.browses),
+            Self::NotifyDownloads => switch(settings.notifications.downloads),
+            Self::NotifyUploads => switch(settings.notifications.uploads),
+            Self::TerminalAlert => match settings.notifications.terminal {
+                TerminalAlert::Off => "Notice line only",
+                TerminalAlert::Bell => "Bell",
+                TerminalAlert::Desktop => "Desktop notification",
+            }
+            .to_owned(),
             Self::DownloadFolder => settings.downloads.folder.display().to_string(),
             Self::IncompleteFolder => settings.downloads.incomplete_folder.display().to_string(),
             Self::PerUserFolders => switch(settings.downloads.per_user_folders),
@@ -284,6 +330,13 @@ impl Item {
             | Self::Colors
             | Self::Borders
             | Self::Glyphs
+            | Self::BrowsableBy
+            | Self::NotifyPrivateMessages
+            | Self::NotifyMentions
+            | Self::NotifyBrowses
+            | Self::NotifyDownloads
+            | Self::NotifyUploads
+            | Self::TerminalAlert
             | Self::CheckForUpdates => String::new(),
         }
     }
@@ -359,6 +412,13 @@ impl Item {
             | Self::Colors
             | Self::Borders
             | Self::Glyphs
+            | Self::BrowsableBy
+            | Self::NotifyPrivateMessages
+            | Self::NotifyMentions
+            | Self::NotifyBrowses
+            | Self::NotifyDownloads
+            | Self::NotifyUploads
+            | Self::TerminalAlert
             | Self::CheckForUpdates => {}
         }
         Ok(())
@@ -412,6 +472,7 @@ pub fn items(
     items.extend([
         Item::AddShare,
         Item::Rescan,
+        Item::BrowsableBy,
         Item::DownloadFolder,
         Item::IncompleteFolder,
         Item::PerUserFolders,
@@ -428,6 +489,12 @@ pub fn items(
         Item::Colors,
         Item::Borders,
         Item::Glyphs,
+        Item::NotifyPrivateMessages,
+        Item::NotifyMentions,
+        Item::NotifyBrowses,
+        Item::NotifyDownloads,
+        Item::NotifyUploads,
+        Item::TerminalAlert,
     ]);
     if !settings_elsewhere {
         items.push(Item::CheckForUpdates);
@@ -559,6 +626,11 @@ fn toggle(item: Item, settings: &mut Settings) {
         Item::PerUserFolders => &mut settings.downloads.per_user_folders,
         Item::ReduceMotion => &mut settings.appearance.reduce_motion,
         Item::CheckForUpdates => &mut settings.updates.check_on_start,
+        Item::NotifyPrivateMessages => &mut settings.notifications.private_messages,
+        Item::NotifyMentions => &mut settings.notifications.mentions,
+        Item::NotifyBrowses => &mut settings.notifications.browses,
+        Item::NotifyDownloads => &mut settings.notifications.downloads,
+        Item::NotifyUploads => &mut settings.notifications.uploads,
         _ => return,
     };
     *switch = !*switch;
@@ -603,6 +675,23 @@ fn cycle(item: Item, settings: &mut Settings, themes: &ThemeLibrary, forward: bo
             let borders = [Borders::Rules, Borders::Boxes, Borders::None];
             let terminal = &mut settings.appearance.terminal;
             terminal.borders = next(&borders, terminal.borders, step);
+        }
+        Item::BrowsableBy => {
+            let who = [
+                BrowsePermission::Everyone,
+                BrowsePermission::Buddies,
+                BrowsePermission::Nobody,
+            ];
+            settings.shares.browsable_by = next(&who, settings.shares.browsable_by, step);
+        }
+        Item::TerminalAlert => {
+            let ways = [
+                TerminalAlert::Off,
+                TerminalAlert::Bell,
+                TerminalAlert::Desktop,
+            ];
+            let notifications = &mut settings.notifications;
+            notifications.terminal = next(&ways, notifications.terminal, step);
         }
         Item::Glyphs => {
             let sets = [Glyphs::Unicode, Glyphs::Ascii];

@@ -14,7 +14,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use slsk_config::credentials::MemoryStore;
-use slsk_config::settings::Settings;
+use slsk_config::settings::{Notifications, Settings};
 use slsk_config::theme::ThemeLibrary;
 use slsk_core::Client;
 use slsk_core::api::{Command, ConnectionState, Event};
@@ -34,6 +34,18 @@ pub fn settings() -> Settings {
     settings.downloads.folder = "/Users/me/Downloads/Seek".into();
     settings.downloads.incomplete_folder = "/Users/me/.seek/incomplete".into();
     settings.shares.folders = vec!["/Users/me/Music".into()];
+    // Notices for alerts would cover other screens' snapshots; the tests
+    // about alerts turn them on.
+    settings.notifications.private_messages = false;
+    settings.notifications.mentions = false;
+    settings.notifications.browses = false;
+    settings.notifications.downloads = false;
+    settings
+}
+
+pub fn with_notifications() -> Settings {
+    let mut settings = settings();
+    settings.notifications = Notifications::default();
     settings
 }
 

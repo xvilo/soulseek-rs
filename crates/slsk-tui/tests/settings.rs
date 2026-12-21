@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use common::{Harness, settings};
 use crossterm::event::{KeyCode, KeyModifiers};
-use slsk_config::settings::{Borders, Contrast, Density, Glyphs, Settings, TerminalColors};
+use slsk_config::settings::{
+    Borders, BrowsePermission, Contrast, Density, Glyphs, Settings, TerminalAlert, TerminalColors,
+};
 use slsk_config::theme::Color;
 use slsk_core::api::Command;
 
@@ -17,7 +19,7 @@ fn on_settings() -> Harness {
 /// Moves the selection down until the row with `label` is selected.
 fn select(harness: &mut Harness, label: &str) {
     harness.key(KeyCode::Home);
-    for _ in 0..40 {
+    for _ in 0..60 {
         let screen = harness.render(120, 60);
         if screen.lines().any(|line| {
             line.contains(&format!("▌ {label}")) || line.contains(&format!("> {label}"))
@@ -49,7 +51,7 @@ fn clear_and_type(harness: &mut Harness, text: &str) {
 #[test]
 fn settings_screen_lists_every_group() {
     let mut harness = on_settings();
-    insta::assert_snapshot!(harness.render(120, 48));
+    insta::assert_snapshot!(harness.render(120, 60));
 }
 
 #[test]
@@ -178,6 +180,26 @@ fn right_cycles_the_terminal_appearance_options() {
         saved(&mut harness).appearance.terminal.glyphs,
         Glyphs::Ascii
     );
+}
+
+#[test]
+fn who_may_browse_and_how_to_alert_cycle_and_notifications_toggle() {
+    let mut harness = on_settings();
+    select(&mut harness, "Who may browse");
+    harness.key(KeyCode::Right);
+    assert_eq!(
+        saved(&mut harness).shares.browsable_by,
+        BrowsePermission::Buddies
+    );
+    select(&mut harness, "How to alert");
+    harness.key(KeyCode::Right);
+    assert_eq!(
+        saved(&mut harness).notifications.terminal,
+        TerminalAlert::Desktop
+    );
+    select(&mut harness, "Someone downloads from me");
+    harness.char(' ');
+    assert!(saved(&mut harness).notifications.uploads);
 }
 
 #[test]
