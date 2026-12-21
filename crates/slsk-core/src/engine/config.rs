@@ -66,6 +66,9 @@ pub struct EngineConfig {
     pub max_queued_uploads: usize,
     /// Users who may have unfinished uploads at the same time.
     pub max_queuing_users: usize,
+    /// Another user browsing us is reported at most this often, so one
+    /// browse session of many folder requests is one event.
+    pub browse_report_interval: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +105,7 @@ impl Default for EngineConfig {
             download_queue_check_interval: Duration::from_mins(5),
             max_queued_uploads: 5000,
             max_queuing_users: 500,
+            browse_report_interval: Duration::from_mins(1),
         }
     }
 }

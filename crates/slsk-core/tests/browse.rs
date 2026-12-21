@@ -2,6 +2,7 @@ mod support;
 
 use std::time::Duration;
 
+use slsk_config::settings::{BrowsePermission, Settings, SettingsFiles};
 use slsk_core::api::{Command, Event};
 use slsk_proto::Message;
 use slsk_proto::peer::PeerMessage;
@@ -497,4 +498,143 @@ async fn browsing_us_after_a_rescan_shows_the_new_files() {
         .map(|file| file.name)
         .collect();
     assert!(names.contains(&"fresh.mp3".to_owned()), "{names:?}");
+}
+
+fn browsed_by(event: &Event) -> Option<(String, bool, Option<String>)> {
+    match event {
+        Event::SharesBrowsed {
+            username,
+            allowed,
+            folder,
+        } => Some((username.clone(), *allowed, folder.clone())),
+        _ => None,
+    }
+}
+
+fn browse_reports_so_far(client: &mut TestClient) -> usize {
+    std::iter::from_fn(|| client.events.try_recv().ok())
+        .filter(|event| browsed_by(event).is_some())
+        .count()
+}
+
+#[tokio::test]
+async fn a_browse_session_is_reported_once_until_the_interval_passes() {
+    let (_share_root, music) = support::music_share();
+    let mut server = FakeServer::start().await;
+    let config = slsk_core::EngineConfig {
+        browse_report_interval: Duration::from_millis(400),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(
+        server.port,
+        |settings| settings.shares.folders = vec![music],
+        config,
+    )
+    .await;
+    support::log_in(&mut server, &mut client).await;
+    let mut bob = PeerStream::connect_as(client.listen_port, "bob", ConnectionType::Peer).await;
+
+    bob.send(PeerMessage::GetSharedFileList).await;
+    bob.recv().await;
+    for token in 0..3 {
+        bob.send(PeerMessage::FolderContentsRequest {
+            token,
+            folder: "Music\\Loose".into(),
+        })
+        .await;
+        bob.recv().await;
+    }
+
+    assert_eq!(
+        client.expect_event(browsed_by).await,
+        ("bob".to_owned(), true, None)
+    );
+    assert_eq!(browse_reports_so_far(&mut client), 0);
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    bob.send(PeerMessage::FolderContentsRequest {
+        token: 9,
+        folder: "Music\\Loose".into(),
+    })
+    .await;
+    assert_eq!(
+        client.expect_event(browsed_by).await,
+        ("bob".to_owned(), true, Some("Music\\Loose".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn only_buddies_see_our_files_when_shares_are_for_buddies() {
+    let (_share_root, music) = support::music_share();
+    let (_server, mut client) = support::logged_in(|settings| {
+        settings.shares.folders = vec![music];
+        settings.shares.browsable_by = BrowsePermission::Buddies;
+        settings.users.buddies = vec!["carol".into()];
+    })
+    .await;
+    let mut mallory =
+        PeerStream::connect_as(client.listen_port, "mallory", ConnectionType::Peer).await;
+    let mut carol = PeerStream::connect_as(client.listen_port, "carol", ConnectionType::Peer).await;
+
+    mallory.send(PeerMessage::GetSharedFileList).await;
+    assert_eq!(
+        mallory.recv().await,
+        PeerMessage::SharedFileList {
+            folders: Vec::new(),
+            private_folders: Vec::new(),
+        }
+    );
+    assert_eq!(
+        client.expect_event(browsed_by).await,
+        ("mallory".to_owned(), false, None)
+    );
+    mallory
+        .send(PeerMessage::FolderContentsRequest {
+            token: 1,
+            folder: "Music".into(),
+        })
+        .await;
+    assert_eq!(
+        mallory.count_until_quiet(Duration::from_millis(300)).await,
+        0,
+        "folder requests stay unanswered, as for banned users"
+    );
+
+    carol.send(PeerMessage::GetSharedFileList).await;
+    let PeerMessage::SharedFileList { folders, .. } = carol.recv().await else {
+        panic!("expected our file list");
+    };
+    assert!(!folders.is_empty(), "expected our folders");
+    assert_eq!(
+        client.expect_event(browsed_by).await,
+        ("carol".to_owned(), true, None)
+    );
+}
+
+#[tokio::test]
+async fn nobody_sees_our_files_when_browsing_is_off_until_it_is_on_again() {
+    let (_share_root, music) = support::music_share();
+    let (_server, client) = support::logged_in(|settings| {
+        settings.shares.folders = vec![music];
+        settings.shares.browsable_by = BrowsePermission::Nobody;
+        settings.users.buddies = vec!["carol".into()];
+    })
+    .await;
+    let mut carol = PeerStream::connect_as(client.listen_port, "carol", ConnectionType::Peer).await;
+
+    carol.send(PeerMessage::GetSharedFileList).await;
+    let PeerMessage::SharedFileList { folders, .. } = carol.recv().await else {
+        panic!("expected a file list");
+    };
+    assert!(folders.is_empty(), "{folders:?}");
+
+    let mut settings = Settings::load(&client.paths).settings;
+    settings.shares.browsable_by = BrowsePermission::Everyone;
+    client.send(Command::UpdateSettings(Box::new(settings)));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    carol.send(PeerMessage::GetSharedFileList).await;
+    let PeerMessage::SharedFileList { folders, .. } = carol.recv().await else {
+        panic!("expected our file list");
+    };
+    assert!(!folders.is_empty(), "expected our folders");
 }
