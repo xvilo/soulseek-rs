@@ -7,6 +7,7 @@ pub mod api;
 pub mod client;
 pub mod color;
 pub mod pairing;
+pub mod pending_browses;
 pub mod remote;
 mod serde_time;
 pub mod settings;

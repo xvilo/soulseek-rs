@@ -20,6 +20,12 @@ use crate::state::AppState;
 /// Raised when a message changes in a way older front-ends can't read.
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// The largest message an app accepts from seekd. seekd sends each message
+/// as one frame of any size, and a browse result for a share at the
+/// engine's file-list limit (512 MiB before compression) takes about twice
+/// that as JSON.
+pub const MAX_SERVER_MESSAGE_LEN: usize = 1 << 30;
+
 /// The path of the WebSocket on the daemon's HTTP port.
 pub const WEBSOCKET_PATH: &str = "/api/ws";
 

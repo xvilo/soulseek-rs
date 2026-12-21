@@ -14,13 +14,16 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode, header};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use slsk_model::api::{Command, ConnectionState, Event, NoticeLevel};
 use slsk_model::client::{Client, EventReceiver};
+use slsk_model::pending_browses::{self, PendingBrowses};
 use slsk_model::remote::{
-    ClientMessage, PROTOCOL_VERSION, SEARCH_IDS_PER_RANGE, STOPPING, ServerMessage,
+    ClientMessage, MAX_SERVER_MESSAGE_LEN, PROTOCOL_VERSION, SEARCH_IDS_PER_RANGE, STOPPING,
+    ServerMessage,
 };
 use slsk_model::state::AppState;
 
@@ -31,6 +34,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The daemon pings every 30 s; this long without hearing anything means
 /// the connection is gone even if the network never said so.
 const SILENCE_LIMIT: Duration = Duration::from_secs(90);
+/// How often to check for silence and for browses with no outcome.
+const CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Waits between attempts to reach the daemon again. The last one repeats.
 const RECONNECT_DELAYS: [Duration; 4] = [
@@ -113,6 +118,7 @@ pub fn connect(url: &str, token: Option<&str>) -> Result<(Client, EventReceiver)
                         command_rx,
                         event_tx,
                         search_ids,
+                        browses: PendingBrowses::default(),
                     }
                     .run(socket)
                     .await;
@@ -164,8 +170,11 @@ async fn open_socket(
 async fn connect_now(
     request: tungstenite::handshake::client::Request,
 ) -> Result<(Socket, Hello), RemoteError> {
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_SERVER_MESSAGE_LEN))
+        .max_frame_size(Some(MAX_SERVER_MESSAGE_LEN));
     let (mut socket, _) =
-        tokio_tungstenite::connect_async(request)
+        tokio_tungstenite::connect_async_with_config(request, Some(config), false)
             .await
             .map_err(|err| match err {
                 tungstenite::Error::Http(response)
@@ -251,6 +260,7 @@ struct Bridge {
     command_rx: mpsc::UnboundedReceiver<Command>,
     event_tx: mpsc::UnboundedSender<Event>,
     search_ids: SearchIds,
+    browses: PendingBrowses,
 }
 
 enum Ended {
@@ -273,31 +283,57 @@ impl Bridge {
                         Some(new_socket) => socket = new_socket,
                         None => return,
                     }
+                    if let Err(err) = self.ask_again(&mut socket).await {
+                        tracing::debug!("could not ask seekd again for browses: {err}");
+                    }
                 }
             }
         }
     }
 
+    /// seekd sends a browse's outcome to the connection that asked, so the
+    /// browses asked for on the lost one are asked for again, once.
+    async fn ask_again(&mut self, socket: &mut Socket) -> Result<(), tungstenite::Error> {
+        let after = self.browses.reconnected(std::time::Instant::now());
+        for username in after.give_up {
+            self.fail_browse(username, pending_browses::LOST_AGAIN);
+        }
+        for username in after.ask_again {
+            send_command(socket, Command::BrowseUser(username)).await?;
+        }
+        Ok(())
+    }
+
+    fn fail_browse(&self, username: String, reason: &str) {
+        let _ = self
+            .event_tx
+            .send(pending_browses::browse_failed(username, reason));
+    }
+
+    fn fail_overdue_browses(&mut self) {
+        for username in self.browses.overdue(std::time::Instant::now()) {
+            self.fail_browse(username, pending_browses::NO_OUTCOME);
+        }
+    }
+
     async fn pump(&mut self, socket: &mut Socket) -> Ended {
         let mut last_heard = tokio::time::Instant::now();
-        let mut check = tokio::time::interval(SILENCE_LIMIT / 3);
+        let mut check = tokio::time::interval(CHECK_INTERVAL);
         loop {
             tokio::select! {
                 _ = check.tick() => {
                     if last_heard.elapsed() > SILENCE_LIMIT {
                         return Ended::Lost("seekd stopped answering".into());
                     }
+                    self.fail_overdue_browses();
                 }
                 command = self.command_rx.recv() => {
                     let Some(command) = command else { return Ended::Quit };
                     if command == Command::Shutdown {
                         return Ended::Quit;
                     }
-                    let text = match serde_json::to_string(&ClientMessage::Command(command)) {
-                        Ok(text) => text,
-                        Err(err) => return Ended::Lost(err.to_string()),
-                    };
-                    if let Err(err) = socket.send(Message::Text(text.into())).await {
+                    self.browses.command_sent(&command, std::time::Instant::now());
+                    if let Err(err) = send_command(socket, command).await {
                         return Ended::Lost(err.to_string());
                     }
                 }
@@ -311,6 +347,7 @@ impl Bridge {
                     match message {
                         Message::Text(text) => match serde_json::from_str::<ServerMessage>(&text) {
                             Ok(ServerMessage::Event(event)) => {
+                                self.browses.event_received(&event);
                                 if self.event_tx.send(event).is_err() {
                                     return Ended::Quit;
                                 }
@@ -355,17 +392,22 @@ impl Bridge {
                 Ok(Command::Shutdown) | Err(mpsc::error::TryRecvError::Disconnected) => {
                     return false;
                 }
-                Ok(_) => self.refuse_command(),
+                Ok(command) => self.refuse_command(&command),
                 Err(mpsc::error::TryRecvError::Empty) => return true,
             }
         }
     }
 
-    fn refuse_command(&self) {
+    /// A refused browse also fails, or its tab would wait for an answer
+    /// that was never asked for.
+    fn refuse_command(&self, command: &Command) {
         let _ = self.event_tx.send(Event::Notice {
             level: NoticeLevel::Warning,
             text: "Not connected to seekd, so that didn't go through.".into(),
         });
+        if let Command::BrowseUser(username) = command {
+            self.fail_browse(username.clone(), pending_browses::NOT_CONNECTED);
+        }
     }
 
     /// Commands sent while the daemon is away are dropped with a notice:
@@ -382,10 +424,11 @@ impl Bridge {
                     () = &mut wait => break,
                     command = self.command_rx.recv() => match command {
                         None | Some(Command::Shutdown) => return None,
-                        Some(_) => self.refuse_command(),
+                        Some(command) => self.refuse_command(&command),
                     },
                 }
             }
+            self.fail_overdue_browses();
             let connected = open_socket(self.request.clone()).await;
             if !self.refuse_queued_commands() {
                 return None;
@@ -411,6 +454,12 @@ impl Bridge {
             }
         }
     }
+}
+
+async fn send_command(socket: &mut Socket, command: Command) -> Result<(), tungstenite::Error> {
+    let text = serde_json::to_string(&ClientMessage::Command(command))
+        .map_err(|err| tungstenite::Error::Io(std::io::Error::other(err)))?;
+    socket.send(Message::Text(text.into())).await
 }
 
 #[cfg(test)]
@@ -447,6 +496,94 @@ mod tests {
         assert_eq!(next.load(Ordering::Relaxed), 2 * SEARCH_IDS_PER_RANGE + 1);
         ids.use_range(1);
         assert_eq!(next.load(Ordering::Relaxed), SEARCH_IDS_PER_RANGE + 3);
+    }
+
+    /// A daemon that sends `hello`, then hands each text message it reads
+    /// to `answer` until that returns false.
+    async fn serve_once(
+        listener: &tokio::net::TcpListener,
+        mut answer: impl FnMut(ClientMessage) -> (Vec<ServerMessage>, bool),
+    ) -> Socket {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(MaybeTlsStream::Plain(stream))
+            .await
+            .unwrap();
+        let hello = ServerMessage::Hello {
+            version: PROTOCOL_VERSION,
+            search_range: 1,
+            state: Box::default(),
+            capabilities: slsk_model::remote::Capabilities::default(),
+        };
+        let text = serde_json::to_string(&hello).unwrap();
+        socket.send(Message::Text(text.into())).await.unwrap();
+        while let Some(Ok(message)) = socket.next().await {
+            let Message::Text(text) = message else {
+                continue;
+            };
+            let (replies, more) = answer(serde_json::from_str(&text).unwrap());
+            for reply in replies {
+                let text = serde_json::to_string(&reply).unwrap();
+                socket.send(Message::Text(text.into())).await.unwrap();
+            }
+            if !more {
+                break;
+            }
+        }
+        socket
+    }
+
+    fn is_browse_of_bob(message: &ClientMessage) -> bool {
+        *message == ClientMessage::Command(Command::BrowseUser("bob".into()))
+    }
+
+    #[test]
+    fn a_browse_under_way_is_asked_for_again_after_a_reconnect() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let daemon = runtime.spawn(async move {
+            let first = serve_once(&listener, |message| {
+                (Vec::new(), !is_browse_of_bob(&message))
+            });
+            drop(first.await);
+            let answer = ServerMessage::Event(Event::BrowseResult {
+                username: "bob".into(),
+                folders: Vec::new(),
+            });
+            serve_once(&listener, move |message| {
+                if is_browse_of_bob(&message) {
+                    (vec![answer.clone()], true)
+                } else {
+                    (Vec::new(), true)
+                }
+            })
+            .await
+        });
+
+        let (client, mut events) = connect(&format!("ws://127.0.0.1:{port}/api/ws"), None).unwrap();
+        client.send(Command::BrowseUser("bob".into()));
+        let outcome = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    match events.recv().await {
+                        Some(event @ (Event::BrowseResult { .. } | Event::BrowseFailed { .. })) => {
+                            return event;
+                        }
+                        Some(_) => {}
+                        None => panic!("the client stopped"),
+                    }
+                }
+            })
+            .await
+            .expect("no outcome for the browse")
+        });
+        assert!(
+            matches!(outcome, Event::BrowseResult { ref username, .. } if username == "bob"),
+            "{outcome:?}"
+        );
+        daemon.abort();
     }
 
     #[test]
