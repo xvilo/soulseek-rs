@@ -28,6 +28,7 @@ use slsk_core::throughput::{Speeds, ThroughputHistory};
 use slsk_core::{Client, EventReceiver};
 use slsk_update::{Outcome, Updater};
 
+use crate::connect::{ConnectEvent, ConnectPanel, ConnectServices};
 use crate::inputs::Inputs;
 use crate::model::search::{ResultRow, SearchFilters, Sort, result_rows};
 use crate::theme::{SeekTheme, apply_to_components};
@@ -159,7 +160,6 @@ pub struct ContextMenu {
     reason = "independent switches on separate screens, not one state"
 )]
 pub struct UiState {
-    pub pair_link_error: Option<String>,
     pub section: Section,
     pub active_search: Option<SearchId>,
     pub search_views: HashMap<SearchId, SearchView>,
@@ -199,7 +199,6 @@ pub enum UpdateStatus {
 impl Default for UiState {
     fn default() -> Self {
         Self {
-            pair_link_error: None,
             section: Section::Search,
             active_search: None,
             search_views: HashMap::new(),
@@ -245,6 +244,10 @@ pub struct Startup {
     pub servers: Option<ServerFiles>,
     /// The URL of the saved server in use; `None` is this computer.
     pub current_server: Option<String>,
+    pub connect: ConnectServices,
+    /// The saved server that didn't answer, so Seek runs here instead;
+    /// `notice` says why.
+    pub unreachable: Option<SavedServer>,
     /// Shown once the window is up, such as why Seek didn't attach to the
     /// server it was on last.
     pub notice: Option<String>,
@@ -266,6 +269,11 @@ pub struct SeekApp {
     quit_with_daemon: bool,
     pub servers: Option<Vec<SavedServer>>,
     pub current_server: Option<String>,
+    /// The saved server that didn't answer at start, and why.
+    pub unreachable: Option<(SavedServer, String)>,
+    connect_services: ConnectServices,
+    connect_panel: Option<Entity<ConnectPanel>>,
+    connect_events: Option<Subscription>,
     can_update: bool,
     pub credentials: Arc<dyn CredentialStore>,
     /// Each keychain read can show a macOS prompt, so it is read once per
@@ -331,6 +339,10 @@ impl SeekApp {
             quit_with_daemon: startup.quit_with_daemon,
             servers,
             current_server: startup.current_server,
+            unreachable: startup.unreachable.zip(startup.notice.clone()),
+            connect_services: startup.connect,
+            connect_panel: None,
+            connect_events: None,
             can_update: startup.can_update,
             credentials: startup.credentials,
             keychain_read_for: None,
@@ -535,84 +547,77 @@ impl SeekApp {
         if server.map(|server| &server.url) == self.current_server.as_ref() {
             return;
         }
-        let started = std::env::current_exe().and_then(|exe| {
-            std::process::Command::new(exe)
-                .args(Launch::args(server))
-                .spawn()
-        });
-        match started {
-            Ok(_) => cx.quit(),
+        match (self.connect_services.restart)(Launch::args(server)) {
+            Ok(()) => cx.quit(),
             Err(err) => {
-                self.notice(
-                    NoticeLevel::Error,
-                    format!("Seek could not start again: {err}"),
-                );
+                let text = format!("Seek could not start again: {err}");
+                if let Some(panel) = &self.connect_panel {
+                    panel.update(cx, |panel, cx| {
+                        panel.error = Some(text.clone());
+                        cx.notify();
+                    });
+                }
+                self.notice(NoticeLevel::Error, text);
                 cx.notify();
             }
         }
     }
 
-    /// Pairing links the OS opened Seek with. Each is saved and the
-    /// Servers page opens, but Seek doesn't switch by itself: a link from a
-    /// web page could otherwise move it to a stranger's seekd, which would
-    /// then see the account password at the next login.
-    pub fn open_links(&mut self, links: &[String], cx: &mut Context<Self>) {
+    pub fn connect_panel(&self) -> Option<Entity<ConnectPanel>> {
+        self.connect_panel.clone()
+    }
+
+    /// Shows the Connect view over whatever is on screen, asking about
+    /// `link` if there is one.
+    pub fn open_connect(
+        &mut self,
+        link: Option<PairingLink>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(files) = self.server_files.clone() else {
             return;
         };
-        let mut saved = Vec::new();
-        for text in links {
-            let Ok(link) = PairingLink::parse(text) else {
-                continue;
-            };
-            let (outcome, servers) = files.edit(|servers, tokens| {
-                let name = link.name.clone().unwrap_or_default();
-                servers
-                    .add(&name, &link.url, &link.token, tokens)
-                    .map_err(|err| err.to_string())
-            });
-            self.servers = Some(servers);
-            match outcome {
-                Ok(server) => saved.push(format!("{} ({})", server.name, server.url)),
-                Err(error) => self.notice(NoticeLevel::Error, error),
-            }
+        if let (Some(panel), Some(link)) = (&self.connect_panel, link.clone()) {
+            panel.update(cx, |panel, cx| panel.offer_link(link, cx));
+            return;
         }
-        if !saved.is_empty() {
-            self.notice(
-                NoticeLevel::Info,
-                format!(
-                    "Saved {}. Switch to it here if you trust it.",
-                    saved.join(", ")
-                ),
-            );
-            self.ui.settings_page = SettingsPage::Servers;
-            self.select_section(Section::Settings, cx);
-        }
+        let (current, services) = (self.current_server.clone(), self.connect_services.clone());
+        let theme = self.theme.clone();
+        let panel =
+            cx.new(|cx| ConnectPanel::new(files, current, services, link, theme, window, cx));
+        self.connect_events = Some(
+            cx.subscribe_in(&panel, window, |app, _, event, window, cx| match event {
+                ConnectEvent::Closed => {
+                    app.connect_panel = None;
+                    window.focus(&app.focus_handle, cx);
+                    cx.notify();
+                }
+                ConnectEvent::Chosen(server) => {
+                    app.reload_servers();
+                    app.switch_server(Some(server), cx);
+                }
+            }),
+        );
+        self.connect_panel = Some(panel);
         cx.notify();
     }
 
-    pub fn add_server_from_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.inputs.text(&self.inputs.pair_link, cx);
-        let link = match PairingLink::parse(&text) {
-            Ok(link) => link,
-            Err(error) => {
-                self.ui.pair_link_error = Some(format!("That link won't do: {error}."));
-                cx.notify();
-                return;
-            }
-        };
-        self.ui.pair_link_error = None;
-        Inputs::set(&self.inputs.pair_link, "", window, cx);
-        self.edit_servers(
-            |servers, tokens| {
-                let name = link.name.clone().unwrap_or_default();
-                servers
-                    .add(&name, &link.url, &link.token, tokens)
-                    .map(|server| format!("Saved {}.", server.name))
-                    .map_err(|err| err.to_string())
-            },
-            cx,
-        );
+    /// Pairing links the OS opened Seek with. Only offered: a link from a
+    /// web page could otherwise move Seek to a stranger's seekd, which
+    /// would then see the account password at the next login.
+    pub fn open_links(&mut self, links: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        let link = links.iter().find_map(|text| PairingLink::parse(text).ok());
+        if link.is_some() {
+            self.open_connect(link, window, cx);
+        }
+    }
+
+    fn reload_servers(&mut self) {
+        self.servers = self
+            .server_files
+            .as_ref()
+            .map(|files| Servers::load(&files.paths).servers);
     }
 
     pub fn forget_server(&mut self, server: &SavedServer, cx: &mut Context<Self>) {
@@ -971,6 +976,9 @@ impl SeekApp {
     /// The main layout is shown once logged in, and stays up while the
     /// engine reconnects after a drop.
     pub fn shows_main_layout(&self) -> bool {
+        if self.connect_panel.is_some() {
+            return false;
+        }
         match &self.state.connection {
             ConnectionState::LoggedIn { .. } => true,
             ConnectionState::Reconnecting { .. } => self.ui.has_logged_in,

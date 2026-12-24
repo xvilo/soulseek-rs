@@ -5,6 +5,7 @@
 
 pub mod browse;
 pub mod chat;
+mod connect;
 pub mod login;
 pub mod rooms;
 pub mod search;
@@ -29,7 +30,9 @@ pub const HEADER_HEIGHT: f32 = 40.0;
 
 pub fn root(app: &mut SeekApp, window: &mut Window, cx: &mut Context<SeekApp>) -> impl IntoElement {
     let theme = app.theme.clone();
-    let body = if app.shows_main_layout() {
+    let body = if let Some(panel) = app.connect_panel() {
+        panel.into_any_element()
+    } else if app.shows_main_layout() {
         main_layout(app, window, cx).into_any_element()
     } else {
         login::view(app, window, cx).into_any_element()

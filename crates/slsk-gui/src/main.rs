@@ -17,11 +17,12 @@ use slsk_config::credentials::{CredentialStore, KeychainStore, MemoryStore};
 use slsk_config::paths::Paths;
 use slsk_config::servers::ServerFiles;
 use slsk_config::settings::{Settings, SettingsFiles};
-use slsk_core::remote::{AttachError, Launch, Launched, find_seekd, launch};
+use slsk_core::remote::{AttachError, Launch, Launched, PairingLink, find_seekd, launch};
 use slsk_gui::app::{SeekApp, Startup};
 use slsk_gui::components::button::{Variant, button};
+use slsk_gui::connect::{ConnectEvent, ConnectPanel, ConnectServices};
 use slsk_gui::demo;
-use slsk_gui::theme::SeekTheme;
+use slsk_gui::theme::{SeekTheme, apply_to_components};
 use slsk_update::Updater;
 
 const ENGINE_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -42,11 +43,23 @@ fn main() {
         }
     };
 
+    let choice = match choice {
+        // Windows and Linux start a second copy of Seek for a link. It only
+        // asks about the server, so it needs no engine and can run next to
+        // the first one.
+        Launch::Open(link) if !demo_mode => {
+            show_offer(paths, link);
+            return;
+        }
+        choice => choice,
+    };
+
     // The demo never touches the real data folder, so it can run next to a
     // real session.
     let mut remote = false;
     let mut notice = None;
     let mut current_server = None;
+    let mut unreachable = None;
     let mut quit_with_daemon = false;
     let (client, events, credentials, lock): (_, _, Arc<dyn CredentialStore>, _) = if demo_mode {
         let (client, events) = demo::start();
@@ -74,9 +87,10 @@ fn main() {
                 session,
                 notice: launched_notice,
                 server,
-                ..
+                unreachable: unreachable_server,
             }) => {
                 notice = launched_notice;
+                unreachable = unreachable_server;
                 quit_with_daemon = session.found_locally;
                 current_server = server.map(|server| server.url);
                 (
@@ -121,6 +135,8 @@ fn main() {
             tokens: Arc::new(KeychainStore),
         }),
         current_server,
+        connect: ConnectServices::real(),
+        unreachable,
         notice,
         quit_with_daemon,
         desktop_notifications: !demo_mode,
@@ -167,17 +183,18 @@ fn main() {
                 app.update(cx, |app, cx| app.check_for_update(updater, cx));
             }
             let weak = app.downgrade();
-            cx.spawn(async move |cx| {
-                while let Some(urls) = links.recv().await {
-                    if weak
-                        .update(cx, |app, cx| app.open_links(&urls, cx))
-                        .is_err()
-                    {
-                        break;
+            window
+                .spawn(cx, async move |cx| {
+                    while let Some(urls) = links.recv().await {
+                        let shown = weak.update_in(cx, |app, window, cx| {
+                            app.open_links(&urls, window, cx);
+                        });
+                        if shown.is_err() {
+                            break;
+                        }
                     }
-                }
-            })
-            .detach();
+                })
+                .detach();
             cx.new(|cx| Root::new(app, window, cx))
         });
         cx.spawn(async move |_| {
@@ -190,6 +207,52 @@ fn main() {
         cx.activate(true);
     });
     drop(lock);
+}
+
+/// A window with nothing but the question whether to connect to the server
+/// in `link`.
+fn show_offer(paths: Paths, link: PairingLink) {
+    let application = gpui_platform::application().with_assets(AllAssets);
+    application.run(move |cx: &mut App| {
+        gpui_component::init(cx);
+        slsk_gui::fonts::register(cx);
+        let theme = SeekTheme::default_dark();
+        apply_to_components(&theme, cx);
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        let bounds = Bounds::centered(None, size(px(520.0), px(420.0)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Seek".into()),
+                ..TitlebarOptions::default()
+            }),
+            ..WindowOptions::default()
+        };
+        cx.open_window(options, |window, cx| {
+            let files = ServerFiles {
+                paths,
+                tokens: Arc::new(KeychainStore),
+            };
+            let services = ConnectServices::real();
+            let restart = services.restart.clone();
+            let panel = cx
+                .new(|cx| ConnectPanel::new(files, None, services, Some(link), theme, window, cx));
+            cx.subscribe(&panel, move |panel, event, cx| match event {
+                ConnectEvent::Closed => cx.quit(),
+                ConnectEvent::Chosen(server) => match restart(Launch::args(Some(server))) {
+                    Ok(()) => cx.quit(),
+                    Err(err) => panel.update(cx, |panel, cx| {
+                        panel.error = Some(format!("Seek could not start: {err}"));
+                        cx.notify();
+                    }),
+                },
+            })
+            .detach();
+            cx.new(|cx| Root::new(panel, window, cx))
+        })
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
 }
 
 struct Message {

@@ -64,7 +64,7 @@ impl Screenshot {
         let luma = pixels
             .chunks_exact(bytes_per_row)
             .take(height)
-            .flat_map(|row| row[..width * 4].chunks_exact(4))
+            .flat_map(|row| row[..width * 4].as_chunks::<4>().0)
             .map(|pixel| {
                 let weighted = u16::from(pixel[red]) * 77
                     + u16::from(pixel[1]) * 150
@@ -105,9 +105,49 @@ pub fn pairing_links(screens: &[Screenshot]) -> Vec<PairingLink> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod testing {
     use qrcode::{Color, QrCode};
 
+    use super::Screenshot;
+
+    /// A small screen with these QR codes side by side.
+    pub(crate) fn screen_showing(codes: &[&str]) -> Screenshot {
+        let mut screen = blank(300 * codes.len().max(1), 300);
+        for (index, code) in codes.iter().enumerate() {
+            draw(&mut screen, code, index * 300, 0, 4);
+        }
+        screen
+    }
+
+    pub(super) fn blank(width: usize, height: usize) -> Screenshot {
+        Screenshot {
+            width,
+            height,
+            luma: vec![40; width * height],
+        }
+    }
+
+    /// Draws `text` as the web UI does: dark on a white card.
+    pub(super) fn draw(screen: &mut Screenshot, text: &str, x: usize, y: usize, module: usize) {
+        let code = QrCode::new(text).unwrap();
+        let quiet = 4;
+        let size = code.width() + 2 * quiet;
+        let inside = |cell: usize| (quiet..quiet + code.width()).contains(&cell);
+        for row in 0..size * module {
+            for column in 0..size * module {
+                let (cell_x, cell_y) = (column / module, row / module);
+                let dark = inside(cell_x)
+                    && inside(cell_y)
+                    && code[(cell_x - quiet, cell_y - quiet)] == Color::Dark;
+                screen.luma[(y + row) * screen.width + x + column] = if dark { 0 } else { 255 };
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{blank, draw};
     use super::*;
 
     const HOME: &str = "seek://pair?url=wss%3A%2F%2Fseek.example.com%2Fapi%2Fws&token=0123456789abcdef0123456789abcdef0123456789abcdef&name=Home";
@@ -117,28 +157,11 @@ mod tests {
 
     impl Screen {
         fn new() -> Self {
-            Self(Screenshot {
-                width: 2560,
-                height: 1440,
-                luma: vec![40; 2560 * 1440],
-            })
+            Self(blank(2560, 1440))
         }
 
-        /// Draws `text` as the web UI does: dark on a white card.
         fn with(mut self, text: &str, x: usize, y: usize, module: usize) -> Self {
-            let code = QrCode::new(text).unwrap();
-            let quiet = 4;
-            let size = code.width() + 2 * quiet;
-            for row in 0..size * module {
-                for column in 0..size * module {
-                    let (cell_x, cell_y) = (column / module, row / module);
-                    let inside = |cell: usize| (quiet..quiet + code.width()).contains(&cell);
-                    let dark = inside(cell_x)
-                        && inside(cell_y)
-                        && code[(cell_x - quiet, cell_y - quiet)] == Color::Dark;
-                    self.0.luma[(y + row) * self.0.width + x + column] = if dark { 0 } else { 255 };
-                }
-            }
+            draw(&mut self.0, text, x, y, module);
             self
         }
 

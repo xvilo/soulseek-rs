@@ -467,34 +467,16 @@ fn servers(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         ))
         .child(local)
         .children(rows);
-    let error = app.ui.pair_link_error.clone();
-    let add = group("Add a server", &theme)
-        .child(note(
-            "Paste a pairing link from seekd's web UI (Settings → Pair a device) or from `seekd pair`.",
+    let add = div().flex().child(
+        button(
+            "add-server",
+            "Connect to a server…",
+            Variant::Secondary,
             &theme,
-        ))
-        .child(
-            div()
-                .flex()
-                .gap(theme.unit * 2.0)
-                .child(
-                    div()
-                        .flex_1()
-                        .debug_selector(|| "pair-link".to_owned())
-                        .child(text_field(&app.inputs.pair_link, &theme)),
-                )
-                .child(
-                    button("add-server", "Add", Variant::Primary, &theme).on_click(cx.listener(
-                        |app, _, window, cx| app.add_server_from_link(window, cx),
-                    )),
-                ),
         )
-        .children(error.map(|error| {
-            div()
-                .text_size(theme.text.small)
-                .text_color(theme.colors.danger)
-                .child(error)
-        }));
+        .debug_selector(|| "settings-add-server".into())
+        .on_click(cx.listener(|app, _, window, cx| app.open_connect(None, window, cx))),
+    );
     div()
         .flex()
         .flex_col()

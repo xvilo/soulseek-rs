@@ -2,7 +2,8 @@
 //! detached client standing in for the engine.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use gpui::{Entity, Focusable, TestAppContext, VisualTestContext, px};
 use gpui_component::theme::{Theme as ComponentTheme, ThemeMode};
@@ -13,8 +14,14 @@ use slsk_core::api::{Command, ConnectionState, Event, RemoteFile, SearchResult};
 use slsk_proto::types::FileAttributes;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
+use slsk_config::servers::{SavedServer, ServerFiles, Servers};
+use slsk_core::remote::PairingLink;
+
 use crate::app::{SeekApp, Startup};
+use crate::connect::ConnectServices;
 use crate::inputs::Inputs;
+use crate::screen::testing::screen_showing;
+use crate::screen::{Access, ScreenReader, Screenshot};
 
 struct Harness<'a> {
     app: Entity<SeekApp>,
@@ -22,6 +29,70 @@ struct Harness<'a> {
     events: UnboundedSender<Event>,
     commands: UnboundedReceiver<Command>,
     credentials: Arc<MemoryStore>,
+    outside: Arc<Outside>,
+}
+
+/// What the Connect view reaches outside the app: servers, the screen and
+/// starting Seek again.
+struct Outside {
+    answer: Mutex<Result<(), String>>,
+    tried: Mutex<Vec<PairingLink>>,
+    restarts: Mutex<Vec<Vec<String>>>,
+    access: Mutex<Access>,
+    on_screen: Mutex<Vec<&'static str>>,
+    captures: AtomicUsize,
+    permission_asked: AtomicUsize,
+}
+
+impl Default for Outside {
+    fn default() -> Self {
+        Self {
+            answer: Mutex::new(Ok(())),
+            tried: Mutex::default(),
+            restarts: Mutex::default(),
+            access: Mutex::new(Access::Unavailable),
+            on_screen: Mutex::default(),
+            captures: AtomicUsize::default(),
+            permission_asked: AtomicUsize::default(),
+        }
+    }
+}
+
+impl ScreenReader for Outside {
+    fn access(&self) -> Access {
+        *self.access.lock().unwrap()
+    }
+
+    fn ask_permission(&self) {
+        self.permission_asked.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn capture(&self) -> Result<Vec<Screenshot>, String> {
+        self.captures.fetch_add(1, Ordering::SeqCst);
+        let codes = self.on_screen.lock().unwrap();
+        Ok(vec![screen_showing(&codes)])
+    }
+}
+
+impl Outside {
+    fn services(self: &Arc<Self>) -> ConnectServices {
+        let (servers, restarts) = (self.clone(), self.clone());
+        ConnectServices {
+            try_server: Arc::new(move |link| {
+                servers.tried.lock().unwrap().push(link.clone());
+                servers.answer.lock().unwrap().clone()
+            }),
+            screen: self.clone(),
+            restart: Arc::new(move |args| {
+                restarts.restarts.lock().unwrap().push(args);
+                Ok(())
+            }),
+        }
+    }
+
+    fn captures(&self) -> usize {
+        self.captures.load(Ordering::SeqCst)
+    }
 }
 
 impl Harness<'_> {
@@ -46,31 +117,31 @@ fn open(cx: &mut TestAppContext) -> Harness<'_> {
 }
 
 fn open_with_themes(cx: &mut TestAppContext, themes_dir: PathBuf) -> Harness<'_> {
-    open_with(cx, themes_dir, None)
+    open_with(cx, |startup| startup.themes_dir = themes_dir)
 }
 
-fn open_with(
-    cx: &mut TestAppContext,
-    themes_dir: PathBuf,
-    servers: Option<slsk_config::servers::ServerFiles>,
-) -> Harness<'_> {
+fn open_with(cx: &mut TestAppContext, change: impl FnOnce(&mut Startup)) -> Harness<'_> {
     cx.update(gpui_component::init);
+    let outside = Arc::new(Outside::default());
     let detached = Client::detached();
     let credentials = Arc::new(MemoryStore::default());
-    let startup = Startup {
+    let mut startup = Startup {
         client: detached.client,
         events: detached.event_receiver,
         credentials: credentials.clone(),
-        themes_dir,
+        themes_dir: PathBuf::from("/nonexistent/seek-themes"),
         watch_themes: false,
         remote: false,
         can_update: false,
-        servers,
+        servers: None,
         current_server: None,
+        connect: outside.services(),
+        unreachable: None,
         notice: None,
         quit_with_daemon: false,
         desktop_notifications: false,
     };
+    change(&mut startup);
     let (app, cx) = cx.add_window_view(|window, cx| SeekApp::new(startup, window, cx));
     cx.run_until_parked();
     Harness {
@@ -79,6 +150,7 @@ fn open_with(
         events: detached.events,
         commands: detached.commands,
         credentials,
+        outside,
     }
 }
 
@@ -438,6 +510,8 @@ fn the_keychain_is_read_once_per_username(cx: &mut TestAppContext) {
         can_update: false,
         servers: None,
         current_server: None,
+        connect: Arc::new(Outside::default()).services(),
+        unreachable: None,
         notice: None,
         quit_with_daemon: false,
         desktop_notifications: false,
@@ -987,58 +1061,311 @@ fn command_comma_opens_settings_with_nothing_focused(cx: &mut TestAppContext) {
     assert_eq!(h.section(), Section::Settings);
 }
 
-#[gpui::test]
-fn a_pasted_pairing_link_saves_a_server_and_forget_removes_it(cx: &mut TestAppContext) {
-    use slsk_config::servers::{ServerFiles, Servers};
+const HOME: &str = "seek://pair?url=wss%3A%2F%2Fseek.example.com%2Fapi%2Fws&token=abc&name=Home";
+const NAS: &str = "seek://pair?url=ws%3A%2F%2Fnas.local%3A2280%2Fapi%2Fws&token=def&name=NAS";
 
+/// A folder for the saved servers, with `saved` already in it.
+fn server_files(saved: &[&str]) -> (tempfile::TempDir, ServerFiles) {
     let root = tempfile::tempdir().unwrap();
     let files = ServerFiles {
         paths: slsk_config::paths::Paths::under(root.path()),
         tokens: Arc::new(MemoryStore::default()),
     };
-    let mut h = open_with(
-        cx,
-        PathBuf::from("/nonexistent/seek-themes"),
-        Some(files.clone()),
-    );
-    h.send(logged_in());
-    h.app.update_in(h.cx, |app, window, cx| {
-        app.ui.section = crate::app::Section::Settings;
-        app.ui.settings_page = crate::app::SettingsPage::Servers;
-        Inputs::set(&app.inputs.pair_link, "nonsense", window, cx);
-        app.add_server_from_link(window, cx);
-    });
-    assert!(
-        h.app
-            .read_with(h.cx, |app, _| app.ui.pair_link_error.is_some())
-    );
-    assert!(h.shows("pair-link"));
+    for link in saved {
+        let link = PairingLink::parse(link).unwrap();
+        slsk_core::remote::save_server(&files, &link).0.unwrap();
+    }
+    (root, files)
+}
 
-    h.app.update_in(h.cx, |app, window, cx| {
-        Inputs::set(
-            &app.inputs.pair_link,
-            "seek://pair?url=ws%3A%2F%2Fnas.local%3A2280%2Fapi%2Fws&token=abc&name=NAS",
-            window,
-            cx,
-        );
-        app.add_server_from_link(window, cx);
-    });
+fn saved_names(files: &ServerFiles) -> Vec<String> {
+    Servers::load(&files.paths)
+        .servers
+        .into_iter()
+        .map(|server| server.name)
+        .collect()
+}
+
+impl Harness<'_> {
+    fn type_server(&mut self, address: &str, token: &str) {
+        self.app.update_in(self.cx, |app, window, cx| {
+            let panel = app.connect_panel().expect("the Connect view is open");
+            let (address_field, token_field) = panel.read(cx).fields();
+            Inputs::set(&address_field, address, window, cx);
+            Inputs::set(&token_field, token, window, cx);
+        });
+    }
+
+    fn restarts(&self) -> Vec<Vec<String>> {
+        self.outside.restarts.lock().unwrap().clone()
+    }
+
+    /// Lets the Connect view look at the screen once more.
+    fn next_look(&mut self) {
+        self.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        self.cx.run_until_parked();
+    }
+}
+
+fn switched_to(url: &str) -> Vec<Vec<String>> {
+    vec![vec!["--server".to_owned(), url.to_owned()]]
+}
+
+#[gpui::test]
+fn connecting_to_a_server_works_before_login(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[]);
+    let mut h = open_with(cx, |startup| startup.servers = Some(files.clone()));
+    h.click("login-connect");
+    assert!(h.shows("connect-view"));
+    h.type_server("https://seek.example.com/settings", "abc");
+    h.click("connect-submit");
     let saved = Servers::load(&files.paths);
-    let nas = saved.find("NAS").unwrap().clone();
+    let server = saved.find("seek.example.com").unwrap();
     assert_eq!(
-        Servers::token(&nas, files.tokens.as_ref())
+        Servers::token(server, files.tokens.as_ref())
             .unwrap()
             .as_deref(),
         Some("abc")
     );
-    h.app.read_with(h.cx, |app, cx| {
-        assert_eq!(app.servers.as_ref().unwrap().len(), 1);
-        assert!(app.ui.pair_link_error.is_none());
-        assert_eq!(app.inputs.text(&app.inputs.pair_link, cx), "");
-    });
+    assert_eq!(h.restarts(), switched_to("wss://seek.example.com/api/ws"));
+}
 
+#[gpui::test]
+fn a_refused_server_shows_why_and_saves_nothing(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[]);
+    let mut h = open_with(cx, |startup| startup.servers = Some(files.clone()));
+    h.click("login-connect");
+    h.type_server("not an address", "abc");
+    h.click("connect-submit");
+    assert!(h.shows("connect-error"));
+    assert!(h.outside.tried.lock().unwrap().is_empty());
+
+    *h.outside.answer.lock().unwrap() = Err("seekd refused the token".into());
+    h.type_server("seek.example.com", "wrong");
+    h.click("connect-submit");
+    assert!(h.shows("connect-error"));
+    assert_eq!(h.outside.tried.lock().unwrap().len(), 1);
+    assert_eq!(saved_names(&files), Vec::<String>::new());
+    assert_eq!(h.restarts(), Vec::<Vec<String>>::new());
+}
+
+#[gpui::test]
+fn closing_the_view_during_an_attempt_saves_nothing(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[]);
+    let mut h = open_with(cx, |startup| startup.servers = Some(files.clone()));
+    h.click("login-connect");
+    h.type_server("seek.example.com", "abc");
+    h.app.update_in(h.cx, |app, window, cx| {
+        let panel = app.connect_panel().unwrap();
+        panel.update(cx, |panel, cx| {
+            panel.submit(window, cx);
+            panel.close(cx);
+        });
+    });
+    h.cx.run_until_parked();
+    assert!(!h.shows("connect-view"));
+    assert_eq!(saved_names(&files), Vec::<String>::new());
+    assert_eq!(h.restarts(), Vec::<Vec<String>>::new());
+}
+
+#[gpui::test]
+fn a_code_on_screen_is_offered_and_waits_for_a_click(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[]);
+    let mut h = open_with(cx, |startup| startup.servers = Some(files.clone()));
+    *h.outside.access.lock().unwrap() = Access::Ready;
+    h.click("login-connect");
+    assert!(!h.shows("connect-offer"));
+    *h.outside.on_screen.lock().unwrap() = vec![HOME, NAS];
+    h.next_look();
+    assert!(h.shows("connect-offer"));
+    assert!(h.outside.tried.lock().unwrap().is_empty());
+    assert_eq!(saved_names(&files), Vec::<String>::new());
+
+    let first = h.offered();
+    h.click("connect-offer-refuse");
+    h.next_look();
+    let second = h.offered();
+    assert_ne!(first, second);
+    h.click("connect-offer-refuse");
+    h.next_look();
+    assert!(!h.shows("connect-offer"));
+    assert!(h.shows("connect-address"));
+
+    h.click("connect-back");
+    h.click("login-connect");
+    h.next_look();
+    h.click("connect-offer-accept");
+    assert_eq!(h.restarts(), switched_to(&first));
+    assert_eq!(saved_names(&files).len(), 1);
+}
+
+impl Harness<'_> {
+    fn offered(&mut self) -> String {
+        self.app.read_with(self.cx, |app, cx| {
+            let panel = app.connect_panel().expect("the Connect view is open");
+            panel
+                .read(cx)
+                .offered()
+                .expect("a server is offered")
+                .url
+                .clone()
+        })
+    }
+}
+
+#[gpui::test]
+fn the_screen_is_read_only_while_the_view_looks_for_a_code(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[]);
+    let mut h = open_with(cx, |startup| startup.servers = Some(files));
+    *h.outside.access.lock().unwrap() = Access::Ready;
+    h.next_look();
+    assert_eq!(h.outside.captures(), 0);
+    h.click("login-connect");
+    h.next_look();
+    let looks = h.outside.captures();
+    assert!(looks >= 2, "{looks}");
+    h.click("connect-back");
+    let looks = h.outside.captures();
+    h.next_look();
+    h.next_look();
+    assert_eq!(h.outside.captures(), looks);
+
+    *h.outside.on_screen.lock().unwrap() = vec![HOME];
+    h.click("login-connect");
+    h.next_look();
+    let looks = h.outside.captures();
+    h.next_look();
+    assert_eq!(h.outside.captures(), looks);
+}
+
+#[gpui::test]
+fn the_server_in_use_is_not_offered_again(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[HOME]);
+    let mut h = open_with(cx, |startup| {
+        startup.servers = Some(files);
+        startup.current_server = Some("wss://seek.example.com/api/ws".into());
+    });
+    *h.outside.access.lock().unwrap() = Access::Ready;
+    *h.outside.on_screen.lock().unwrap() = vec![HOME];
+    h.click("login-connect");
+    h.next_look();
+    assert!(!h.shows("connect-offer"));
+    assert!(h.shows("connect-already"));
+    h.type_server("seek.example.com", "abc");
+    h.click("connect-submit");
+    assert!(h.shows("connect-error"));
+    assert!(h.outside.tried.lock().unwrap().is_empty());
+}
+
+#[gpui::test]
+fn without_permission_nothing_is_captured_until_it_is_given(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[]);
+    let mut h = open_with(cx, |startup| startup.servers = Some(files));
+    *h.outside.access.lock().unwrap() = Access::NeedsPermission;
+    *h.outside.on_screen.lock().unwrap() = vec![HOME];
+    h.click("login-connect");
+    h.next_look();
+    assert_eq!(h.outside.permission_asked.load(Ordering::SeqCst), 0);
+    h.click("connect-find-code");
+    h.next_look();
+    assert_eq!(h.outside.permission_asked.load(Ordering::SeqCst), 1);
+    assert_eq!(h.outside.captures(), 0);
+    assert!(h.shows("connect-screen-settings"));
+    *h.outside.access.lock().unwrap() = Access::Ready;
+    h.next_look();
+    assert!(h.shows("connect-offer"));
+}
+
+#[gpui::test]
+fn a_desktop_that_asks_each_time_is_read_once_per_click(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[]);
+    let mut h = open_with(cx, |startup| startup.servers = Some(files));
+    *h.outside.access.lock().unwrap() = Access::AsksEachTime;
+    h.click("login-connect");
+    h.next_look();
+    assert_eq!(h.outside.captures(), 0);
+    h.click("connect-find-code");
+    h.next_look();
+    assert_eq!(h.outside.captures(), 1);
+    *h.outside.on_screen.lock().unwrap() = vec![HOME];
+    h.click("connect-find-code");
+    assert_eq!(h.outside.captures(), 2);
+    assert!(h.shows("connect-offer"));
+}
+
+#[gpui::test]
+fn a_link_from_the_os_is_offered_not_saved(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[]);
+    let mut h = open_with(cx, |startup| startup.servers = Some(files.clone()));
+    h.app.update_in(h.cx, |app, window, cx| {
+        app.open_links(&["seek://nonsense".into(), HOME.into()], window, cx);
+    });
+    assert!(h.shows("connect-offer"));
+    assert_eq!(saved_names(&files), Vec::<String>::new());
+    h.click("connect-offer-refuse");
+    assert!(!h.shows("connect-view"));
+    assert_eq!(saved_names(&files), Vec::<String>::new());
+}
+
+#[gpui::test]
+fn a_saved_server_can_be_picked_before_login(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[HOME]);
+    let mut h = open_with(cx, |startup| startup.servers = Some(files));
+    h.click("login-connect");
+    h.click("connect-saved-0");
+    assert_eq!(h.restarts(), switched_to("wss://seek.example.com/api/ws"));
+}
+
+#[gpui::test]
+fn an_unreachable_server_is_named_on_the_login_card_with_a_retry(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[HOME]);
+    let mut h = open_with(cx, |startup| {
+        startup.servers = Some(files);
+        startup.unreachable = Some(SavedServer {
+            name: "Home".into(),
+            url: "wss://seek.example.com/api/ws".into(),
+        });
+        startup.notice = Some("Could not reach Home".into());
+    });
+    assert!(h.shows("login-unreachable"));
+    h.click("login-retry");
+    assert_eq!(h.restarts(), switched_to("wss://seek.example.com/api/ws"));
+}
+
+#[gpui::test]
+fn the_login_card_leads_back_to_this_computer(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[HOME]);
+    let mut h = open_with(cx, |startup| {
+        startup.servers = Some(files);
+        startup.current_server = Some("wss://seek.example.com/api/ws".into());
+    });
+    h.click("login-use-local");
+    assert_eq!(h.restarts(), vec![vec!["--local".to_owned()]]);
+}
+
+#[gpui::test]
+fn settings_add_a_server_from_a_pasted_link_and_forget_it(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[NAS]);
+    let mut h = open_with(cx, |startup| startup.servers = Some(files.clone()));
+    h.send(logged_in());
+    h.app.update_in(h.cx, |app, _, cx| {
+        app.open_settings(crate::app::SettingsPage::Servers, cx);
+    });
+    h.click("settings-add-server");
+    h.type_server(HOME, "");
+    h.click("connect-submit");
+    assert!(h.shows("connect-offer"));
+    h.click("connect-offer-refuse");
+    assert!(h.shows("connect-address"));
+    h.click("connect-submit");
+    h.click("connect-offer-accept");
+    assert_eq!(saved_names(&files), ["NAS", "Home"]);
+
+    let nas = Servers::load(&files.paths).find("NAS").unwrap().clone();
     h.app.update(h.cx, |app, cx| app.forget_server(&nas, cx));
-    assert_eq!(Servers::load(&files.paths).servers, Vec::new());
+    assert_eq!(saved_names(&files), ["Home"]);
 }
 
 #[gpui::test]

@@ -9,6 +9,7 @@ use gpui::{
     pulsating_between, px,
 };
 use gpui_component::switch::Switch;
+use slsk_config::servers::host_of;
 use slsk_core::api::ConnectionState;
 
 use crate::app::SeekApp;
@@ -106,7 +107,9 @@ pub fn view(
         )
         .child(connect)
         .child(status)
-        .children(elsewhere);
+        .children(elsewhere)
+        .children(unreachable(app, cx))
+        .children(where_seek_runs(app, cx));
 
     div()
         .id("login")
@@ -129,6 +132,78 @@ pub fn view(
                 .justify_center()
                 .child(card),
         )
+}
+
+/// The server Seek ran on last didn't answer. Logging in here instead
+/// would close the session that server may still have.
+fn unreachable(app: &SeekApp, cx: &mut Context<SeekApp>) -> Option<impl IntoElement> {
+    let theme = &app.theme;
+    let (server, reason) = app.unreachable.clone()?;
+    Some(
+        div()
+            .debug_selector(|| "login-unreachable".into())
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(theme.unit * 2.0)
+            .p(theme.unit * 2.0)
+            .rounded(theme.radius)
+            .bg(theme.colors.warning.opacity(0.15))
+            .text_size(theme.text.small)
+            .child(reason)
+            .child(
+                button("retry-server", "Try again", Variant::Secondary, theme)
+                    .debug_selector(|| "login-retry".into())
+                    .on_click(
+                        cx.listener(move |app, _, _, cx| app.switch_server(Some(&server), cx)),
+                    ),
+            ),
+    )
+}
+
+fn where_seek_runs(app: &SeekApp, cx: &mut Context<SeekApp>) -> Option<impl IntoElement> {
+    let theme = &app.theme;
+    let servers = app.servers.as_ref()?;
+    let current = app.current_server.as_ref().map(|url| {
+        let name = servers
+            .iter()
+            .find(|server| server.url == *url)
+            .map_or_else(|| host_of(url), |server| server.name.clone());
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(theme.unit)
+            .child(
+                div()
+                    .text_size(theme.text.small)
+                    .text_color(theme.colors.text_muted)
+                    .child(format!("Seek runs on {name}.")),
+            )
+            .child(
+                button("use-local", "Use this computer", Variant::Ghost, theme)
+                    .debug_selector(|| "login-use-local".into())
+                    .on_click(cx.listener(|app, _, _, cx| app.switch_server(None, cx))),
+            )
+    });
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(theme.unit)
+            .children(current)
+            .child(
+                button(
+                    "open-connect",
+                    "Connect to a server…",
+                    Variant::Ghost,
+                    theme,
+                )
+                .debug_selector(|| "login-connect".into())
+                .on_click(cx.listener(|app, _, window, cx| app.open_connect(None, window, cx))),
+            ),
+    )
 }
 
 fn field(
