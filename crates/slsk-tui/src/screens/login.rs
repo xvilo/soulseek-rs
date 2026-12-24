@@ -10,6 +10,8 @@ pub enum LoginFocus {
     Password,
     Remember,
     Connect,
+    /// Runs Seek on another computer instead of logging in here.
+    Server,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,7 +89,7 @@ impl LoginForm {
                 LoginFocus::Password => {
                     self.password.handle_key(key);
                 }
-                LoginFocus::Remember | LoginFocus::Connect => {}
+                LoginFocus::Remember | LoginFocus::Connect | LoginFocus::Server => {}
             },
         }
         None
@@ -112,16 +114,18 @@ impl LoginForm {
             LoginFocus::Username => LoginFocus::Password,
             LoginFocus::Password => LoginFocus::Remember,
             LoginFocus::Remember => LoginFocus::Connect,
-            LoginFocus::Connect => LoginFocus::Username,
+            LoginFocus::Connect => LoginFocus::Server,
+            LoginFocus::Server => LoginFocus::Username,
         }
     }
 
     fn previous_focus(&self) -> LoginFocus {
         match self.focus {
-            LoginFocus::Username => LoginFocus::Connect,
+            LoginFocus::Username => LoginFocus::Server,
             LoginFocus::Password => LoginFocus::Username,
             LoginFocus::Remember => LoginFocus::Password,
             LoginFocus::Connect => LoginFocus::Remember,
+            LoginFocus::Server => LoginFocus::Connect,
         }
     }
 }

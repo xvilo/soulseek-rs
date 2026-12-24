@@ -11,7 +11,7 @@ use crate::widgets::input::{self, InputLook};
 use crate::widgets::text_field::TextField;
 
 const CARD_WIDTH: u16 = 52;
-const CARD_HEIGHT: u16 = 18;
+const CARD_HEIGHT: u16 = 19;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let theme = &app.theme;
@@ -37,8 +37,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         _,
         button,
         _,
+        server,
         status,
     ] = Layout::vertical([
+        Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
@@ -118,6 +120,16 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         button_area,
     );
 
+    let server_style = if form.focus == LoginFocus::Server {
+        theme.accent().add_modifier(Modifier::BOLD)
+    } else {
+        theme.muted()
+    };
+    frame.render_widget(
+        Paragraph::new(Line::styled("Connect to a server…", server_style)).centered(),
+        server,
+    );
+
     let below_card = Rect {
         y: card.bottom() + 1,
         height: 1,
@@ -167,15 +179,28 @@ fn status_line(app: &App) -> Option<(String, Style)> {
         ConnectionState::Disconnected {
             reason: Some(reason),
         } => Some((reason.clone(), theme.danger())),
-        ConnectionState::Disconnected { reason: None } | ConnectionState::LoggedIn { .. } => None,
+        ConnectionState::Disconnected { reason: None } => app.unreachable.as_ref().map(|name| {
+            (
+                format!("{name} can't be reached, so Seek runs on this computer."),
+                theme.warning(),
+            )
+        }),
+        ConnectionState::LoggedIn { .. } => None,
     }
 }
 
-fn label(frame: &mut Frame, area: Rect, text: &str, app: &App) {
+pub(super) fn label(frame: &mut Frame, area: Rect, text: &str, app: &App) {
     frame.render_widget(Paragraph::new(Line::styled(text, app.theme.muted())), area);
 }
 
-fn field(frame: &mut Frame, area: Rect, field: &TextField, masked: bool, focused: bool, app: &App) {
+pub(super) fn field(
+    frame: &mut Frame,
+    area: Rect,
+    field: &TextField,
+    masked: bool,
+    focused: bool,
+    app: &App,
+) {
     let theme = &app.theme;
     let style = if focused {
         theme.base().patch(theme.text())
@@ -192,7 +217,7 @@ fn field(frame: &mut Frame, area: Rect, field: &TextField, masked: bool, focused
     input::draw(frame, area, field, &look);
 }
 
-fn centered(area: Rect, width: u16, height: u16) -> Rect {
+pub(super) fn centered(area: Rect, width: u16, height: u16) -> Rect {
     let width = width.min(area.width);
     let height = height.min(area.height);
     Rect {

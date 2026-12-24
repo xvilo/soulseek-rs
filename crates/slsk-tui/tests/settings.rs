@@ -351,33 +351,26 @@ fn choosing_a_saved_server_restarts_seek_attached_to_it() {
 }
 
 #[test]
-fn a_pasted_pairing_link_saves_a_server_and_x_forgets_it() {
+fn add_a_server_opens_the_connect_form() {
     let root = tempfile::tempdir().unwrap();
-    let (mut harness, tokens) = with_servers(root.path());
+    let (mut harness, _) = with_servers(root.path());
     select(&mut harness, "Add a server");
     harness.key(KeyCode::Enter);
-    harness.type_text("not a link");
-    harness.key(KeyCode::Enter);
-    assert!(harness.render(120, 60).contains("That link won't do"));
-    clear_and_type(
-        &mut harness,
-        "seek://pair?url=wss%3A%2F%2Fseek.example.com%2Fapi%2Fws&token=abc&name=Office",
-    );
-    harness.key(KeyCode::Enter);
-    let paths = slsk_config::paths::Paths::under(root.path());
-    let saved = slsk_config::servers::Servers::load(&paths);
-    let office = saved.find("Office").unwrap().clone();
-    assert_eq!(
-        slsk_config::servers::Servers::token(&office, tokens.as_ref())
-            .unwrap()
-            .as_deref(),
-        Some("abc")
-    );
-    select(&mut harness, "Office");
+    assert!(harness.screen().contains("Address or pairing link"));
+    harness.key(KeyCode::Esc);
+    assert!(harness.screen().contains("Add a server"));
+}
+
+#[test]
+fn x_forgets_a_saved_server() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut harness, _) = with_servers(root.path());
+    select(&mut harness, "Home");
     harness.char('x');
+    let paths = slsk_config::paths::Paths::under(root.path());
     assert!(
         slsk_config::servers::Servers::load(&paths)
-            .find("Office")
+            .find("Home")
             .is_none()
     );
 }

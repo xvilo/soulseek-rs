@@ -21,7 +21,7 @@ use slsk_config::theme::ThemeLibrary;
 use slsk_config::watch::watch_themes;
 use slsk_core::EventReceiver;
 use slsk_core::api::NoticeLevel;
-use slsk_core::remote::{AttachError, Launch, Launched, Session, find_seekd, launch};
+use slsk_core::remote::{AttachError, Launch, Launched, Session, find_seekd, launch, try_server};
 use slsk_tui::alerts::DesktopEscape;
 use slsk_tui::app::{App, ServerFiles};
 use slsk_tui::theme::ColorMode;
@@ -63,7 +63,7 @@ fn main() -> ExitCode {
         session,
         notice: launch_notice,
         server,
-        ..
+        unreachable,
     } = match launch(&paths, choice, &KeychainStore, find_seekd().as_deref()) {
         Ok(launched) => launched,
         Err(AttachError::AlreadyRunning) => {
@@ -109,6 +109,9 @@ fn main() -> ExitCode {
         },
         server.map(|server| server.url),
     );
+    if let Some(server) = unreachable {
+        app.set_unreachable(&server.name);
+    }
     if let Some(notice) = launch_notice {
         app.notify(NoticeLevel::Warning, &notice);
     }
@@ -264,6 +267,7 @@ fn run(
 ) -> io::Result<()> {
     let mut last_draw: Option<Instant> = None;
     let mut engine_stopped = false;
+    let (tried, answers) = mpsc::channel();
     loop {
         let mut changed = false;
         while let Ok(event) = events.try_recv() {
@@ -285,6 +289,17 @@ fn run(
             for error in errors {
                 app.notify(NoticeLevel::Warning, &error.to_string());
             }
+            changed = true;
+        }
+        if let Some(link) = app.take_connect_request() {
+            let tried = tried.clone();
+            std::thread::spawn(move || {
+                let answer = try_server(&link).map_err(|err| err.to_string());
+                let _ = tried.send((link, answer));
+            });
+        }
+        if let Ok((link, answer)) = answers.try_recv() {
+            app.connect_tried(&link, answer);
             changed = true;
         }
         if let Ok((level, text)) = updates.try_recv() {

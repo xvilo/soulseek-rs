@@ -19,7 +19,7 @@ use slsk_config::theme::ThemeLibrary;
 use slsk_core::Client;
 use slsk_core::alert::{Alert, AlertTarget, alert_for};
 use slsk_core::api::{Command, ConnectionState, Event, NoticeLevel};
-use slsk_core::remote::{Launch, PairingLink};
+use slsk_core::remote::{Launch, PairingLink, save_server};
 use slsk_core::state::{AppState, Notice};
 use slsk_core::throughput::{Speeds, ThroughputHistory};
 
@@ -27,7 +27,8 @@ use crate::alerts::{DesktopEscape, terminal_output};
 use crate::screens::Section;
 use crate::screens::browse::BrowseScreen;
 use crate::screens::chat::ChatScreen;
-use crate::screens::login::{LoginForm, LoginRequest};
+use crate::screens::connect::{ConnectAction, ConnectForm, Place};
+use crate::screens::login::{LoginFocus, LoginForm, LoginRequest};
 use crate::screens::rooms::RoomsScreen;
 use crate::screens::search::SearchScreen;
 use crate::screens::settings::{ServerList, SettingsScreen};
@@ -49,7 +50,7 @@ pub enum Action {
     SaveSettings(Box<Settings>),
     /// Restart attached to this server, or on this computer for `None`.
     SwitchServer(Option<SavedServer>),
-    AddServer(PairingLink),
+    OpenConnect,
     ForgetServer(SavedServer),
 }
 
@@ -103,6 +104,11 @@ pub struct App {
     pub(crate) screen_width: u16,
     last_speed_sample: Option<Instant>,
     pub(crate) login: LoginForm,
+    /// Shown over everything else while open.
+    pub(crate) connect: Option<ConnectForm>,
+    connect_request: Option<PairingLink>,
+    /// The saved server that didn't answer at start.
+    pub(crate) unreachable: Option<String>,
     pub(crate) search: SearchScreen,
     pub(crate) chat: ChatScreen,
     pub(crate) rooms: RoomsScreen,
@@ -161,6 +167,9 @@ impl App {
             screen_width: 80,
             last_speed_sample: None,
             login: LoginForm::default(),
+            connect: None,
+            connect_request: None,
+            unreachable: None,
             search: SearchScreen::default(),
             chat: ChatScreen::default(),
             rooms: RoomsScreen::default(),
@@ -232,6 +241,71 @@ impl App {
         }
         self.relaunch = Some(Launch::args(server));
         self.request_quit();
+    }
+
+    /// Names the saved server that didn't answer, on the login screen.
+    /// Logging in here instead could close the session it still has.
+    pub fn set_unreachable(&mut self, name: &str) {
+        self.unreachable = Some(name.to_owned());
+    }
+
+    fn open_connect(&mut self) {
+        self.connect = self.settings.servers.as_ref().map(ConnectForm::new);
+    }
+
+    /// A server to try. `main` does that away from the drawing loop and
+    /// answers with [`Self::connect_tried`].
+    pub fn take_connect_request(&mut self) -> Option<PairingLink> {
+        self.connect_request.take()
+    }
+
+    /// An answer that comes after the form was closed, or for another
+    /// server, changes nothing.
+    pub fn connect_tried(&mut self, link: &PairingLink, answer: Result<(), String>) {
+        let Some(form) = self
+            .connect
+            .as_mut()
+            .filter(|form| form.trying.as_ref() == Some(link))
+        else {
+            return;
+        };
+        let Some(files) = &self.server_files else {
+            return;
+        };
+        let saved = answer.and_then(|()| {
+            let (saved, servers) = save_server(files, link);
+            if let Some(list) = &mut self.settings.servers {
+                list.servers = servers;
+            }
+            saved
+        });
+        match saved {
+            Ok(server) => {
+                self.connect = None;
+                self.switch_server(Some(&server));
+            }
+            Err(error) => form.failed(&error),
+        }
+    }
+
+    fn handle_connect_key(&mut self, key: KeyEvent) {
+        let Some(action) = self.connect.as_mut().and_then(|form| form.handle_key(key)) else {
+            return;
+        };
+        match action {
+            ConnectAction::Close => {
+                self.connect = None;
+                self.connect_request = None;
+            }
+            ConnectAction::Try(link) => self.connect_request = Some(link),
+            ConnectAction::Switch(place) => {
+                self.connect = None;
+                match place {
+                    Place::ThisComputer => self.switch_server(None),
+                    Place::Server(server) => self.switch_server(Some(&server)),
+                }
+            }
+        }
     }
 
     /// Runs `edit` on the saved list and stores it, then shows the result.
@@ -350,7 +424,7 @@ impl App {
     }
 
     fn shows(&self, target: &AlertTarget) -> bool {
-        if self.showing_login() || self.overlay.is_some() {
+        if self.showing_login() || self.overlay.is_some() || self.connect.is_some() {
             return false;
         }
         match target {
@@ -410,7 +484,15 @@ impl App {
             self.handle_overlay_key(overlay, key);
             return;
         }
+        if self.connect.is_some() {
+            self.handle_connect_key(key);
+            return;
+        }
         if self.showing_login() {
+            if key.code == KeyCode::Enter && self.login.focus == LoginFocus::Server {
+                self.open_connect();
+                return;
+            }
             if key.code == KeyCode::Char('q') && !self.login.is_typing() {
                 self.request_quit();
                 return;
@@ -486,7 +568,7 @@ impl App {
     }
 
     pub fn handle_mouse(&mut self, mouse: MouseEvent) {
-        if self.showing_login() || self.overlay.is_some() {
+        if self.showing_login() || self.overlay.is_some() || self.connect.is_some() {
             return;
         }
         let key = match mouse.kind {
@@ -553,13 +635,7 @@ impl App {
             Action::OpenFolder(path) => self.open_folder_requests.push(path),
             Action::SaveSettings(settings) => self.save_settings(*settings),
             Action::SwitchServer(server) => self.switch_server(server.as_ref()),
-            Action::AddServer(link) => self.edit_servers(|servers, tokens| {
-                let name = link.name.clone().unwrap_or_default();
-                servers
-                    .add(&name, &link.url, &link.token, tokens)
-                    .map(|server| format!("Saved {}. Select it to switch to it.", server.name))
-                    .map_err(|err| err.to_string())
-            }),
+            Action::OpenConnect => self.open_connect(),
             Action::ForgetServer(server) => self.edit_servers(|servers, tokens| {
                 servers
                     .remove(&server.url, tokens)

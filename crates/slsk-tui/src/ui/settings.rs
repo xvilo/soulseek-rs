@@ -172,7 +172,7 @@ fn hint_for(item: Item, editing: bool) -> &'static str {
         (Item::SharedFolder(_), _) => "x to stop sharing this folder",
         (Item::ThisComputer, _) => "Enter to restart Seek on this computer",
         (Item::Server(_), _) => "Enter to restart Seek attached to this server · x to forget it",
-        (Item::AddServer, _) => "Enter, then paste a pairing link from seekd or its web UI",
+        (Item::AddServer, _) => "Enter, then type an address and access token, or a pairing link",
         (Item::UploadLimit | Item::DownloadLimit, _) => {
             "Enter to edit · leave it empty for no limit"
         }

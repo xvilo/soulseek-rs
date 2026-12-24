@@ -2,6 +2,7 @@
 
 pub mod browse;
 pub mod chat;
+pub mod connect;
 pub mod list;
 pub mod login;
 pub mod rooms;

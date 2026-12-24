@@ -3,6 +3,7 @@
 
 mod browse;
 mod chat;
+mod connect;
 mod deck;
 mod login;
 mod overlay;
@@ -26,7 +27,9 @@ use crate::widgets::chrome;
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     frame.render_widget(Block::new().style(app.theme.base()), area);
-    if app.showing_login() {
+    if let Some(form) = &app.connect {
+        connect::draw(frame, area, app, form);
+    } else if app.showing_login() {
         login::draw(frame, area, app);
     } else {
         app.screen_width = area.width;

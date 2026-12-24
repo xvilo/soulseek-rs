@@ -10,7 +10,6 @@ use slsk_config::settings::{
 };
 use slsk_config::theme::{Color, ThemeLibrary};
 use slsk_core::api::Command;
-use slsk_core::remote::PairingLink;
 
 use crate::app::{Action, Context};
 use crate::screens::list::move_selection;
@@ -172,12 +171,13 @@ impl Item {
             | Self::Glyphs
             | Self::BrowsableBy
             | Self::TerminalAlert => Kind::Choice,
-            Self::SharedFolder(_) | Self::Rescan | Self::ThisComputer | Self::Server(_) => {
-                Kind::Button
-            }
+            Self::SharedFolder(_)
+            | Self::Rescan
+            | Self::ThisComputer
+            | Self::Server(_)
+            | Self::AddServer => Kind::Button,
             Self::FontScale => Kind::Disabled,
             Self::Username
-            | Self::AddServer
             | Self::ListenPort
             | Self::AddShare
             | Self::DownloadFolder
@@ -219,7 +219,7 @@ impl Item {
                     .and_then(|list| list.servers.get(index))
                     .map(|server| server.url.as_str()),
             ),
-            Self::AddServer => "Paste a seek://pair link".into(),
+            Self::AddServer => "By address or pairing link".into(),
             Self::Username => settings.account.username.clone(),
             Self::ListenPort => settings.network.listen_port.to_string(),
             Self::PortMapping => switch(settings.network.port_mapping),
@@ -526,16 +526,6 @@ impl SettingsScreen {
         if let Some(field) = &mut self.editing {
             let item = items[self.selected.min(items.len() - 1)];
             match key.code {
-                KeyCode::Enter if item == Item::AddServer => {
-                    match PairingLink::parse(field.value()) {
-                        Ok(link) => {
-                            self.editing = None;
-                            self.error = None;
-                            cx.act(Action::AddServer(link));
-                        }
-                        Err(error) => self.error = Some(format!("That link won't do: {error}.")),
-                    }
-                }
                 KeyCode::Enter => match item.apply_text(&mut settings, field.value()) {
                     Ok(()) => {
                         self.editing = None;
@@ -582,6 +572,10 @@ impl SettingsScreen {
             }
             (Kind::Button, KeyCode::Enter) if item == Item::ThisComputer => {
                 cx.act(Action::SwitchServer(None));
+                false
+            }
+            (Kind::Button, KeyCode::Enter) if item == Item::AddServer => {
+                cx.act(Action::OpenConnect);
                 false
             }
             (Kind::Button, KeyCode::Enter) => {
