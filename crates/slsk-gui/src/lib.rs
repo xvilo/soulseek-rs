@@ -14,6 +14,7 @@ pub mod menus;
 pub mod model;
 pub mod notifier;
 pub mod platform;
+pub mod screen;
 pub mod theme;
 pub mod views;
 
