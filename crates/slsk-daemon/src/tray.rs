@@ -3,7 +3,7 @@
 //! The icon needs the main thread's event loop, so seekd itself runs on a
 //! second thread with its own async runtime.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -50,7 +50,9 @@ pub fn run(options: Options) -> ExitCode {
         .spawn(move || run_daemon(options, quit, &proxy))
         .expect("failed to start the seekd thread");
 
-    let app = desktop_app();
+    let app = std::env::current_exe()
+        .ok()
+        .and_then(|exe| desktop_app(&exe));
     let mut quit_sender = Some(quit_sender);
     let mut daemon = Some(daemon);
     let mut tray: Option<(TrayIcon, Items)> = None;
@@ -200,16 +202,16 @@ fn icon() -> Result<Icon, String> {
     Icon::from_rgba(rgba, SIZE, SIZE).map_err(|err| err.to_string())
 }
 
-/// The desktop app that came with this seekd: the `.app` it sits in on
-/// macOS, or `slsk-gui` next to it.
-fn desktop_app() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
+/// The desktop app that came with this seekd: on macOS the outermost `.app`
+/// it sits in, since seekd has one of its own inside `Seek.app`, or
+/// `slsk-gui` next to it.
+fn desktop_app(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
     #[cfg(target_os = "macos")]
     if let Some(bundle) = dir
-        .parent()
-        .and_then(|contents| contents.parent())
-        .filter(|bundle| bundle.extension().is_some_and(|ext| ext == "app"))
+        .ancestors()
+        .filter(|at| at.extension().is_some_and(|ext| ext == "app"))
+        .last()
     {
         return Some(bundle.to_path_buf());
     }
@@ -221,7 +223,7 @@ fn desktop_app() -> Option<PathBuf> {
     Some(dir.join(name)).filter(|path| path.is_file())
 }
 
-fn open_desktop_app(app: &std::path::Path) {
+fn open_desktop_app(app: &Path) {
     let started = if cfg!(target_os = "macos") && app.extension().is_some_and(|ext| ext == "app") {
         std::process::Command::new("open").arg(app).spawn()
     } else {
@@ -229,5 +231,22 @@ fn open_desktop_app(app: &std::path::Path) {
     };
     if let Err(err) = started {
         tracing::warn!("could not open {}: {err}", app.display());
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_desktop_app_is_seek_not_the_helper_inside_it() {
+        let seek = Some(PathBuf::from("/Applications/Seek.app"));
+        for exe in [
+            "/Applications/Seek.app/Contents/Helpers/Seek Helper.app/Contents/MacOS/seekd",
+            "/Applications/Seek.app/Contents/MacOS/seekd",
+        ] {
+            assert_eq!(desktop_app(Path::new(exe)), seek);
+        }
+        assert_eq!(desktop_app(Path::new("/usr/local/bin/seekd")), None);
     }
 }

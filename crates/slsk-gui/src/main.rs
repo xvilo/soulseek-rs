@@ -65,95 +65,6 @@ fn main() {
         });
     }
 
-    let connect = ConnectServices::real();
-    // The demo never touches the real data folder, so it can run next to a
-    // real session.
-    let mut remote = false;
-    let mut notice = None;
-    let mut current_server = None;
-    let mut unreachable = None;
-    let mut quit_with_daemon = false;
-    let (client, events, credentials, lock): (_, _, Arc<dyn CredentialStore>, _) = if demo_mode {
-        let (client, events) = demo::start();
-        (client, events, Arc::new(MemoryStore::default()), None)
-    } else {
-        match launch(&paths, choice, &KeychainStore, find_seekd().as_deref()) {
-            // Attached to a daemon elsewhere, the password belongs to that machine.
-            Ok(Launched {
-                session,
-                notice: launched_notice,
-                server,
-                ..
-            }) if session.paths_are_elsewhere() => {
-                remote = true;
-                notice = launched_notice;
-                current_server = server.map(|server| server.url).or(session.remote);
-                (
-                    session.client,
-                    session.events,
-                    Arc::new(MemoryStore::default()),
-                    None,
-                )
-            }
-            Ok(Launched {
-                session,
-                notice: launched_notice,
-                server,
-                unreachable: unreachable_server,
-            }) => {
-                notice = launched_notice;
-                unreachable = unreachable_server;
-                quit_with_daemon = session.found_locally;
-                current_server = server.map(|server| server.url);
-                (
-                    session.client,
-                    session.events,
-                    Arc::new(KeychainStore),
-                    session.lock,
-                )
-            }
-            Err(AttachError::AlreadyRunning) => {
-                show_message(
-                    "Seek is already running",
-                    "Switch to the open window, or quit it before starting another.".into(),
-                );
-                return;
-            }
-            Err(AttachError::Lock(error)) => {
-                eprintln!("Seek could not create its lock file, continuing without it: {error}");
-                let (client, events) = slsk_core::start_engine(paths.clone());
-                (client, events, Arc::new(KeychainStore), None)
-            }
-            Err(error) => {
-                show_message("Seek could not start", error.to_string());
-                return;
-            }
-        }
-    };
-    let updater = (!demo_mode && Settings::load(&paths).settings.updates.check_on_start)
-        .then(|| Updater::for_running_app(slsk_update::asset::Variant::Gui))
-        .flatten();
-    let engine = client.clone();
-    let startup = Startup {
-        client,
-        events,
-        credentials,
-        themes_dir: paths.themes_dir(),
-        watch_themes: !demo_mode,
-        remote,
-        can_update: !demo_mode,
-        servers: (!demo_mode).then(|| ServerFiles {
-            paths: paths.clone(),
-            tokens: Arc::new(KeychainStore),
-        }),
-        current_server,
-        connect,
-        unreachable,
-        notice,
-        quit_with_daemon,
-        desktop_notifications: !demo_mode,
-    };
-
     // macOS hands over seek:// links to a running app as events, not
     // arguments.
     let (link_sender, mut links) = tokio::sync::mpsc::unbounded_channel::<Vec<String>>();
@@ -161,13 +72,109 @@ fn main() {
     application.on_open_urls(move |urls| {
         let _ = link_sender.send(urls);
     });
+    // Only once the app runs does macOS know it as Seek. A seekd started
+    // before that would be taken for it, and get its links.
     application.run(move |cx: &mut App| {
+        let connect = ConnectServices::real();
+        // The demo never touches the real data folder, so it can run next to a
+        // real session.
+        let mut remote = false;
+        let mut notice = None;
+        let mut current_server = None;
+        let mut unreachable = None;
+        let mut quit_with_daemon = false;
+        let (client, events, credentials, lock): (_, _, Arc<dyn CredentialStore>, _) = if demo_mode
+        {
+            let (client, events) = demo::start();
+            (client, events, Arc::new(MemoryStore::default()), None)
+        } else {
+            match launch(&paths, choice, &KeychainStore, find_seekd().as_deref()) {
+                // Attached to a daemon elsewhere, the password belongs to that machine.
+                Ok(Launched {
+                    session,
+                    notice: launched_notice,
+                    server,
+                    ..
+                }) if session.paths_are_elsewhere() => {
+                    remote = true;
+                    notice = launched_notice;
+                    current_server = server.map(|server| server.url).or(session.remote);
+                    (
+                        session.client,
+                        session.events,
+                        Arc::new(MemoryStore::default()),
+                        None,
+                    )
+                }
+                Ok(Launched {
+                    session,
+                    notice: launched_notice,
+                    server,
+                    unreachable: unreachable_server,
+                }) => {
+                    notice = launched_notice;
+                    unreachable = unreachable_server;
+                    quit_with_daemon = session.found_locally;
+                    current_server = server.map(|server| server.url);
+                    (
+                        session.client,
+                        session.events,
+                        Arc::new(KeychainStore),
+                        session.lock,
+                    )
+                }
+                Err(AttachError::AlreadyRunning) => {
+                    open_message(
+                        cx,
+                        "Seek is already running",
+                        "Switch to the open window, or quit it before starting another.".into(),
+                    );
+                    return;
+                }
+                Err(AttachError::Lock(error)) => {
+                    eprintln!(
+                        "Seek could not create its lock file, continuing without it: {error}"
+                    );
+                    let (client, events) = slsk_core::start_engine(paths.clone());
+                    (client, events, Arc::new(KeychainStore), None)
+                }
+                Err(error) => {
+                    open_message(cx, "Seek could not start", error.to_string());
+                    return;
+                }
+            }
+        };
+        let updater = (!demo_mode && Settings::load(&paths).settings.updates.check_on_start)
+            .then(|| Updater::for_running_app(slsk_update::asset::Variant::Gui))
+            .flatten();
+        let engine = client.clone();
+        let startup = Startup {
+            client,
+            events,
+            credentials,
+            themes_dir: paths.themes_dir(),
+            watch_themes: !demo_mode,
+            remote,
+            can_update: !demo_mode,
+            servers: (!demo_mode).then(|| ServerFiles {
+                paths: paths.clone(),
+                tokens: Arc::new(KeychainStore),
+            }),
+            current_server,
+            connect,
+            unreachable,
+            notice,
+            quit_with_daemon,
+            desktop_notifications: !demo_mode,
+        };
+
         gpui_component::init(cx);
         slsk_gui::menus::handle_app_actions(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         // GPUI gives quit handlers only 200 ms, too little for releasing
         // the router port mapping, so this blocks the closing app instead.
         cx.on_app_quit(move |_| {
+            let _held_until_quit = &lock;
             if !engine.shutdown(ENGINE_STOP_TIMEOUT) {
                 eprintln!("Seek quit before it finished saving the download queue.");
             }
@@ -218,7 +225,6 @@ fn main() {
         .detach();
         cx.activate(true);
     });
-    drop(lock);
 }
 
 /// A window with nothing but the question whether to connect to the server
@@ -300,23 +306,25 @@ impl Render for Message {
 }
 
 fn show_message(title: &'static str, body: String) {
-    gpui_platform::application().run(move |cx: &mut App| {
-        let theme = SeekTheme::default_dark();
-        let bounds = Bounds::centered(None, size(px(480.0), px(220.0)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Seek".into()),
-                    ..TitlebarOptions::default()
-                }),
-                is_resizable: false,
-                ..WindowOptions::default()
-            },
-            move |_, cx| cx.new(|_| Message { theme, title, body }),
-        )
-        .detach_and_log_err(cx);
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
-        cx.activate(true);
-    });
+    gpui_platform::application().run(move |cx: &mut App| open_message(cx, title, body));
+}
+
+fn open_message(cx: &mut App, title: &'static str, body: String) {
+    let theme = SeekTheme::default_dark();
+    let bounds = Bounds::centered(None, size(px(480.0), px(220.0)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Seek".into()),
+                ..TitlebarOptions::default()
+            }),
+            is_resizable: false,
+            ..WindowOptions::default()
+        },
+        move |_, cx| cx.new(|_| Message { theme, title, body }),
+    )
+    .detach_and_log_err(cx);
+    cx.on_window_closed(|cx, _| cx.quit()).detach();
+    cx.activate(true);
 }

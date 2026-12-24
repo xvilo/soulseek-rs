@@ -101,6 +101,13 @@ cargo bundle -p slsk-gui --release
 
 The app lands in `target/release/bundle/osx/Seek.app`, with a disk image next to it in `target/release/bundle/dmg/Seek.dmg`. Drag `Seek.app` to `/Applications` if you want it there. The app is not signed or notarised.
 
+This app runs the engine itself. The released one also holds `seekd`, which keeps Seek going when the window is closed. To add it, build `seekd` and put it in:
+
+```sh
+cargo build --release -p slsk-daemon
+sh scripts/add-seekd-to-app.sh target/release/bundle/osx/Seek.app target/release/seekd
+```
+
 ## Log in
 
 To create an account, log in with the username and password you want. When the server doesn't know the name yet, it creates a user for it ([aioslsk's description of the server's login flow](https://aioslsk.readthedocs.io/en/stable/SOULSEEK.html#login)). If the name belongs to someone else, the login fails with "Wrong password": the protocol document's [Login Rejection Reasons](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#login-rejection-reasons) give `INVALIDPASS` as "Password for existing user is incorrect". Its [Login section](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#server-code-1) also notes that there is no way to reset a forgotten password, so write yours down.

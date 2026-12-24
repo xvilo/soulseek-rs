@@ -19,23 +19,36 @@ const SEEKD: &str = "seekd.exe";
 #[cfg(not(windows))]
 const SEEKD: &str = "seekd";
 
-/// The `seekd` that came with this app: next to its executable (inside
-/// `Seek.app` on macOS), else on `PATH`. `SEEK_IN_PROCESS=1` turns the
+/// Where `scripts/add-seekd-to-app.sh` puts it, from `Seek.app/Contents`.
+const IN_SEEK_APP: &str = "Helpers/Seek Helper.app/Contents/MacOS/seekd";
+
+/// The `seekd` that came with this app: inside `Seek.app` on macOS, next to
+/// the app's executable, else on `PATH`. `SEEK_IN_PROCESS=1` turns the
 /// background daemon off, and the app runs the engine itself as before.
 #[must_use]
 pub fn find_seekd() -> Option<PathBuf> {
     if std::env::var_os("SEEK_IN_PROCESS").is_some_and(|value| value != "0" && !value.is_empty()) {
         return None;
     }
-    let beside = std::env::current_exe()
+    let bundled = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(SEEKD)))
-        .filter(|path| path.is_file());
-    beside.or_else(|| {
+        .and_then(|exe| bundled_seekd(&exe));
+    bundled.or_else(|| {
         std::env::split_paths(&std::env::var_os("PATH")?)
             .map(|dir| dir.join(SEEKD))
             .find(|path| path.is_file())
     })
+}
+
+fn bundled_seekd(app_exe: &Path) -> Option<PathBuf> {
+    let folder = app_exe.parent()?;
+    [
+        folder.parent().map(|contents| contents.join(IN_SEEK_APP)),
+        Some(folder.join(SEEKD)),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|path| path.is_file())
 }
 
 /// Starts `seekd` on a free loopback port without the web UI, with its
@@ -151,6 +164,23 @@ fn detach(_command: &mut Command) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seekd_is_found_in_its_own_app_or_beside_the_executable() {
+        let root = tempfile::tempdir().unwrap();
+        let contents = root.path().join("Seek.app/Contents");
+        let app_exe = contents.join("MacOS/slsk-gui");
+        let place = |path: PathBuf| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "").unwrap();
+            path
+        };
+        assert_eq!(bundled_seekd(&app_exe), None);
+        let beside = place(contents.join("MacOS").join(SEEKD));
+        assert_eq!(bundled_seekd(&app_exe), Some(beside));
+        let own_app = place(contents.join(IN_SEEK_APP));
+        assert_eq!(bundled_seekd(&app_exe), Some(own_app));
+    }
 
     #[test]
     fn only_folders_made_under_one_root_are_passed_on() {
