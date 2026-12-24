@@ -47,7 +47,7 @@ fn main() {
         // Windows and Linux start a second copy of Seek for a link. It only
         // asks about the server, so it needs no engine and can run next to
         // the first one.
-        Launch::Open(link) if !demo_mode => {
+        Launch::Open(link) => {
             show_offer(paths, link);
             return;
         }
@@ -65,6 +65,7 @@ fn main() {
         });
     }
 
+    let connect = ConnectServices::real();
     // The demo never touches the real data folder, so it can run next to a
     // real session.
     let mut remote = false;
@@ -86,7 +87,7 @@ fn main() {
             }) if session.paths_are_elsewhere() => {
                 remote = true;
                 notice = launched_notice;
-                current_server = server.map(|server| server.url);
+                current_server = server.map(|server| server.url).or(session.remote);
                 (
                     session.client,
                     session.events,
@@ -146,7 +147,7 @@ fn main() {
             tokens: Arc::new(KeychainStore),
         }),
         current_server,
-        connect: ConnectServices::real(),
+        connect,
         unreachable,
         notice,
         quit_with_daemon,

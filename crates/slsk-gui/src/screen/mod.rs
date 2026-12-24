@@ -8,6 +8,7 @@ mod macos;
 #[cfg(windows)]
 mod windows;
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use slsk_core::remote::PairingLink;
@@ -86,14 +87,10 @@ impl Screenshot {
 pub fn pairing_links(screens: &[Screenshot]) -> Vec<PairingLink> {
     let mut links = Vec::new();
     for screen in screens {
-        let mut image =
-            rqrr::PreparedImage::prepare_from_greyscale(screen.width, screen.height, |x, y| {
-                screen.luma[y * screen.width + x]
-            });
-        for grid in image.detect_grids() {
-            let Ok((_, text)) = grid.decode() else {
-                continue;
-            };
+        // `rqrr` asserts things about the codes it reads, and anything can
+        // be on screen.
+        let texts = catch_unwind(|| code_texts(screen)).unwrap_or_default();
+        for text in texts {
             if let Ok(link) = PairingLink::parse(&text)
                 && !links.contains(&link)
             {
@@ -102,6 +99,21 @@ pub fn pairing_links(screens: &[Screenshot]) -> Vec<PairingLink> {
         }
     }
     links
+}
+
+fn code_texts(screen: &Screenshot) -> Vec<String> {
+    let mut image =
+        rqrr::PreparedImage::prepare_from_greyscale(screen.width, screen.height, |x, y| {
+            screen.luma[y * screen.width + x]
+        });
+    image
+        .detect_grids()
+        .into_iter()
+        .filter_map(|grid| {
+            let decoded = catch_unwind(AssertUnwindSafe(|| grid.decode()));
+            Some(decoded.ok()?.ok()?.1)
+        })
+        .collect()
 }
 
 #[cfg(test)]

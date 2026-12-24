@@ -2,7 +2,7 @@
 //! detached client standing in for the engine.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gpui::{Entity, Focusable, TestAppContext, VisualTestContext, px};
@@ -42,6 +42,7 @@ struct Outside {
     on_screen: Mutex<Vec<&'static str>>,
     captures: AtomicUsize,
     permission_asked: AtomicUsize,
+    broken: AtomicBool,
 }
 
 impl Default for Outside {
@@ -54,6 +55,7 @@ impl Default for Outside {
             on_screen: Mutex::default(),
             captures: AtomicUsize::default(),
             permission_asked: AtomicUsize::default(),
+            broken: AtomicBool::default(),
         }
     }
 }
@@ -69,6 +71,9 @@ impl ScreenReader for Outside {
 
     fn capture(&self) -> Result<Vec<Screenshot>, String> {
         self.captures.fetch_add(1, Ordering::SeqCst);
+        if self.broken.load(Ordering::SeqCst) {
+            return Err("no picture".into());
+        }
         let codes = self.on_screen.lock().unwrap();
         Ok(vec![screen_showing(&codes)])
     }
@@ -1293,6 +1298,52 @@ fn a_desktop_that_asks_each_time_is_read_once_per_click(cx: &mut TestAppContext)
     h.click("connect-find-code");
     assert_eq!(h.outside.captures(), 2);
     assert!(h.shows("connect-offer"));
+
+    h.click("connect-offer-refuse");
+    h.click("connect-find-code");
+    assert!(h.shows("connect-offer"), "asking again shows it again");
+}
+
+#[gpui::test]
+fn a_failed_look_is_retried_by_itself_not_by_a_button(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[]);
+    let mut h = open_with(cx, |startup| startup.servers = Some(files));
+    *h.outside.access.lock().unwrap() = Access::Ready;
+    h.outside.broken.store(true, Ordering::SeqCst);
+    h.click("login-connect");
+    h.next_look();
+    assert!(!h.shows("connect-find-code"));
+    h.outside.broken.store(false, Ordering::SeqCst);
+    *h.outside.on_screen.lock().unwrap() = vec![HOME];
+    h.next_look();
+    assert!(h.shows("connect-offer"));
+}
+
+#[gpui::test]
+fn a_message_behind_the_connect_view_stays_unread_until_it_closes(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[]);
+    let mut h = open_with(cx, |startup| startup.servers = Some(files));
+    h.send(logged_in());
+    h.app.update_in(h.cx, |app, window, cx| {
+        app.open_chat("friend", cx);
+        app.open_connect(None, window, cx);
+    });
+    h.send(Event::PrivateMessage {
+        username: "friend".into(),
+        line: slsk_core::api::ChatLine {
+            username: "friend".into(),
+            text: "hello".into(),
+            time: std::time::SystemTime::now(),
+            incoming: true,
+        },
+    });
+    let unread = |h: &mut Harness| {
+        h.app
+            .read_with(h.cx, |app, _| app.state.private_chats["friend"].unread)
+    };
+    assert_eq!(unread(&mut h), 1);
+    h.click("connect-back");
+    assert_eq!(unread(&mut h), 0);
 }
 
 #[gpui::test]

@@ -21,7 +21,7 @@ pub use attach::{AttachError, RemoteTarget, Session, start_or_attach, start_or_a
 #[cfg(feature = "remote")]
 pub use connect::{save_server, try_server};
 #[cfg(feature = "remote")]
-pub use launch::{Launch, Launched, launch};
+pub use launch::{Launch, Launched, OPEN_LINK, launch};
 pub use slsk_model::remote::*;
 #[cfg(feature = "remote")]
 pub use slsk_remote::RemoteError;

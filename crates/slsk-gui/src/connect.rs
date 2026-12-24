@@ -30,14 +30,17 @@ pub struct ConnectServices {
 }
 
 impl ConnectServices {
+    /// Call it at start: once an update has replaced the program, Linux no
+    /// longer says where it is.
     pub fn real() -> Self {
+        let exe = std::env::current_exe().map_err(|err| err.to_string());
         Self {
             try_server: Arc::new(|link| {
                 slsk_core::remote::try_server(link).map_err(|err| err.to_string())
             }),
             screen: platform_reader(),
-            restart: Arc::new(|args| {
-                let exe = std::env::current_exe()?;
+            restart: Arc::new(move |args| {
+                let exe = exe.clone().map_err(std::io::Error::other)?;
                 std::process::Command::new(exe)
                     .args(args)
                     .spawn()
@@ -65,10 +68,19 @@ enum Source {
 pub enum Scan {
     Starting,
     Looking,
-    AsksEachTime { found_nothing: bool },
-    NeedsPermission { asked: bool },
+    AsksEachTime {
+        found_nothing: bool,
+    },
+    NeedsPermission {
+        asked: bool,
+    },
     Unavailable,
-    Failed(String),
+    Failed {
+        error: String,
+        /// The one look a click asked for failed, so only another click
+        /// looks again.
+        asked: bool,
+    },
 }
 
 pub struct ConnectPanel {
@@ -283,7 +295,10 @@ impl ConnectPanel {
                 self.saw(links);
                 Scan::Looking
             }
-            (_, Some(Err(error))) => Scan::Failed(error),
+            (_, Some(Err(error))) => Scan::Failed {
+                error,
+                asked: false,
+            },
             (Access::Ready, None) => Scan::Looking,
             (Access::AsksEachTime, None) => Scan::AsksEachTime {
                 found_nothing: matches!(
@@ -298,9 +313,7 @@ impl ConnectPanel {
             },
             (Access::Unavailable, None) => Scan::Unavailable,
         };
-        // What the desktop answered to a click stays until the next one.
-        let keep = access == Access::AsksEachTime && matches!(self.scan, Scan::Failed(_));
-        if !keep {
+        if !matches!(self.scan, Scan::Failed { asked: true, .. }) {
             self.scan = scan;
         }
         cx.notify();
@@ -331,6 +344,7 @@ impl ConnectPanel {
             cx.background_spawn(async move { screen.ask_permission() })
                 .detach();
         } else if self.single_look.is_none() {
+            self.refused.clear();
             let links = cx.background_spawn(async move { look(screen.as_ref()) });
             self.single_look = Some(cx.spawn(async move |panel, cx| {
                 let links = links.await;
@@ -348,7 +362,7 @@ impl ConnectPanel {
                 self.saw(links);
                 Scan::AsksEachTime { found_nothing }
             }
-            Err(error) => Scan::Failed(error),
+            Err(error) => Scan::Failed { error, asked: true },
         };
         cx.notify();
     }

@@ -5,6 +5,9 @@
 use std::io;
 use std::path::Path;
 
+#[cfg(any(not(target_os = "macos"), test))]
+use slsk_core::remote::OPEN_LINK;
+
 #[cfg(all(unix, not(target_os = "macos")))]
 const DESKTOP_FILE: &str = "org.soulseek-rs.Seek.links.desktop";
 
@@ -52,14 +55,21 @@ pub fn register(exe: &Path) -> io::Result<()> {
     }
     std::fs::create_dir_all(&folder)?;
     std::fs::write(&file, entry)?;
-    let status = std::process::Command::new("xdg-mime")
+    let made_default = std::process::Command::new("xdg-mime")
         .args(["default", DESKTOP_FILE, "x-scheme-handler/seek"])
-        .status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!("xdg-mime ended with {status}")))
+        .status()
+        .and_then(|status| {
+            if status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::other(format!("xdg-mime ended with {status}")))
+            }
+        });
+    if made_default.is_err() {
+        // Left in place, it would look registered at the next start.
+        let _ = std::fs::remove_file(&file);
     }
+    made_default
 }
 
 #[cfg(target_os = "macos")]
@@ -69,7 +79,7 @@ pub fn register(_: &Path) -> io::Result<()> {
 
 #[cfg(any(windows, test))]
 fn windows_command(exe: &Path) -> String {
-    format!(r#""{}" "%1""#, exe.display())
+    format!(r#""{}" {OPEN_LINK} "%1""#, exe.display())
 }
 
 /// The path is quoted for `Exec`, then escaped again as every value in a
@@ -86,7 +96,7 @@ fn desktop_entry(exe: &Path) -> String {
     }
     let exec = quoted.replace('\\', r"\\");
     format!(
-        "[Desktop Entry]\nType=Application\nName=Seek\nExec=\"{exec}\" %u\nNoDisplay=true\nMimeType=x-scheme-handler/seek;\n"
+        "[Desktop Entry]\nType=Application\nName=Seek\nExec=\"{exec}\" {OPEN_LINK} %u\nNoDisplay=true\nMimeType=x-scheme-handler/seek;\n"
     )
 }
 
@@ -99,7 +109,7 @@ mod tests {
         let entry = desktop_entry(Path::new("/opt/my seek/slsk-gui"));
         let lines: Vec<&str> = entry.lines().collect();
         assert_eq!(lines[0], "[Desktop Entry]");
-        assert!(lines.contains(&r#"Exec="/opt/my seek/slsk-gui" %u"#));
+        assert!(lines.contains(&r#"Exec="/opt/my seek/slsk-gui" --open-link %u"#));
         assert!(lines.contains(&"MimeType=x-scheme-handler/seek;"));
         assert!(lines.contains(&"NoDisplay=true"));
     }
@@ -108,7 +118,7 @@ mod tests {
     fn odd_characters_in_the_path_are_escaped() {
         let entry = desktop_entry(Path::new(r#"/a"b`c$d\e%f"#));
         assert!(
-            entry.contains(r#"Exec="/a\\"b\\`c\\$d\\\\e%%f" %u"#),
+            entry.contains(r#"Exec="/a\\"b\\`c\\$d\\\\e%%f" --open-link %u"#),
             "{entry}"
         );
     }
@@ -117,7 +127,7 @@ mod tests {
     fn the_windows_command_quotes_the_program_and_the_link() {
         assert_eq!(
             windows_command(Path::new(r"C:\My Seek\slsk-gui.exe")),
-            r#""C:\My Seek\slsk-gui.exe" "%1""#
+            r#""C:\My Seek\slsk-gui.exe" --open-link "%1""#
         );
     }
 }

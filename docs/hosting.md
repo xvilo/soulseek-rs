@@ -66,7 +66,7 @@ The desktop app can also read the address and token from a pairing code on your 
 - **macOS** asks for permission to record the screen first. Allow Seek under System Settings → Privacy & Security → Screen & System Audio Recording, then quit Seek and open it again. macOS may ask again after an update.
 - **Linux on Wayland** asks before each picture, so press "Find code on screen" while the code is showing.
 
-Or press "Open in Seek" next to the code. That opens the `seek://` link with the desktop app on the same computer, which asks before it connects. On Windows and Linux, a released build of Seek has to have run once for the system to know it opens these links.
+Or press "Open in Seek" next to the code. That opens the `seek://` link with the desktop app on the same computer, which asks before it connects. On Windows and Linux, a released build of Seek has to have run once for the system to know it opens these links. There the link, with its access token, shows up in the process list for as long as that window is open, where other users on the machine can see it.
 
 Connect only to a `seekd` you trust: it handles your Soulseek login.
 

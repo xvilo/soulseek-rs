@@ -590,6 +590,7 @@ impl SeekApp {
             cx.subscribe_in(&panel, window, |app, _, event, window, cx| match event {
                 ConnectEvent::Closed => {
                     app.connect_panel = None;
+                    app.mark_visible_conversation_read();
                     window.focus(&app.focus_handle, cx);
                     cx.notify();
                 }
@@ -670,19 +671,21 @@ impl SeekApp {
             Event::Connection(ConnectionState::LoggedIn { username, .. }) if !was_logged_in => {
                 self.ui.has_logged_in = true;
                 self.remember_login(username);
-                window.focus(&self.focus_handle, cx);
+                if self.connect_panel.is_none() {
+                    window.focus(&self.focus_handle, cx);
+                }
             }
             Event::PrivateMessage { username, .. } => {
                 if self.ui.section == Section::Chat
                     && self.ui.active_chat.as_ref() == Some(username)
                 {
-                    self.state.mark_private_chat_read(username);
+                    self.mark_visible_conversation_read();
                     self.chat_scroll.scroll_to_bottom();
                 }
             }
             Event::RoomMessage { room, .. } => {
                 if self.ui.section == Section::Rooms && self.ui.active_room.as_ref() == Some(room) {
-                    self.state.mark_room_read(room);
+                    self.mark_visible_conversation_read();
                     self.chat_scroll.scroll_to_bottom();
                 }
             }
@@ -928,7 +931,15 @@ impl SeekApp {
     pub fn select_section(&mut self, section: Section, cx: &mut Context<Self>) {
         self.ui.section = section;
         self.ui.context_menu = None;
-        match section {
+        self.mark_visible_conversation_read();
+        cx.notify();
+    }
+
+    fn mark_visible_conversation_read(&mut self) {
+        if self.connect_panel.is_some() {
+            return;
+        }
+        match self.ui.section {
             Section::Chat => {
                 if let Some(user) = self.ui.active_chat.clone() {
                     self.state.mark_private_chat_read(&user);
@@ -941,7 +952,6 @@ impl SeekApp {
             }
             _ => {}
         }
-        cx.notify();
     }
 
     pub fn run_menu_action(&mut self, action: MenuAction, cx: &mut Context<Self>) {

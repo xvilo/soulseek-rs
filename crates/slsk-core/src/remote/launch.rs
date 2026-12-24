@@ -8,8 +8,15 @@ use slsk_config::servers::{SavedServer, Servers};
 use slsk_remote::PairingLink;
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use super::attach::{AttachError, RemoteTarget, Session, start_or_attach, start_or_attach_with};
+
+/// Comes before a link from the OS where Seek registers the command itself.
+pub const OPEN_LINK: &str = "--open-link";
+
+/// How long a copy of Seek that switched servers may take to quit.
+const HANDOVER: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Launch {
@@ -34,8 +41,14 @@ impl Launch {
         env_token: Option<String>,
     ) -> Result<Self, String> {
         let args: Vec<String> = args.into_iter().collect();
-        // Whatever follows a link from the OS came from whoever wrote it.
-        if let Some(link) = args.first().filter(|arg| arg.starts_with("seek://")) {
+        // Whatever follows a link from the OS came from whoever wrote it: a
+        // quote in the link ends the argument early on Windows.
+        let link = match args.first() {
+            Some(first) if first == OPEN_LINK => Some(args.get(1).map_or("", String::as_str)),
+            Some(first) if is_seek_link(first) => Some(first.as_str()),
+            _ => None,
+        };
+        if let Some(link) = link {
             return PairingLink::parse(link)
                 .map(Self::Open)
                 .map_err(|err| err.to_string());
@@ -93,6 +106,28 @@ impl Launch {
     }
 }
 
+fn is_seek_link(arg: &str) -> bool {
+    arg.split_once(':')
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("seek"))
+}
+
+/// Tries again while another copy of Seek holds the data folder, since the
+/// one that started this one may still be quitting.
+fn once_free<T>(
+    patience: Duration,
+    mut start: impl FnMut() -> Result<T, AttachError>,
+) -> Result<T, AttachError> {
+    let started = Instant::now();
+    loop {
+        match start() {
+            Err(AttachError::AlreadyRunning) if started.elapsed() < patience => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            outcome => return outcome,
+        }
+    }
+}
+
 /// A session, plus a notice for the app to show when it didn't end up
 /// where it was asked to go.
 pub struct Launched {
@@ -144,11 +179,13 @@ pub fn launch(
         Launch::Local => (None, true),
         Launch::Last => (servers.current_server().cloned(), false),
     };
+    let patience = if remember { HANDOVER } else { Duration::ZERO };
+    let start_here = || once_free(patience, || start_or_attach_with(paths, None, seekd));
     let Some(server) = server else {
         if remember && servers.current.take().is_some() {
             let _ = servers.save(paths);
         }
-        return start_or_attach_with(paths, None, seekd).map(|(session, notice)| Launched {
+        return start_here().map(|(session, notice)| Launched {
             session,
             notice,
             server: None,
@@ -180,7 +217,7 @@ pub fn launch(
                 "Could not reach {}, so Seek runs on this computer. {err}",
                 server.name
             );
-            start_or_attach_with(paths, None, seekd).map(|(session, spawn_notice)| Launched {
+            start_here().map(|(session, spawn_notice)| Launched {
                 session,
                 notice: Some(
                     spawn_notice.map_or(notice.clone(), |more| format!("{notice} {more}")),
@@ -246,6 +283,33 @@ mod tests {
         assert_eq!(parse(&[link, "--pair", other]), parse(&[link]));
         assert_eq!(parse(&[link, "--remote"]), parse(&[link]));
         assert!(parse(&["seek://nonsense", "--pair", other]).is_err());
+        assert!(parse(&["seek:", "--pair", other]).is_err());
+        assert!(parse(&["SEEK://x", "--pair", other]).is_err());
+
+        assert_eq!(parse(&["--open-link", link]), parse(&[link]));
+        assert_eq!(
+            parse(&["--open-link", link, "--pair", other]),
+            parse(&[link])
+        );
+        assert!(parse(&["--open-link", "x", "--pair", other]).is_err());
+        assert!(parse(&["--open-link"]).is_err());
+    }
+
+    #[test]
+    fn a_restarted_app_waits_for_the_copy_before_it() {
+        let patience = Duration::from_secs(5);
+        let mut tries = 0;
+        let started = once_free(patience, || {
+            tries += 1;
+            if tries < 3 {
+                Err(AttachError::AlreadyRunning)
+            } else {
+                Ok(tries)
+            }
+        });
+        assert!(matches!(started, Ok(3)));
+        let refused: Result<(), _> = once_free(Duration::ZERO, || Err(AttachError::AlreadyRunning));
+        assert!(matches!(refused, Err(AttachError::AlreadyRunning)));
     }
 
     #[test]

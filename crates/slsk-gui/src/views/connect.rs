@@ -296,9 +296,9 @@ fn scan_section(panel: &ConnectPanel, cx: &mut Context<ConnectPanel>) -> impl In
         Scan::Unavailable => {
             section.child(muted("Seek can't look at the screen on this system.", theme))
         }
-        Scan::Failed(error) => section
+        Scan::Failed { error, asked } => section
             .child(muted(format!("Couldn't look at the screen: {error}"), theme))
-            .child(find("Try again", cx)),
+            .when(*asked, |section| section.child(find("Try again", cx))),
     };
     section.when(panel.sees_current, |section| {
         section.child(

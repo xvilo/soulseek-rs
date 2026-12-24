@@ -34,7 +34,7 @@ impl fmt::Display for PairingError {
             Self::NotALink => write!(f, "not a Seek pairing link; those start with {PREFIX}"),
             Self::Missing(what) => write!(f, "the pairing link has no {what}"),
             Self::BadUrl => {
-                f.write_str("the pairing link's address must start with ws:// or wss://")
+                f.write_str("the pairing link's address can't be used; it needs ws:// or wss:// and a plain host name")
             }
             Self::Garbled => f.write_str("the pairing link is garbled"),
             Self::BadAddress => {
@@ -81,9 +81,13 @@ impl PairingLink {
         let url = url
             .filter(|url| !url.is_empty())
             .ok_or(PairingError::Missing("address"))?;
-        if !(url.starts_with("ws://") || url.starts_with("wss://")) {
-            return Err(PairingError::BadUrl);
-        }
+        // `wss://seek.example.com:x@evil.example` connects to the second
+        // host while looking like the first.
+        let rest = url
+            .strip_prefix("wss://")
+            .or_else(|| url.strip_prefix("ws://"))
+            .ok_or(PairingError::BadUrl)?;
+        is_local(authority_of(rest)).ok_or(PairingError::BadUrl)?;
         let token = token
             .filter(|token| !token.is_empty())
             .ok_or(PairingError::Missing("token"))?;
@@ -127,7 +131,8 @@ fn typed_websocket_url(address: &str) -> Option<String> {
         Some((scheme, rest)) => (Some(scheme.to_ascii_lowercase()), rest),
         None => (None, address),
     };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority_of(rest);
+    let path = &rest[authority.len()..];
     let authority = if authority.parse::<Ipv6Addr>().is_ok() {
         format!("[{authority}]")
     } else {
@@ -135,9 +140,11 @@ fn typed_websocket_url(address: &str) -> Option<String> {
     };
     let local = is_local(&authority)?;
     let scheme = match scheme.as_deref() {
-        Some("ws" | "wss") => return Some(address.to_owned()),
-        Some("https") => "wss",
-        Some("http") => "ws",
+        Some(scheme @ ("ws" | "wss")) if !matches!(path, "" | "/") => {
+            return Some(format!("{scheme}://{authority}{path}"));
+        }
+        Some("https" | "wss") => "wss",
+        Some("http" | "ws") => "ws",
         Some(_) => return None,
         None if local => "ws",
         None => "wss",
@@ -146,6 +153,11 @@ fn typed_websocket_url(address: &str) -> Option<String> {
         "{scheme}://{authority}{}",
         crate::remote::WEBSOCKET_PATH
     ))
+}
+
+/// The `host:port` that starts `rest`, a URL without its scheme.
+fn authority_of(rest: &str) -> &str {
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
 /// Whether `host` or `host:port` is on this computer or its network. `None`
@@ -282,6 +294,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_link_cannot_pass_off_another_host_as_its_own() {
+        for url in [
+            "wss://seek.example.com:x@evil.example/api/ws",
+            "wss://seek.example.com@evil.example/api/ws",
+            "wss://evil.example\\@seek.example.com/api/ws",
+            "wss:///api/ws",
+        ] {
+            let link = format!("seek://pair?url={}&token=t", encode(url));
+            assert_eq!(
+                PairingLink::parse(&link),
+                Err(PairingError::BadUrl),
+                "{url}"
+            );
+        }
+    }
+
     fn typed(address: &str) -> Result<String, PairingError> {
         PairingLink::from_typed(address, "t").map(|link| link.url)
     }
@@ -314,6 +343,8 @@ mod tests {
             ("[2001:db8::1]", "wss://[2001:db8::1]/api/ws"),
             ("8.8.8.8", "wss://8.8.8.8/api/ws"),
             ("wss://h/custom/ws", "wss://h/custom/ws"),
+            ("wss://seek.example.com", "wss://seek.example.com/api/ws"),
+            ("WS://nas:2280/", "ws://nas:2280/api/ws"),
         ] {
             assert_eq!(typed(address).as_deref(), Ok(url), "{address}");
         }

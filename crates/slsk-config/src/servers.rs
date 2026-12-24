@@ -93,7 +93,7 @@ impl Servers {
     }
 
     /// Adds a server, or renames the one with the same URL, and stores its
-    /// token. Two servers never share a name: a clash gets a number.
+    /// token. Without a name it keeps the one it has. Two servers never share a name: a clash gets a number.
     pub fn add(
         &mut self,
         name: &str,
@@ -102,9 +102,13 @@ impl Servers {
         store: &dyn CredentialStore,
     ) -> Result<SavedServer, CredentialError> {
         store.set_password(&token_key(url), token)?;
-        self.servers.retain(|server| server.url != url);
+        let known = self
+            .servers
+            .iter()
+            .position(|server| server.url == url)
+            .map(|index| self.servers.remove(index).name);
         let base = if name.trim().is_empty() {
-            host_of(url)
+            known.unwrap_or_else(|| host_of(url))
         } else {
             name.trim().to_owned()
         };
@@ -203,6 +207,21 @@ mod tests {
         assert_eq!(servers.servers.len(), 2);
         assert_eq!(servers.find("Office").unwrap().url, "ws://a/api/ws");
         assert_eq!(servers.find("ws://b/api/ws").unwrap().name, "Home (2)");
+    }
+
+    #[test]
+    fn a_new_token_without_a_name_keeps_the_name() {
+        let store = MemoryStore::default();
+        let mut servers = Servers::default();
+        servers
+            .add("Home", "wss://h/api/ws", "old", &store)
+            .unwrap();
+        let server = servers.add("", "wss://h/api/ws", "new", &store).unwrap();
+        assert_eq!(server.name, "Home");
+        assert_eq!(
+            Servers::token(&server, &store).unwrap().as_deref(),
+            Some("new")
+        );
     }
 
     #[test]

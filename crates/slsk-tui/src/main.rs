@@ -3,6 +3,7 @@
 //! and runs the draw/input loop until the user quits.
 
 use std::io::{self, Write, stdout};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
@@ -40,6 +41,9 @@ const IDLE_REDRAW: Duration = Duration::from_millis(500);
 const ENGINE_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn main() -> ExitCode {
+    // Read now: once an update has replaced the program, Linux no longer
+    // says where it is.
+    let exe = std::env::current_exe();
     if std::env::args().any(|arg| arg == "--check-update") {
         return check_update_now();
     }
@@ -81,6 +85,7 @@ fn main() -> ExitCode {
         client,
         events,
         lock,
+        remote,
         ..
     } = session;
     // Attached to a daemon elsewhere, the password belongs to that machine.
@@ -107,7 +112,9 @@ fn main() -> ExitCode {
             paths: paths.clone(),
             tokens: Arc::new(KeychainStore),
         },
-        server.map(|server| server.url),
+        server
+            .map(|server| server.url)
+            .or(remote.filter(|_| paths_are_elsewhere)),
     );
     if let Some(server) = unreachable {
         app.set_unreachable(&server.name);
@@ -160,7 +167,7 @@ fn main() -> ExitCode {
     }
     match result {
         Ok(()) => match app.take_relaunch() {
-            Some(args) => relaunch(&args),
+            Some(args) => relaunch(exe, &args),
             None => ExitCode::SUCCESS,
         },
         Err(err) => {
@@ -172,8 +179,8 @@ fn main() -> ExitCode {
 
 /// Starts Seek again in this terminal with `args`, after the user switched
 /// servers.
-fn relaunch(args: &[String]) -> ExitCode {
-    let exe = match std::env::current_exe() {
+fn relaunch(exe: io::Result<PathBuf>, args: &[String]) -> ExitCode {
+    let exe = match exe {
         Ok(exe) => exe,
         Err(err) => {
             eprintln!("Seek could not start again: {err}");
