@@ -94,8 +94,9 @@ fn a_refused_server_shows_why_and_saves_nothing() {
     let link = harness.app.take_connect_request().unwrap();
     harness
         .app
-        .connect_tried(&link, Err("seekd refused the token".into()));
-    assert!(harness.screen().contains("seekd refused the token"));
+        .connect_tried(&link, Err("seekd refused the token.".into()));
+    let screen = harness.screen();
+    assert!(screen.contains("seekd refused the token. "), "{screen}");
     assert_eq!(Servers::load(&files.paths).servers, []);
     assert!(!harness.app.should_quit());
 }

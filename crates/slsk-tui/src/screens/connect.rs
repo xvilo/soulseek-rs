@@ -113,6 +113,7 @@ impl ConnectForm {
 
     pub fn failed(&mut self, error: &str) {
         self.trying = None;
+        let error = error.trim_end_matches('.');
         self.error = Some(format!("That didn't work: {error}."));
     }
 
