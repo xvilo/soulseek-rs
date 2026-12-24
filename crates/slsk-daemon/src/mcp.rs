@@ -28,8 +28,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use slsk_core::api::{
-    ChatLine, Command, ConnectionState, Direction, Event, Gap, GapReason, RemoteFile, SearchId,
-    SearchResult, TransferId, TransferState,
+    ChatLine, Command, ConnectionState, Direction, Event, Gap, GapReason, RemoteFile, SearchResult,
+    TransferId, TransferState,
 };
 use slsk_core::remote::ChatTarget;
 use tokio::sync::broadcast::error::RecvError;
@@ -1132,7 +1132,7 @@ fn message_text(text: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use slsk_core::api::FileAttributes;
+    use slsk_core::api::{FileAttributes, SearchId};
 
     use super::*;
 

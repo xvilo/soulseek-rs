@@ -11,6 +11,7 @@ mod mcp;
 pub mod oauth;
 pub mod options;
 pub mod pairing;
+mod private_file;
 pub mod push;
 mod search;
 pub mod store;
@@ -49,6 +50,7 @@ const STORE_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The shortest secret key accepted. HKDF stretches it into the key, but
 /// can't add guesses an attacker would need.
 const MIN_SECRET_KEY: usize = 16;
+const MIN_LIDARR_KEY: usize = 16;
 
 #[derive(Debug, Error)]
 pub enum DaemonError {
@@ -98,6 +100,16 @@ pub enum DaemonError {
     PublicUrl(String),
     #[error("this seekd was built without MCP support (the `postgres` feature)")]
     McpUnsupported,
+    #[error(
+        "the key for Lidarr must be at least {MIN_LIDARR_KEY} characters; `openssl rand -hex 32` makes a good one"
+    )]
+    ShortLidarrKey,
+    #[error(
+        "the key for Lidarr may only hold letters, digits and -._~, since Lidarr sends it in web addresses"
+    )]
+    LidarrKeyCharacters,
+    #[error("the key for Lidarr must not be seekd's token, which opens everything")]
+    LidarrKeyIsToken,
     #[error("the engine stopped on its own")]
     EngineStopped,
     #[error(
@@ -169,6 +181,7 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
     let credentials = resolve_credentials(options)?;
     let database = resolve_database(options)?;
     let mcp = resolve_mcp(options, database.is_some())?;
+    let lidarr_key = resolve_lidarr_key(options, &token)?;
 
     let listener = TcpListener::bind(options.listen)
         .await
@@ -190,6 +203,12 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
         }
         None => (Hub::new(client), None),
     };
+    let lidarr = lidarr_key.map(|key| {
+        let jobs = lidarr::Jobs::open(&paths.data_dir);
+        tokio::spawn(jobs.clone().run(hub.clone(), hub.events()));
+        let search_wait = Duration::from_secs(options.lidarr_search_seconds);
+        lidarr::routes(hub.clone(), &key, jobs, search_wait)
+    });
     let engine = tokio::spawn(hub.clone().run(events));
     tokio::spawn(prepare_engine(
         hub.clone(),
@@ -208,6 +227,7 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
         public_url: options.public_url.clone(),
         mcp,
         push,
+        lidarr,
     };
     let router = http::router(hub.clone(), &token, paths.themes_dir(), site);
     let mut closing = hub.closing();
@@ -407,6 +427,31 @@ fn resolve_database(options: &Options) -> Result<Option<(String, String)>, Daemo
         Some(secret) if secret.chars().count() < MIN_SECRET_KEY => Err(DaemonError::ShortSecretKey),
         Some(secret) => Ok(Some((url, secret))),
     }
+}
+
+/// The key Lidarr sends, or `None` when it isn't let in.
+fn resolve_lidarr_key(options: &Options, token: &str) -> Result<Option<String>, DaemonError> {
+    let key = match (&options.lidarr_api_key, &options.lidarr_api_key_file) {
+        (Some(key), _) => Some(key.trim().to_owned()),
+        (None, Some(path)) => Some(read_secret(path)?.trim().to_owned()),
+        (None, None) => None,
+    };
+    let Some(key) = key.filter(|key| !key.is_empty()) else {
+        return Ok(None);
+    };
+    if key == token {
+        return Err(DaemonError::LidarrKeyIsToken);
+    }
+    if !key
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-._~".contains(c))
+    {
+        return Err(DaemonError::LidarrKeyCharacters);
+    }
+    if key.len() < MIN_LIDARR_KEY {
+        return Err(DaemonError::ShortLidarrKey);
+    }
+    Ok(Some(key))
 }
 
 /// The public URL MCP and OAuth answer for, or `None` without `--mcp`.
@@ -625,5 +670,37 @@ mod tests {
             reachable_locally("0.0.0.0:80".parse().unwrap()),
             "127.0.0.1:80".parse().unwrap()
         );
+    }
+
+    #[test]
+    fn the_key_for_lidarr_comes_from_the_flag_or_a_file_and_must_be_usable() {
+        let resolve = |args: &[&str]| {
+            let options =
+                Options::try_parse_from(std::iter::once("seekd").chain(args.iter().copied()))
+                    .unwrap();
+            resolve_lidarr_key(&options, "the-token-of-seekd")
+        };
+        assert!(matches!(resolve(&[]), Ok(None)));
+        assert!(matches!(resolve(&["--lidarr-api-key", " "]), Ok(None)));
+        let key = resolve(&["--lidarr-api-key", "0123456789abcdef"]);
+        assert_eq!(key.unwrap().as_deref(), Some("0123456789abcdef"));
+
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), "fedcba9876543210\n").unwrap();
+        let key = resolve(&["--lidarr-api-key-file", file.path().to_str().unwrap()]);
+        assert_eq!(key.unwrap().as_deref(), Some("fedcba9876543210"));
+
+        assert!(matches!(
+            resolve(&["--lidarr-api-key", "short"]),
+            Err(DaemonError::ShortLidarrKey)
+        ));
+        assert!(matches!(
+            resolve(&["--lidarr-api-key", "0123456789abcdef&t=x"]),
+            Err(DaemonError::LidarrKeyCharacters)
+        ));
+        assert!(matches!(
+            resolve(&["--lidarr-api-key", "the-token-of-seekd"]),
+            Err(DaemonError::LidarrKeyIsToken)
+        ));
     }
 }

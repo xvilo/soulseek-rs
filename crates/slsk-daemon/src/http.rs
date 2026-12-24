@@ -74,6 +74,8 @@ pub struct Site {
     pub mcp: Option<Mcp>,
     /// Sends web push, and serves `/api/push/*` for the web UI to subscribe.
     pub push: Option<Arc<Push>>,
+    /// Answers Lidarr, when it was given a key.
+    pub lidarr: Option<Router>,
 }
 
 pub fn router(hub: Arc<Hub>, token: &str, themes_dir: std::path::PathBuf, site: Site) -> Router {
@@ -102,6 +104,10 @@ pub fn router(hub: Arc<Hub>, token: &str, themes_dir: std::path::PathBuf, site: 
         router
     };
     let router = router.with_state(context);
+    let router = match site.lidarr {
+        Some(lidarr) => router.merge(lidarr),
+        None => router.route("/lidarr/{*rest}", any(not_found)),
+    };
     match mcp_routes(hub, token, site.mcp) {
         Some(mcp) => router.merge(mcp),
         // Without MCP these paths are nobody's, not the web UI's.

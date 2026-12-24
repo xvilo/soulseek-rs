@@ -110,6 +110,24 @@ pub struct Options {
     #[arg(long, env = "SEEK_MCP")]
     pub mcp: bool,
 
+    /// Lets Lidarr search and download through seekd with this key, as a
+    /// Newznab indexer and a `SABnzbd` download client. Use another key than
+    /// the token: Lidarr puts it in web addresses.
+    #[arg(long, env = "SEEK_LIDARR_API_KEY", hide_env_values = true)]
+    pub lidarr_api_key: Option<String>,
+
+    /// A file holding the key for Lidarr.
+    #[arg(
+        long,
+        env = "SEEK_LIDARR_API_KEY_FILE",
+        conflicts_with = "lidarr_api_key"
+    )]
+    pub lidarr_api_key_file: Option<PathBuf>,
+
+    /// How long a search for Lidarr collects results.
+    #[arg(long, default_value_t = 15, hide = true)]
+    pub lidarr_search_seconds: u64,
+
     /// Shows an icon in the menu bar (macOS) or the notification area
     /// (Windows) to see what seekd is doing and to quit it. The apps start
     /// seekd with it when they find no Seek running.

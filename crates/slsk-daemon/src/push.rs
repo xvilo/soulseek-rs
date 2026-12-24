@@ -20,6 +20,7 @@ use tokio::sync::broadcast::error::RecvError;
 use ureq::http::{self, HeaderValue, Uri, header};
 
 use crate::hub::Hub;
+use crate::private_file;
 
 const FILE_NAME: &str = "push.json";
 /// More browsers than anyone uses; past it the oldest subscription goes.
@@ -205,8 +206,6 @@ impl Push {
         }
     }
 
-    /// Writes a new file and renames it over the old one, so a crash never
-    /// leaves half a key. Only the owner may read it: it holds the key.
     fn save(&self) -> Result<(), PushError> {
         let file = PushFile {
             vapid_key: URL_SAFE_NO_PAD.encode(self.key.to_bytes()),
@@ -214,9 +213,7 @@ impl Push {
         };
         let shown = self.path.display().to_string();
         let text = serde_json::to_string_pretty(&file).expect("the push file always encodes");
-        let temporary = self.path.with_extension("json.new");
-        write_private(&temporary, text.as_bytes())
-            .and_then(|()| std::fs::rename(&temporary, &self.path))
+        private_file::replace(&self.path, text.as_bytes())
             .map_err(|err| PushError::Write(shown, err))
     }
 
@@ -349,15 +346,6 @@ fn new_secret() -> SecretKey {
             return secret;
         }
     }
-}
-
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)?.write_all(bytes)
 }
 
 // Ring is already in the build through other crates; ureq's default,

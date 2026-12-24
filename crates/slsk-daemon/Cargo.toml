@@ -73,6 +73,7 @@ postgres = [
 ]
 
 [dev-dependencies]
+roxmltree = "0.21"
 slsk-core = { path = "../slsk-core", features = ["remote"] }
 slsk-proto = { path = "../slsk-proto" }
 slsk-remote = { path = "../slsk-remote" }
