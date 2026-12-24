@@ -3,6 +3,7 @@
 //! and how to get in, without anyone typing a token.
 
 use std::fmt::{self, Write as _};
+use std::net::{IpAddr, Ipv6Addr};
 
 pub const SCHEME: &str = "seek";
 const PREFIX: &str = "seek://pair?";
@@ -22,6 +23,9 @@ pub enum PairingError {
     Missing(&'static str),
     BadUrl,
     Garbled,
+    /// An address someone typed that can't lead to a daemon.
+    BadAddress,
+    NoToken,
 }
 
 impl fmt::Display for PairingError {
@@ -33,6 +37,10 @@ impl fmt::Display for PairingError {
                 f.write_str("the pairing link's address must start with ws:// or wss://")
             }
             Self::Garbled => f.write_str("the pairing link is garbled"),
+            Self::BadAddress => {
+                f.write_str("that address can't be used; try one like https://seek.example.com")
+            }
+            Self::NoToken => f.write_str("enter the access token seekd was started with"),
         }
     }
 }
@@ -81,6 +89,91 @@ impl PairingLink {
             .ok_or(PairingError::Missing("token"))?;
         Ok(Self { url, token, name })
     }
+
+    /// The server someone typed the address and access token of. A pairing
+    /// link in place of the address brings its own token.
+    pub fn from_typed(address: &str, token: &str) -> Result<Self, PairingError> {
+        if address.trim().starts_with(PREFIX) {
+            return Self::parse(address);
+        }
+        let url = typed_websocket_url(address).ok_or(PairingError::BadAddress)?;
+        let token = token.trim();
+        if token.is_empty() {
+            return Err(PairingError::NoToken);
+        }
+        Ok(Self {
+            url,
+            token: token.to_owned(),
+            name: None,
+        })
+    }
+
+    /// The address without the part every daemon shares, for showing.
+    #[must_use]
+    pub fn shown_address(&self) -> &str {
+        self.url
+            .strip_suffix(crate::remote::WEBSOCKET_PATH)
+            .unwrap_or(&self.url)
+    }
+}
+
+/// Like [`websocket_url`], but for what a person types or copies from the
+/// browser's address bar. Without a scheme it uses TLS unless the address is
+/// a local one, so the access token never crosses the internet in the clear
+/// because someone left out `https://`.
+fn typed_websocket_url(address: &str) -> Option<String> {
+    let address = address.trim();
+    let (scheme, rest) = match address.split_once("://") {
+        Some((scheme, rest)) => (Some(scheme.to_ascii_lowercase()), rest),
+        None => (None, address),
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = if authority.parse::<Ipv6Addr>().is_ok() {
+        format!("[{authority}]")
+    } else {
+        authority.to_owned()
+    };
+    let local = is_local(&authority)?;
+    let scheme = match scheme.as_deref() {
+        Some("ws" | "wss") => return Some(address.to_owned()),
+        Some("https") => "wss",
+        Some("http") => "ws",
+        Some(_) => return None,
+        None if local => "ws",
+        None => "wss",
+    };
+    Some(format!(
+        "{scheme}://{authority}{}",
+        crate::remote::WEBSOCKET_PATH
+    ))
+}
+
+/// Whether `host` or `host:port` is on this computer or its network. `None`
+/// when it isn't a host at all.
+fn is_local(authority: &str) -> Option<bool> {
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let (host, port) = rest.split_once(']')?;
+        (host.parse::<Ipv6Addr>().ok()?.to_string(), port)
+    } else {
+        let end = authority.find(':').unwrap_or(authority.len());
+        (authority[..end].to_ascii_lowercase(), &authority[end..])
+    };
+    if !port.is_empty() {
+        port.strip_prefix(':')?.parse::<u16>().ok()?;
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Some(match ip {
+            IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+            IpAddr::V6(ip) => {
+                ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local()
+            }
+        });
+    }
+    let is_name = !host.is_empty()
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte));
+    is_name.then(|| matches!(host.rsplit_once('.'), None | Some((_, "local"))))
 }
 
 /// The WebSocket URL for an address someone typed or configured:
@@ -187,6 +280,76 @@ mod tests {
             PairingLink::parse("seek://pair?url=ws%3&token=t"),
             Err(PairingError::Garbled)
         );
+    }
+
+    fn typed(address: &str) -> Result<String, PairingError> {
+        PairingLink::from_typed(address, "t").map(|link| link.url)
+    }
+
+    #[test]
+    fn typed_addresses_get_the_right_scheme() {
+        for (address, url) in [
+            (
+                "https://seek.example.com/settings?a#b",
+                "wss://seek.example.com/api/ws",
+            ),
+            (
+                " HTTPS://seek.example.com ",
+                "wss://seek.example.com/api/ws",
+            ),
+            ("seek.example.com", "wss://seek.example.com/api/ws"),
+            ("seek.example.com/rooms", "wss://seek.example.com/api/ws"),
+            ("example.com:443", "wss://example.com:443/api/ws"),
+            ("http://seek.example.com", "ws://seek.example.com/api/ws"),
+            ("192.168.1.20:8080", "ws://192.168.1.20:8080/api/ws"),
+            ("10.0.0.2", "ws://10.0.0.2/api/ws"),
+            ("127.0.0.1:2280", "ws://127.0.0.1:2280/api/ws"),
+            ("localhost:2280", "ws://localhost:2280/api/ws"),
+            ("nas.local", "ws://nas.local/api/ws"),
+            ("nas:2280", "ws://nas:2280/api/ws"),
+            ("[::1]:2280", "ws://[::1]:2280/api/ws"),
+            ("[fd00::1]", "ws://[fd00::1]/api/ws"),
+            ("[fe80::1]", "ws://[fe80::1]/api/ws"),
+            ("::1", "ws://[::1]/api/ws"),
+            ("[2001:db8::1]", "wss://[2001:db8::1]/api/ws"),
+            ("8.8.8.8", "wss://8.8.8.8/api/ws"),
+            ("wss://h/custom/ws", "wss://h/custom/ws"),
+        ] {
+            assert_eq!(typed(address).as_deref(), Ok(url), "{address}");
+        }
+    }
+
+    #[test]
+    fn typed_addresses_that_cannot_work_are_refused() {
+        for address in [
+            "",
+            "a b",
+            "user@host",
+            "ftp://h",
+            "https://",
+            ":8080",
+            "h:port",
+            "h:99999",
+            "[::1",
+            "wss://",
+        ] {
+            assert_eq!(typed(address), Err(PairingError::BadAddress), "{address}");
+        }
+        assert_eq!(
+            PairingLink::from_typed("seek.example.com", " "),
+            Err(PairingError::NoToken)
+        );
+    }
+
+    #[test]
+    fn a_link_typed_as_the_address_brings_its_own_token() {
+        let link = PairingLink::from_typed(
+            " seek://pair?url=wss%3A%2F%2Fseek.example.com%2Fapi%2Fws&token=abc&name=Home",
+            "",
+        )
+        .unwrap();
+        assert_eq!(link.token, "abc");
+        assert_eq!(link.shown_address(), "wss://seek.example.com");
     }
 
     #[test]
