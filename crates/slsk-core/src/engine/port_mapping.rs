@@ -50,6 +50,7 @@ impl PortMapping {
 impl Engine {
     pub(super) fn start_port_mapping(&mut self) {
         self.stop_port_mapping();
+        self.forget_port_check();
         let Some(port) = self.listener.as_ref().map(|listener| listener.port) else {
             return;
         };
@@ -57,6 +58,7 @@ impl Engine {
             || !self.settings.network.port_mapping
         {
             self.set_port_status(PortStatus::Unmapped);
+            self.port_settled();
             return;
         }
         self.set_port_status(PortStatus::Unknown);
@@ -70,19 +72,25 @@ impl Engine {
     /// The old mapping is removed in the background.
     pub(super) fn stop_port_mapping(&mut self) {
         if let Some(mapping) = self.port_mapping.take() {
-            drop(mapping.stop());
+            self.port_release = Some(mapping.stop());
         }
     }
 }
 
-/// Maps the port, then renews the lease halfway through until stopped.
+/// Maps the port, then renews the lease halfway through until stopped. Once
+/// stopped it reports nothing more, since a newer status may be out already.
 async fn keep_mapped(
     port: u16,
     times: MappingTimes,
     mut stopped: oneshot::Receiver<()>,
     events: mpsc::UnboundedSender<Background>,
 ) {
-    let gateway = match tokio::time::timeout(times.timeout, find_gateway(times.timeout)).await {
+    let search = tokio::time::timeout(times.timeout, find_gateway(times.timeout));
+    let found = tokio::select! {
+        found = search => found,
+        _ = &mut stopped => return,
+    };
+    let gateway = match found {
         Ok(Ok(gateway)) => gateway,
         Ok(Err(reason)) => return report(&events, PortStatus::Failed { reason }),
         Err(_) => return report(&events, no_answer()),
@@ -97,6 +105,12 @@ async fn keep_mapped(
             Err(_) => no_answer(),
         };
         let mapped = matches!(status, PortStatus::Mapped { .. });
+        if !matches!(stopped.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+            if mapped {
+                break;
+            }
+            return;
+        }
         report(&events, status);
         if !mapped {
             return;

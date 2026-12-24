@@ -25,6 +25,12 @@ pub struct EngineConfig {
     /// How long to wait for the router to answer a port-mapping request.
     pub port_mapping_timeout: Duration,
     pub port_mapping_lease: Duration,
+    /// The page that tells whether a port on our address can be reached from
+    /// the internet, asked with `?port=`. `None` never checks.
+    pub port_checker: Option<String>,
+    /// How long the page may take, which includes its own attempt to reach
+    /// us.
+    pub port_check_timeout: Duration,
     /// How long reaching a peer may take, direct and through the server
     /// together, before the peer counts as unreachable.
     pub peer_connect_timeout: Duration,
@@ -99,6 +105,8 @@ impl Default for EngineConfig {
             port_mapping: PortMappingMode::Upnp,
             port_mapping_timeout: Duration::from_secs(5),
             port_mapping_lease: Duration::from_hours(1),
+            port_checker: Some("https://www.slsknet.org/porttest.php".into()),
+            port_check_timeout: Duration::from_secs(30),
             peer_connect_timeout: Duration::from_secs(20),
             peer_idle_timeout: Duration::from_mins(2),
             peer_request_timeout: Duration::from_mins(2),

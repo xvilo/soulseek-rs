@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { FileAttributes, RemoteFile } from "./api/types";
-import { formatDuration, formatSize, formatSizeOf, formatSpeed, qualityChip, qualityTier } from "./format";
+import { formatDuration, formatSize, formatSizeOf, formatSpeed, formatTime, portReport, portText, qualityChip, qualityTier } from "./format";
 
 // The same cases as crates/slsk-gui/src/model/format.rs.
 
@@ -57,6 +57,20 @@ describe("sizes", () => {
     expect(formatSpeed(0)).toBe("0 B/s");
     expect(formatSpeed(2 * 1024 * 1024)).toBe("2.0 MB/s");
   });
+});
+
+test("a check from the internet outranks the router", () => {
+  const checked_at = 47_100_000;
+  const refused = { type: "Failed", data: { reason: "The router did not answer" } } as const;
+  const mapped = { type: "Mapped", data: { external_port: 2234 } } as const;
+  const closed = { type: "Closed", data: { port: 2234, checked_at } } as const;
+  expect(portText({ type: "Unmapped" }, null)).toBe("Port not confirmed");
+  expect(portText(refused, { type: "Open", data: { port: 2234, checked_at } })).toBe("Port 2234 open");
+  expect(portText(mapped, closed)).toBe("Port 2234 closed");
+  expect(portText(mapped, { type: "Failed", data: { reason: "no answer" } })).toBe("Port 2234 open");
+  expect(portReport(refused, closed).detail).toBe(
+    `The router did not answer. Checked from the internet at ${formatTime(checked_at)}`,
+  );
 });
 
 test("durations show hours only when needed", () => {

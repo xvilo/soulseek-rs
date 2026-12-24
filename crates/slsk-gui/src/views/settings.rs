@@ -14,16 +14,18 @@ use gpui_kit_assets::IconName;
 use slsk_config::paths::Paths;
 use slsk_config::settings::{BrowsePermission, Contrast, Corners, Density, Font, Settings};
 use slsk_config::theme::{Color, Theme};
-use slsk_core::api::Command;
+use slsk_core::api::{Command, PortCheck};
 use slsk_update::build::{BuildInfo, Channel};
 
 use super::{header, sidebar_body};
 use crate::app::{SeekApp, SettingsPage, UpdateStatus};
+use crate::components::badge::dot;
 use crate::components::button::{Variant, button};
+use crate::components::deck::tone_color;
 use crate::components::list_item::sidebar_item;
 use crate::components::text_field::{labelled_field, text_field};
 use crate::model::settings_form::{Field, FieldSize, effective_download_folders};
-use crate::model::status::{connection_label, port_label};
+use crate::model::status::{connection_label, port_label, port_report};
 use crate::platform::{pick_folders, reveal_in_finder};
 use crate::theme::{SeekTheme, hsla};
 
@@ -376,6 +378,43 @@ fn switch_row(
         )))
 }
 
+/// A `seekd` that can't check the port never reports a check, so it gets no
+/// button either.
+fn port_status(app: &SeekApp, theme: &SeekTheme, cx: &mut Context<SeekApp>) -> AnyElement {
+    let Some(check) = &app.state.port_check else {
+        return note(port_label(&app.state.port, None), theme).into_any_element();
+    };
+    let report = port_report(&app.state.port, check, &jiff::tz::TimeZone::system());
+    div()
+        .flex()
+        .items_center()
+        .gap(theme.unit * 4.0)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.unit * 2.0)
+                        .child(dot(tone_color(report.tone, theme), px(8.0)))
+                        .child(report.headline),
+                )
+                .child(note(report.detail, theme)),
+        )
+        .when(*check != PortCheck::Checking, |row| {
+            row.child(
+                button("check-port", "Check again", Variant::Secondary, theme)
+                    .debug_selector(|| "check-port".into())
+                    .on_click(cx.listener(|app, _, _, _| app.client.send(Command::CheckPort))),
+            )
+        })
+        .into_any_element()
+}
+
 fn network(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
     let theme = app.theme.clone();
     let settings = app.settings();
@@ -398,7 +437,7 @@ fn network(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
             cx,
             |settings, on| settings.network.port_mapping = on,
         ))
-        .child(note(port_label(&app.state.port), &theme));
+        .child(port_status(app, &theme, cx));
     div()
         .flex()
         .flex_col()

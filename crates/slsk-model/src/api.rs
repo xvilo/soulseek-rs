@@ -135,6 +135,9 @@ pub enum Command {
     UnignoreUser(String),
 
     RescanShares,
+    /// Asks Soulseek's website whether the listening port can be reached
+    /// from the internet. The answer is an [`Event::PortCheck`].
+    CheckPort,
     /// Replaces the settings, saves them, and applies what changed (ports,
     /// shares, limits). Appearance changes are only stored.
     UpdateSettings(Box<Settings>),
@@ -307,6 +310,32 @@ pub enum PortStatus {
     },
 }
 
+/// Whether a connection from the internet reached the listening port. Apart
+/// from [`PortStatus`] so that front-ends from before 1.3.2 can still read
+/// the state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", content = "data")]
+pub enum PortCheck {
+    Checking,
+    Open {
+        port: u16,
+        #[serde(with = "crate::serde_time")]
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        checked_at: SystemTime,
+    },
+    Closed {
+        port: u16,
+        #[serde(with = "crate::serde_time")]
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        checked_at: SystemTime,
+    },
+    /// The check itself failed, which says nothing about the port.
+    Failed {
+        reason: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "type", content = "data")]
@@ -316,6 +345,9 @@ pub enum Event {
     /// session. The engine doesn't reconnect after this.
     LoggedInElsewhere,
     Port(PortStatus),
+    /// `None` when the last check no longer says anything, such as after the
+    /// port changed.
+    PortCheck(Option<PortCheck>),
 
     SearchResults {
         id: SearchId,

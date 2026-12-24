@@ -2,6 +2,7 @@
 #![allow(dead_code, unused_imports)]
 
 pub mod fake_peer;
+pub mod fake_port_checker;
 pub mod fake_server;
 
 use std::collections::VecDeque;
@@ -16,6 +17,7 @@ use tempfile::TempDir;
 use tokio::time::timeout;
 
 pub use fake_peer::{FakePeer, PeerStream};
+pub use fake_port_checker::FakePortChecker;
 pub use fake_server::FakeServer;
 
 pub const TIMEOUT: Duration = Duration::from_secs(5);
@@ -44,6 +46,7 @@ pub fn fast_config() -> EngineConfig {
         reconnect_delays: vec![RETRY_DELAY],
         listen_ip: Ipv4Addr::LOCALHOST,
         port_mapping: PortMappingMode::Disabled,
+        port_checker: None,
         peer_connect_timeout: Duration::from_secs(2),
         peer_idle_timeout: Duration::from_secs(5),
         peer_request_timeout: Duration::from_secs(2),

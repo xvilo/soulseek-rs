@@ -4,12 +4,12 @@ use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use slsk_config::settings::{Settings, SettingsFiles};
-use slsk_core::api::{Command, PortStatus};
+use slsk_core::api::{Command, Event, PortCheck, PortStatus};
 use slsk_core::{EngineConfig, PortMappingMode};
 use slsk_proto::peer::PeerMessage;
 use slsk_proto::server::ToServer;
 use slsk_proto::types::ConnectionType;
-use support::{FakeServer, PeerStream, TestClient};
+use support::{FakePortChecker, FakeServer, PeerStream, TestClient};
 
 async fn assert_answers_user_info(port: u16, username: &str) -> PeerStream {
     let mut peer = PeerStream::connect_as(port, username, ConnectionType::Peer).await;
@@ -111,6 +111,92 @@ async fn changing_the_listen_port_moves_the_listener() {
             .await
             .is_err()
     );
+}
+
+async fn next_check(client: &mut TestClient) -> Option<PortCheck> {
+    client
+        .expect_event(|event| match event {
+            Event::PortCheck(check) => Some(check.clone()),
+            _ => None,
+        })
+        .await
+}
+
+async fn logged_in_with_checker(checker: &FakePortChecker) -> (FakeServer, TestClient) {
+    let mut server = FakeServer::start().await;
+    let config = EngineConfig {
+        port_checker: Some(checker.url.clone()),
+        port_check_timeout: Duration::from_secs(2),
+        ..support::fast_config()
+    };
+    let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
+    support::log_in(&mut server, &mut client).await;
+    (server, client)
+}
+
+#[tokio::test]
+async fn the_port_is_checked_after_login_and_again_when_asked() {
+    let mut checker = FakePortChecker::start().await;
+    let (_server, mut client) = logged_in_with_checker(&checker).await;
+    let port = client.listen_port;
+
+    assert_eq!(next_check(&mut client).await, Some(PortCheck::Checking));
+    checker.answer(port, "CLOSED").await;
+    let closed = next_check(&mut client).await;
+    assert!(
+        matches!(closed, Some(PortCheck::Closed { port: tested, .. }) if tested == port),
+        "{closed:?}"
+    );
+
+    client.send(Command::CheckPort);
+    assert_eq!(next_check(&mut client).await, Some(PortCheck::Checking));
+    checker.answer(port, "open").await;
+    let open = next_check(&mut client).await;
+    assert!(
+        matches!(open, Some(PortCheck::Open { port: tested, .. }) if tested == port),
+        "{open:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_about_the_old_port_is_dropped_after_a_change() {
+    let mut checker = FakePortChecker::start().await;
+    let (_server, mut client) = logged_in_with_checker(&checker).await;
+    let old_port = client.listen_port;
+    assert_eq!(next_check(&mut client).await, Some(PortCheck::Checking));
+    let old_question = checker.question().await;
+
+    let new_port = support::free_port();
+    let mut settings = Settings::load(&client.paths).settings;
+    settings.network.listen_port = new_port;
+    client.send(Command::UpdateSettings(Box::new(settings)));
+    assert_eq!(next_check(&mut client).await, None);
+    assert_eq!(next_check(&mut client).await, Some(PortCheck::Checking));
+
+    old_question.answer(old_port, "open").await;
+    checker.answer(new_port, "CLOSED").await;
+    let check = next_check(&mut client).await;
+    assert!(
+        matches!(check, Some(PortCheck::Closed { port, .. }) if port == new_port),
+        "{check:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_checker_that_makes_no_sense_or_is_down_says_nothing_about_the_port() {
+    let mut checker = FakePortChecker::start().await;
+    let (_server, mut client) = logged_in_with_checker(&checker).await;
+    let port = client.listen_port;
+    assert_eq!(next_check(&mut client).await, Some(PortCheck::Checking));
+    checker.answer(port, "under maintenance").await;
+    let check = next_check(&mut client).await;
+    assert!(matches!(check, Some(PortCheck::Failed { .. })), "{check:?}");
+
+    drop(checker);
+    client.send(Command::CheckPort);
+    assert_eq!(next_check(&mut client).await, Some(PortCheck::Checking));
+    let check = next_check(&mut client).await;
+    assert!(matches!(check, Some(PortCheck::Failed { .. })), "{check:?}");
 }
 
 #[tokio::test]

@@ -93,7 +93,7 @@ export function Deck() {
           {link === "open" ? connectionText(state.connection) : "seekd unreachable, retrying…"}
         </span>
         {state.logged_in_elsewhere && <span className="danger-text">Logged in elsewhere</span>}
-        <span>{portText(state.port)}</span>
+        <span>{portText(state.port, state.port_check)}</span>
         <span className="wide-only">{state.shared ? `${state.shared[1].toLocaleString()} files shared` : "Shares not scanned"}</span>
         {problem && (
           <button type="button" className="deck-notice" onClick={() => setDismissed(problem)}>

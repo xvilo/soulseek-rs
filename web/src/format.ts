@@ -1,4 +1,4 @@
-import type { ConnectionState, FileAttributes, PortStatus, RemoteFile, TransferState } from "./api/types";
+import type { ConnectionState, FileAttributes, PortCheck, PortStatus, RemoteFile, TransferState } from "./api/types";
 
 // The same words and units as the desktop app (crates/slsk-gui/src/model).
 
@@ -140,7 +140,17 @@ export function connectionTone(connection: ConnectionState): Tone {
   }
 }
 
-export function portText(port: PortStatus): string {
+/** A check from the internet says more than the router's word, so its
+ * outcome goes first. */
+export function portText(port: PortStatus, check: PortCheck | null): string {
+  switch (check?.type) {
+    case "Checking":
+      return "Port: checking";
+    case "Open":
+      return `Port ${check.data.port} open`;
+    case "Closed":
+      return `Port ${check.data.port} closed`;
+  }
   switch (port.type) {
     case "Unknown":
       return "Port: checking";
@@ -150,6 +160,29 @@ export function portText(port: PortStatus): string {
       return "Port not confirmed";
     case "Failed":
       return `Port closed: ${port.data.reason}`;
+  }
+}
+
+export function portReport(port: PortStatus, check: PortCheck): { tone: Tone; headline: string; detail: string } {
+  switch (check.type) {
+    case "Checking":
+      return { tone: "normal", headline: "Checking the port…", detail: "Asking Soulseek's website to connect to you" };
+    case "Open":
+      return {
+        tone: "success",
+        headline: `Port ${check.data.port} is open`,
+        detail: `Checked from the internet at ${formatTime(check.data.checked_at)}`,
+      };
+    case "Closed": {
+      const checked = `Checked from the internet at ${formatTime(check.data.checked_at)}`;
+      return {
+        tone: "danger",
+        headline: `Port ${check.data.port} is closed: other users can't connect to you`,
+        detail: port.type === "Failed" ? `${port.data.reason}. ${checked}` : checked,
+      };
+    }
+    case "Failed":
+      return { tone: "warning", headline: "Couldn't check the port", detail: check.data.reason };
   }
 }
 

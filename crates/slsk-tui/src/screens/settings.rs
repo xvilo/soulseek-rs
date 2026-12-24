@@ -32,6 +32,7 @@ pub enum Item {
     Username,
     ListenPort,
     PortMapping,
+    CheckPort,
     SharedFolder(usize),
     AddShare,
     Rescan,
@@ -77,7 +78,7 @@ impl Item {
         match self {
             Self::ThisComputer | Self::Server(_) | Self::AddServer => "Servers",
             Self::Username => "Account",
-            Self::ListenPort | Self::PortMapping => "Network",
+            Self::ListenPort | Self::PortMapping | Self::CheckPort => "Network",
             Self::SharedFolder(_) | Self::AddShare | Self::Rescan | Self::BrowsableBy => "Shares",
             Self::DownloadFolder | Self::IncompleteFolder | Self::PerUserFolders => "Downloads",
             Self::UploadSlots
@@ -114,6 +115,7 @@ impl Item {
             Self::Username => "Username",
             Self::ListenPort => "Listen port",
             Self::PortMapping => "Port mapping (UPnP / NAT-PMP)",
+            Self::CheckPort => "Check the port",
             Self::SharedFolder(index) => {
                 return settings
                     .shares
@@ -173,6 +175,7 @@ impl Item {
             | Self::TerminalAlert => Kind::Choice,
             Self::SharedFolder(_)
             | Self::Rescan
+            | Self::CheckPort
             | Self::ThisComputer
             | Self::Server(_)
             | Self::AddServer => Kind::Button,
@@ -225,7 +228,7 @@ impl Item {
             Self::PortMapping => switch(settings.network.port_mapping),
             Self::CheckForUpdates => switch(settings.updates.check_on_start),
             Self::SharedFolder(_) => "x to remove".into(),
-            Self::AddShare | Self::Rescan => String::new(),
+            Self::AddShare | Self::Rescan | Self::CheckPort => String::new(),
             Self::BrowsableBy => match settings.shares.browsable_by {
                 BrowsePermission::Everyone => "Everyone",
                 BrowsePermission::Buddies => "Buddies only",
@@ -319,6 +322,7 @@ impl Item {
             | Self::Server(_)
             | Self::AddServer
             | Self::PortMapping
+            | Self::CheckPort
             | Self::SharedFolder(_)
             | Self::Rescan
             | Self::PerUserFolders
@@ -401,6 +405,7 @@ impl Item {
             | Self::Server(_)
             | Self::AddServer
             | Self::PortMapping
+            | Self::CheckPort
             | Self::SharedFolder(_)
             | Self::Rescan
             | Self::PerUserFolders
@@ -467,7 +472,12 @@ pub fn items(
         items.extend((0..list.servers.len()).map(Item::Server));
         items.push(Item::AddServer);
     }
-    items.extend([Item::Username, Item::ListenPort, Item::PortMapping]);
+    items.extend([
+        Item::Username,
+        Item::ListenPort,
+        Item::PortMapping,
+        Item::CheckPort,
+    ]);
     items.extend((0..settings.shares.folders.len()).map(Item::SharedFolder));
     items.extend([
         Item::AddShare,
@@ -568,6 +578,15 @@ impl SettingsScreen {
             }
             (Kind::Button, KeyCode::Enter) if item == Item::Rescan => {
                 cx.send(Command::RescanShares);
+                false
+            }
+            (Kind::Button, KeyCode::Enter) if item == Item::CheckPort => {
+                // A seekd that can't check the port never reports a check.
+                if cx.state.port_check.is_some() {
+                    cx.send(Command::CheckPort);
+                } else {
+                    self.error = Some("The port can't be checked right now.".into());
+                }
                 false
             }
             (Kind::Button, KeyCode::Enter) if item == Item::ThisComputer => {

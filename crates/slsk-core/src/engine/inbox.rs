@@ -16,7 +16,7 @@ use super::requests::Request;
 use super::server::LinkId;
 use super::shares::SharesNews;
 use super::transfers::{TransferNews, TransferTimer};
-use crate::api::PortStatus;
+use crate::api::{PortCheck, PortStatus};
 
 #[derive(Debug)]
 pub(super) enum Background {
@@ -25,6 +25,10 @@ pub(super) enum Background {
     Connect(ConnectNews),
     Shares(SharesNews),
     Port(PortStatus),
+    PortCheck {
+        id: u64,
+        outcome: PortCheck,
+    },
     Timer(Timer),
     /// An answer prepared off the engine task, for the connection the
     /// request came in on. It comes encoded, because encoding a large file
@@ -84,7 +88,15 @@ impl Engine {
             Background::Incoming(incoming) => self.incoming_connection(incoming),
             Background::Connect(news) => self.handle_connect_news(news),
             Background::Shares(news) => self.handle_shares_news(news),
-            Background::Port(status) => self.set_port_status(status),
+            Background::Port(status) => {
+                // Renewing the lease reports the same status again.
+                let changed = self.port_status != status;
+                self.set_port_status(status);
+                if changed {
+                    self.port_settled();
+                }
+            }
+            Background::PortCheck { id, outcome } => self.port_checked(id, outcome),
             Background::Timer(timer) => self.timer_fired(timer),
             Background::Reply {
                 connection,

@@ -329,7 +329,7 @@ fn lock(state: &Mutex<AppState>) -> MutexGuard<'_, AppState> {
 
 fn areas_of(event: &Event) -> Vec<Area> {
     match event {
-        Event::Connection(_) | Event::LoggedInElsewhere | Event::Port(_) => {
+        Event::Connection(_) | Event::LoggedInElsewhere | Event::Port(_) | Event::PortCheck(_) => {
             vec![Area::Connection]
         }
         Event::SearchResults { .. } => vec![Area::Searches],

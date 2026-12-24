@@ -70,6 +70,7 @@ async fn start(root: &std::path::Path, database: &TestDatabase) -> Seekd {
     let config = EngineConfig {
         listen_ip: Ipv4Addr::LOCALHOST,
         port_mapping: PortMappingMode::Disabled,
+        port_checker: None,
         ..EngineConfig::default()
     };
     let running = slsk_daemon::start(&options, config).await.unwrap();

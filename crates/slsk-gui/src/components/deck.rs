@@ -85,7 +85,11 @@ pub fn deck(app: &SeekApp, width: Pixels, cx: &mut Context<SeekApp>) -> impl Int
                         .child(connection_label(&state.connection)),
                 ),
         )
-        .child(div().flex_none().child(port_label(&state.port)))
+        .child(
+            div()
+                .flex_none()
+                .child(port_label(&state.port, state.port_check.as_ref())),
+        )
         .when(wide, |status| status.child(div().flex_none().child(shares)))
         .children(latest_problem.map(|text| {
             div()

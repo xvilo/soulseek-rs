@@ -64,6 +64,7 @@ schemars = "1"
 base64 = "0.22"
 url = "2"
 tokio-util = "0.7"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

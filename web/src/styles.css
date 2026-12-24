@@ -784,6 +784,21 @@ fieldset > button {
   align-self: flex-start;
 }
 
+.port-check {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.port-check p {
+  margin: 0.2rem 0 0;
+}
+
+.port-check button {
+  flex: none;
+}
+
 .settings + .pair,
 .pair + .pair {
   max-width: 640px;

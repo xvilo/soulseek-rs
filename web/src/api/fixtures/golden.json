@@ -35,6 +35,9 @@
     null,
     null,
     null,
+    null,
+    null,
+    null,
     {
       "alert": {
         "body": "01.mp3 from bob",
@@ -176,6 +179,7 @@
     "port": {
       "type": "Unknown"
     },
+    "port_check": null,
     "private_chats": {
       "erin": {
         "messages": [
@@ -505,6 +509,35 @@
           "type": "Mapped"
         },
         "type": "Port"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "type": "Checking"
+        },
+        "type": "PortCheck"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": null,
+        "type": "PortCheck"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "data": {
+            "checked_at": 1000,
+            "port": 2234
+          },
+          "type": "Closed"
+        },
+        "type": "PortCheck"
       },
       "op": "event"
     },
@@ -1139,6 +1172,7 @@
           "port": {
             "type": "Unknown"
           },
+          "port_check": null,
           "private_chats": {
             "erin": {
               "messages": [

@@ -1424,6 +1424,29 @@ fn a_connected_server_can_be_left_without_logging_it_out(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn the_port_can_be_checked_again_from_the_settings(cx: &mut TestAppContext) {
+    use slsk_core::api::PortCheck;
+
+    let mut h = open(cx);
+    h.send(logged_in());
+    h.app.update_in(h.cx, |app, _, cx| {
+        app.open_settings(crate::app::SettingsPage::Network, cx);
+    });
+    assert!(!h.shows("check-port"));
+
+    h.send(Event::PortCheck(Some(PortCheck::Closed {
+        port: 2234,
+        checked_at: std::time::SystemTime::now(),
+    })));
+    h.sent();
+    h.click("check-port");
+    assert_eq!(h.sent(), vec![Command::CheckPort]);
+
+    h.send(Event::PortCheck(Some(PortCheck::Checking)));
+    assert!(!h.shows("check-port"));
+}
+
+#[gpui::test]
 fn on_this_computer_log_out_needs_no_question(cx: &mut TestAppContext) {
     let mut h = open(cx);
     h.send(logged_in());

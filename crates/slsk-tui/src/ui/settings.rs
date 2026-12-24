@@ -5,8 +5,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use slsk_config::settings::Settings;
+use slsk_core::api::PortCheck;
 
 use crate::app::App;
+use crate::format;
 use crate::screens::list::scroll_offset;
 use crate::screens::settings::{Item, Kind, ServerList, items};
 use crate::theme::Theme;
@@ -61,7 +63,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
                 editing_line = Some(lines.len());
             }
         }
-        let value = item.value(&settings, &app.themes, app.settings.servers.as_ref());
+        let value = if *item == Item::CheckPort {
+            last_check(app)
+        } else {
+            item.value(&settings, &app.themes, app.settings.servers.as_ref())
+        };
         lines.push(row(
             *item,
             selected,
@@ -117,6 +123,21 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     );
 }
 
+fn last_check(app: &App) -> String {
+    let at = |time| format::clock_time(time, app.utc_offset);
+    match &app.state.port_check {
+        None => "Not checked".into(),
+        Some(PortCheck::Checking) => "Checking…".into(),
+        Some(PortCheck::Open { port, checked_at }) => {
+            format!("Port {port} is open, checked at {}", at(*checked_at))
+        }
+        Some(PortCheck::Closed { port, checked_at }) => {
+            format!("Port {port} is closed, checked at {}", at(*checked_at))
+        }
+        Some(PortCheck::Failed { reason }) => reason.clone(),
+    }
+}
+
 fn row(
     item: Item,
     selected: bool,
@@ -137,7 +158,7 @@ fn row(
     let label = truncate(&item.label(settings, servers), label_width - 2);
     let label_style = match item.kind() {
         Kind::Disabled => theme.muted(),
-        Kind::Button if item == Item::Rescan => theme.accent(),
+        Kind::Button if matches!(item, Item::Rescan | Item::CheckPort) => theme.accent(),
         _ if selected => theme.text().add_modifier(Modifier::BOLD),
         _ => theme.text(),
     };
@@ -169,6 +190,7 @@ fn hint_for(item: Item, editing: bool) -> &'static str {
         (Item::Username, _) => "Enter to edit · used the next time you log in",
         (Item::AddShare, _) => "Enter, then type a folder path such as ~/Music",
         (Item::Rescan, _) => "Enter to scan the shared folders again",
+        (Item::CheckPort, _) => "Enter to check whether other users can reach the listen port",
         (Item::SharedFolder(_), _) => "x to stop sharing this folder",
         (Item::ThisComputer, _) => "Enter to restart Seek on this computer",
         (Item::Server(_), _) => "Enter to restart Seek attached to this server · x to forget it",

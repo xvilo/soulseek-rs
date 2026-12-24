@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use slsk_core::api::{ConnectionState, PortStatus};
+use slsk_core::api::{ConnectionState, PortCheck, PortStatus};
 use slsk_core::throughput::Speeds;
 use unicode_width::UnicodeWidthStr;
 
@@ -164,12 +164,18 @@ fn port(app: &App) -> Vec<Span<'static>> {
         .map_or(slsk_config::settings::DEFAULT_LISTEN_PORT, |s| {
             s.network.listen_port
         });
-    let (text, style) = match &app.state.port {
+    let checked = match &app.state.port_check {
+        Some(PortCheck::Checking) => Some((format!(":{listen_port}"), theme.muted())),
+        Some(PortCheck::Open { port, .. }) => Some((format!(":{port} open"), theme.success())),
+        Some(PortCheck::Closed { port, .. }) => Some((format!(":{port} closed"), theme.danger())),
+        Some(PortCheck::Failed { .. }) | None => None,
+    };
+    let (text, style) = checked.unwrap_or_else(|| match &app.state.port {
         PortStatus::Unknown => (format!(":{listen_port}"), theme.muted()),
         PortStatus::Mapped { external_port } => (format!(":{external_port} open"), theme.success()),
         PortStatus::Unmapped => (format!(":{listen_port} not mapped"), theme.warning()),
         PortStatus::Failed { .. } => (format!(":{listen_port} closed"), theme.danger()),
-    };
+    });
     vec![Span::styled(format!(" {text}"), style)]
 }
 

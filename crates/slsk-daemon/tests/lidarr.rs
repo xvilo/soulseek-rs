@@ -93,6 +93,7 @@ async fn start(
     let config = EngineConfig {
         listen_ip: Ipv4Addr::LOCALHOST,
         port_mapping: PortMappingMode::Disabled,
+        port_checker: None,
         ..EngineConfig::default()
     };
     let daemon = slsk_daemon::start(&options, config).await.unwrap();

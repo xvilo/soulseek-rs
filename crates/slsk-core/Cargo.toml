@@ -14,6 +14,9 @@ slsk-model = { path = "../slsk-model" }
 slsk-remote = { path = "../slsk-remote", optional = true }
 slsk-shares = { path = "../slsk-shares" }
 igd-next.workspace = true
+# The port check, over HTTPS.
+ureq.workspace = true
+rustls.workspace = true
 bytes.workspace = true
 tokio.workspace = true
 tracing.workspace = true

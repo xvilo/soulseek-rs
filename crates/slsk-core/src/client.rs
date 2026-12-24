@@ -56,6 +56,7 @@ mod tests {
         let config = EngineConfig {
             listen_ip: std::net::Ipv4Addr::LOCALHOST,
             port_mapping: crate::PortMappingMode::Disabled,
+            port_checker: None,
             ..EngineConfig::default()
         };
         let (client, mut events) = crate::start_engine_with(paths, config);

@@ -32,7 +32,7 @@ base64.workspace = true
 # signature (RFC 8292) signed with p256 here, sent with ureq.
 web-push-native = { version = "0.6", default-features = false }
 p256 = { version = "0.14", features = ["ecdsa"] }
-ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+ureq.workspace = true
 rustls.workspace = true
 tokio.workspace = true
 tracing.workspace = true

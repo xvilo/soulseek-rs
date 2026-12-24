@@ -16,6 +16,7 @@ mod inbox;
 mod listener;
 mod peer_connection;
 mod peers;
+mod port_check;
 mod port_mapping;
 mod requests;
 mod search;
@@ -36,6 +37,7 @@ use slsk_proto::login::{CLIENT_MAJOR_VERSION, CLIENT_MINOR_VERSION, login_hash};
 use slsk_proto::server::{FromServer, ToServer};
 use slsk_proto::types::UserStatus;
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::api::{Command, ConnectionState, Event, NoticeLevel, PortStatus};
@@ -45,6 +47,7 @@ use distributed::Distributed;
 use inbox::{Background, Timer};
 use listener::Listener;
 use peers::Peers;
+use port_check::PortChecks;
 use port_mapping::PortMapping;
 use requests::PendingRequests;
 use search::Searches;
@@ -127,6 +130,9 @@ struct Engine {
     inbox: mpsc::UnboundedSender<Background>,
     listener: Option<Listener>,
     port_mapping: Option<PortMapping>,
+    /// The last mapping being removed from the router.
+    port_release: Option<JoinHandle<()>>,
+    port_checks: PortChecks,
     /// The last port status the front-ends were told, for failure reasons.
     port_status: PortStatus,
     peers: Peers,
@@ -173,6 +179,8 @@ impl Engine {
             inbox,
             listener: None,
             port_mapping: None,
+            port_release: None,
+            port_checks: PortChecks::default(),
             port_status: PortStatus::Unknown,
             peers: Peers::default(),
             pending_connects: PendingConnects::default(),
@@ -287,6 +295,7 @@ impl Engine {
             Command::BrowseUser(username) => self.browse_user(&username),
             Command::GetUserInfo(username) => self.get_user_info(&username),
             Command::RescanShares => self.rescan_shares(),
+            Command::CheckPort => self.check_port(),
             Command::AddBuddy(username) => self.add_to_list(UserList::Buddies, username),
             Command::RemoveBuddy(username) => self.remove_from_list(UserList::Buddies, &username),
             Command::BanUser(username) => self.add_to_list(UserList::Banned, username),
@@ -549,6 +558,7 @@ impl Engine {
         });
         if self.listener.is_some() {
             self.advertise_port();
+            self.port_settled();
         } else {
             self.notice(
                 NoticeLevel::Warning,

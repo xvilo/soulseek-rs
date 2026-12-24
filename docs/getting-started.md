@@ -124,16 +124,25 @@ Other peers connect to you on the listening port, TCP 2234 unless you change it 
 
 The macOS firewall, if you've turned it on in System Settings, asks whether the app may accept incoming connections the first time it listens. Allow it.
 
-Your router has to forward the port to your Mac. Seek asks the router to do that through UPnP or NAT-PMP when it starts. To turn this off, use "Port mapping (UPnP / NAT-PMP)" in the terminal app's Settings or "Open the port on my router" in the desktop app's. The deck, the strip along the bottom of both apps, shows the result:
+Your router has to forward the port to your Mac. Seek asks the router to do that through UPnP or NAT-PMP when it starts. To turn this off, use "Port mapping (UPnP / NAT-PMP)" in the terminal app's Settings or "Open the port on my router" in the desktop app's.
 
-| Terminal app | Desktop app | Meaning |
+After it logs in, Seek checks whether the port can be reached from the internet. It asks the [port checker on Soulseek's website](https://www.slsknet.org/porttest.php?port=2234), which connects back to your public address. Seek sends it only the port number. It checks again when you change the port or the port mapping. To check at any other time, for example after changing your router, select "Check the port" in the terminal app's Settings, or click "Check again" under Network in the desktop app's and the web UI's. The deck, the strip along the bottom of the apps, shows the result:
+
+| Terminal app | Desktop app and web UI | Meaning |
 |---|---|---|
-| :2234 | Port: checking | Asking the router |
-| :2234 open | Port 2234 open | Port forwarded |
-| :2234 not mapped | Port not confirmed | Port mapping off |
-| :2234 closed | Port closed: REASON | Couldn't listen, or the router didn't map the port |
+| :2234 | Port: checking | Asking the router or the port checker |
+| :2234 open | Port 2234 open | Other peers can reach you |
+| :2234 closed | Port 2234 closed | The port checker couldn't connect to you |
 
-If your router doesn't support either protocol, forward TCP port 2234 to your Mac in the router's settings. Then turn port mapping off, or the deck keeps reporting the port as closed.
+When the port checker doesn't answer, the deck shows only what the router said:
+
+| Terminal app | Desktop app and web UI | Meaning |
+|---|---|---|
+| :2234 open | Port 2234 open | The router forwarded the port |
+| :2234 not mapped | Port not confirmed | Port mapping is off |
+| :2234 closed | Port closed: REASON | Seek couldn't listen, or the router didn't map the port |
+
+If your router doesn't support either protocol, forward TCP port 2234 to your Mac in the router's settings, turn port mapping off and check the port again.
 
 Without a reachable port you can still search, and download from peers whose port is reachable. Two peers that both can't be reached never connect. A peer [connects directly and at the same time asks the server to have the other side connect back](https://nicotine-plus.org/doc/SLSKPROTOCOL.html#modern-peer-connection-message-order), and between two closed ports both attempts fail.
 

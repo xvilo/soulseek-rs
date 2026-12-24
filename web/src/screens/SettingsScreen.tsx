@@ -3,7 +3,7 @@ import type { Pairing } from "../api/socket";
 import type { BrowsePermission, Notifications, Settings } from "../api/types";
 import { browserNotifications, syncPush, turnOff, turnOn, type BrowserNotifications } from "../push";
 import { Link } from "../components/Link";
-import { formatDateTime } from "../format";
+import { formatDateTime, portReport } from "../format";
 import type { Grant } from "../oauth";
 import type { RouteOf } from "../router";
 import { useSeek, useSocket } from "../store";
@@ -83,6 +83,28 @@ function BrowserNotificationsPanel({ hidden }: { hidden: boolean }) {
   );
 }
 
+function PortCheckRow() {
+  const { state } = useSeek();
+  const socket = useSocket();
+  if (!state.port_check) return null;
+  const { tone, headline, detail } = portReport(state.port, state.port_check);
+  return (
+    <div className="port-check">
+      <div role="status">
+        <span className={`dot ${tone}`} /> {headline}
+        <p className="muted">{detail}</p>
+      </div>
+      <button
+        type="button"
+        disabled={state.port_check.type === "Checking"}
+        onClick={() => socket.send({ type: "CheckPort" })}
+      >
+        Check again
+      </button>
+    </div>
+  );
+}
+
 /** Edits everything but the appearance, which its own page saves as it
  * changes; a save keeps whatever appearance is current. */
 function Editor({ initial, current, hidden }: { initial: Settings; current: Settings; hidden: boolean }) {
@@ -132,6 +154,7 @@ function Editor({ initial, current, hidden }: { initial: Settings; current: Sett
           />
           Ask the router to forward the port (UPnP)
         </label>
+        <PortCheckRow />
       </fieldset>
 
       <fieldset>

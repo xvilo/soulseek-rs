@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use slsk_model::api::{
-    ChatLine, Command, ConnectionState, Direction, Event, PortStatus, RemoteFile, RoomMember,
-    RoomSummary, SearchResult, Transfer, TransferId, TransferState,
+    ChatLine, Command, ConnectionState, Direction, Event, PortCheck, PortStatus, RemoteFile,
+    RoomMember, RoomSummary, SearchResult, Transfer, TransferId, TransferState,
 };
 use slsk_model::client::{Client, EventReceiver};
 use slsk_model::settings::{Settings, Users};
@@ -261,6 +261,7 @@ impl DemoEngine {
         self.send(Event::Port(PortStatus::Mapped {
             external_port: 2234,
         }));
+        self.send(port_open());
         self.send(Event::SharesScanned {
             folders: 214,
             files: 3187,
@@ -397,6 +398,10 @@ impl DemoEngine {
                     files: 3201,
                 },
             ),
+            Command::CheckPort => {
+                self.send(Event::PortCheck(Some(PortCheck::Checking)));
+                self.later(Duration::from_secs(1), port_open());
+            }
             Command::UpdateSettings(settings) => {
                 self.settings = *settings;
                 self.send(Event::SettingsChanged(Box::new(self.settings.clone())));
@@ -695,6 +700,13 @@ fn room_list() -> Vec<RoomSummary> {
         private: false,
     })
     .collect()
+}
+
+fn port_open() -> Event {
+    Event::PortCheck(Some(PortCheck::Open {
+        port: 2234,
+        checked_at: SystemTime::now(),
+    }))
 }
 
 #[cfg(test)]

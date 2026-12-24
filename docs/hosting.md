@@ -270,7 +270,7 @@ docker run -d --name seek \
 
 `compose.yaml` in the repo does the same with Docker Compose or Podman; it reads the token and account from `seek.env`.
 
-Forward port 2234 on your router to the machine, as in [Getting started](getting-started.md). `seekd` doesn't ask the router itself inside a container.
+Forward port 2234 on your router to the machine, as in [Getting started](getting-started.md). `seekd` doesn't ask the router itself inside a container, but it does check the port after it logs in, and again when you click "Check again" under Network in the web UI's Settings.
 
 ## Run it on Kubernetes
 
@@ -398,7 +398,7 @@ Peers connect to you on `peer.port` (2234). Seek only tells the Soulseek server 
 - **`peer.hostPort: true`** opens the port on the node the pod runs on. Use it when the cluster's traffic leaves from the node's address. Pin the pod to one node with `nodeSelector` so the router forward stays right.
 - **`hostNetwork: true`** puts the pod on the node's network.
 
-To check, find the address your cluster's traffic leaves from (`curl ifconfig.me` from a pod) and test that address and port with an open-port checker.
+To check, open Settings in the web UI and click "Check again" under Network. `seekd` asks the port checker on Soulseek's website, which connects back to the address the pod's traffic leaves from. That request has to be allowed out: HTTPS to `www.slsknet.org`.
 
 When neither you nor a peer can reach the other, browsing them fails with "Neither of you could reach the other: check that your listening port is reachable". If `seekd` can't listen on its port at all, it tells the server it has no port, so peers don't wait on it, and the reason says why the port failed.
 

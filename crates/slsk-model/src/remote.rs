@@ -195,6 +195,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("gaps");
+        hello["data"]["state"]
+            .as_object_mut()
+            .unwrap()
+            .remove("port_check");
         let ServerMessage::Hello {
             capabilities,
             state,
@@ -205,6 +209,7 @@ mod tests {
         };
         assert!(!capabilities.store);
         assert!(state.gaps.is_empty());
+        assert_eq!(state.port_check, None);
     }
 
     #[test]

@@ -10,6 +10,7 @@ export function emptyState(): AppState {
     connection: { type: "Disconnected", data: { reason: null } },
     logged_in_elsewhere: false,
     port: { type: "Unknown" },
+    port_check: null,
     searches: [],
     transfers: {},
     room_list: [],
@@ -169,6 +170,8 @@ export function applyEvent(state: AppState, event: Event): AppState {
       return { ...state, logged_in_elsewhere: true };
     case "Port":
       return { ...state, port: event.data };
+    case "PortCheck":
+      return { ...state, port_check: event.data };
     case "SearchResults": {
       const { id, results } = event.data;
       if (!state.searches.some((tab) => tab.id === id)) return state;

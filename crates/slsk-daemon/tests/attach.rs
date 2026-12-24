@@ -72,6 +72,7 @@ async fn logged_in_daemon() -> Setup {
         reconnect_delays: vec![Duration::from_millis(20)],
         listen_ip: Ipv4Addr::LOCALHOST,
         port_mapping: PortMappingMode::Disabled,
+        port_checker: None,
         ..EngineConfig::default()
     };
     let daemon = slsk_daemon::start(&options, config).await.unwrap();

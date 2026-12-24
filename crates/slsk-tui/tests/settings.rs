@@ -8,7 +8,7 @@ use slsk_config::settings::{
     Borders, BrowsePermission, Contrast, Density, Glyphs, Settings, TerminalAlert, TerminalColors,
 };
 use slsk_config::theme::Color;
-use slsk_core::api::Command;
+use slsk_core::api::{Command, Event, PortCheck};
 
 fn on_settings() -> Harness {
     let mut harness = Harness::logged_in();
@@ -60,6 +60,26 @@ fn space_toggles_port_mapping() {
     select(&mut harness, "Port mapping");
     harness.char(' ');
     assert!(!saved(&mut harness).network.port_mapping);
+}
+
+#[test]
+fn enter_checks_the_port_again() {
+    let mut harness = on_settings();
+    select(&mut harness, "Check the port");
+    harness.sent();
+    harness.key(KeyCode::Enter);
+    assert_eq!(harness.sent(), Vec::new());
+    assert!(harness.render(120, 60).contains("can't be checked"));
+
+    harness.event(Event::PortCheck(Some(PortCheck::Closed {
+        port: 2234,
+        checked_at: std::time::UNIX_EPOCH,
+    })));
+    let screen = harness.render(120, 60);
+    assert!(screen.contains("Port 2234 is closed, checked at"));
+    assert!(screen.contains(":2234 closed"));
+    harness.key(KeyCode::Enter);
+    assert_eq!(harness.sent(), vec![Command::CheckPort]);
 }
 
 #[test]

@@ -9,8 +9,8 @@ use crate::types::{SharedFolder, UserStats, UserStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::api::{
-    ChatLine, ConnectionState, Event, Gap, NoticeLevel, PortStatus, RoomMember, RoomSummary,
-    SearchId, SearchResult, Transfer, TransferId, UserInfo,
+    ChatLine, ConnectionState, Event, Gap, NoticeLevel, PortCheck, PortStatus, RoomMember,
+    RoomSummary, SearchId, SearchResult, Transfer, TransferId, UserInfo,
 };
 
 /// Older lines are dropped so a busy room can't grow memory without bound.
@@ -79,6 +79,10 @@ pub struct AppState {
     pub connection: ConnectionState,
     pub logged_in_elsewhere: bool,
     pub port: PortStatus,
+    /// `None` until the first check, and from a `seekd` older than 1.3.2,
+    /// which can't check.
+    #[serde(default)]
+    pub port_check: Option<PortCheck>,
     pub searches: Vec<SearchTab>,
     pub transfers: BTreeMap<TransferId, Transfer>,
     pub room_list: Vec<RoomSummary>,
@@ -104,6 +108,7 @@ impl Default for AppState {
             connection: ConnectionState::Disconnected { reason: None },
             logged_in_elsewhere: false,
             port: PortStatus::Unknown,
+            port_check: None,
             searches: Vec::new(),
             transfers: BTreeMap::new(),
             room_list: Vec::new(),
@@ -299,6 +304,7 @@ impl AppState {
             }
             Event::LoggedInElsewhere => self.logged_in_elsewhere = true,
             Event::Port(port) => self.port = port.clone(),
+            Event::PortCheck(check) => self.port_check.clone_from(check),
             Event::SearchResults { id, results } => {
                 if let Some(tab) = self.searches.iter_mut().find(|tab| tab.id == *id) {
                     tab.results.extend(results.iter().cloned());

@@ -155,6 +155,7 @@ impl Engine {
             }
             Err(err) => {
                 self.stop_port_mapping();
+                self.forget_port_check();
                 let reason = format!("Could not listen on port {port}: {err}");
                 self.set_port_status(PortStatus::Failed {
                     reason: reason.clone(),

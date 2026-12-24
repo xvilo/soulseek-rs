@@ -16,6 +16,7 @@ export type { FileEntry } from "./generated/FileEntry";
 export type { Gap } from "./generated/Gap";
 export type { Notifications } from "./generated/Notifications";
 export type { NoticeLevel } from "./generated/NoticeLevel";
+export type { PortCheck } from "./generated/PortCheck";
 export type { PortStatus } from "./generated/PortStatus";
 export type { RemoteFile } from "./generated/RemoteFile";
 export type { Room } from "./generated/Room";

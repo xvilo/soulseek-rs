@@ -161,6 +161,12 @@ fn steps() -> Vec<Step> {
         event(Event::Port(PortStatus::Mapped {
             external_port: 2234,
         })),
+        event(Event::PortCheck(Some(PortCheck::Checking))),
+        event(Event::PortCheck(None)),
+        event(Event::PortCheck(Some(PortCheck::Closed {
+            port: 2234,
+            checked_at: SystemTime::UNIX_EPOCH + Duration::from_secs(1),
+        }))),
         Step::StartSearch {
             id: SearchId(1),
             query: "air".into(),

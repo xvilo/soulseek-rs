@@ -272,6 +272,7 @@ async fn start_daemon(root: &std::path::Path, database: &TestDatabase) -> Runnin
         reconnect_delays: vec![Duration::from_millis(20)],
         listen_ip: Ipv4Addr::LOCALHOST,
         port_mapping: PortMappingMode::Disabled,
+        port_checker: None,
         ..EngineConfig::default()
     };
     slsk_daemon::start(&options, config).await.unwrap()
