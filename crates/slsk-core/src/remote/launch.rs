@@ -17,6 +17,9 @@ pub enum Launch {
     Remote(RemoteTarget),
     /// `--pair <link>`: saves the server and switches to it.
     Pair(PairingLink),
+    /// A `seek://` link the OS started the app with. Anyone can make one, so
+    /// the desktop app asks before it connects.
+    Open(PairingLink),
     /// `--server <name or url>`: a saved server.
     Server(String),
     /// `--local`: this computer.
@@ -31,6 +34,12 @@ impl Launch {
         env_token: Option<String>,
     ) -> Result<Self, String> {
         let args: Vec<String> = args.into_iter().collect();
+        // Whatever follows a link from the OS came from whoever wrote it.
+        if let Some(link) = args.first().filter(|arg| arg.starts_with("seek://")) {
+            return PairingLink::parse(link)
+                .map(Self::Open)
+                .map_err(|err| err.to_string());
+        }
         let mut pair = None;
         let mut server = None;
         let mut local = false;
@@ -40,11 +49,6 @@ impl Launch {
                 Some((name, value)) => (name.to_owned(), Some(value.to_owned())),
                 None => (arg, None),
             };
-            // A link handed over by the OS, as `seek://pair?…`.
-            if name.starts_with("seek://") {
-                pair = Some(arg_text(&name, inline.as_deref()));
-                continue;
-            }
             let slot = match name.as_str() {
                 "--local" => {
                     local = true;
@@ -89,14 +93,6 @@ impl Launch {
     }
 }
 
-/// The original argument, which the `=` split cut in two.
-fn arg_text(name: &str, value: Option<&str>) -> String {
-    match value {
-        Some(value) => format!("{name}={value}"),
-        None => name.to_owned(),
-    }
-}
-
 /// A session, plus a notice for the app to show when it didn't end up
 /// where it was asked to go.
 pub struct Launched {
@@ -104,6 +100,9 @@ pub struct Launched {
     pub notice: Option<String>,
     /// The saved server the session runs against.
     pub server: Option<SavedServer>,
+    /// The saved server that didn't answer, when the session runs on this
+    /// computer instead.
+    pub unreachable: Option<SavedServer>,
 }
 
 /// Starts or attaches as `launch` says, and remembers a saved server or this
@@ -125,9 +124,10 @@ pub fn launch(
                 session,
                 notice: None,
                 server: None,
+                unreachable: None,
             });
         }
-        Launch::Pair(link) => {
+        Launch::Pair(link) | Launch::Open(link) => {
             let name = link.name.clone().unwrap_or_default();
             let server = servers
                 .add(&name, &link.url, &link.token, store)
@@ -152,6 +152,7 @@ pub fn launch(
             session,
             notice,
             server: None,
+            unreachable: None,
         });
     };
     let token = Servers::token(&server, store).ok().flatten();
@@ -169,6 +170,7 @@ pub fn launch(
                 session,
                 notice: None,
                 server: Some(server),
+                unreachable: None,
             })
         }
         // A saved server that's gone never locks the app out: it runs on
@@ -184,6 +186,7 @@ pub fn launch(
                     spawn_notice.map_or(notice.clone(), |more| format!("{notice} {more}")),
                 ),
                 server: None,
+                unreachable: Some(server),
             })
         }
     }
@@ -226,10 +229,23 @@ mod tests {
             parse(&["--remote", "ws://h/api/ws"]),
             Ok(Launch::Remote(_))
         ));
-        assert!(matches!(parse(&[link]), Ok(Launch::Pair(_))));
+        let opened = parse(&[link]);
+        assert!(
+            matches!(&opened, Ok(Launch::Open(link)) if link.token == "abc"),
+            "{opened:?}"
+        );
         assert!(parse(&["--pair", link, "--local"]).is_err());
         assert!(parse(&["--pair", "https://example.com"]).is_err());
         assert!(parse(&["--server"]).is_err());
+    }
+
+    #[test]
+    fn nothing_after_a_link_from_the_os_counts() {
+        let link = "seek://pair?url=wss%3A%2F%2Fseek.example.com%2Fapi%2Fws&token=abc";
+        let other = "seek://pair?url=wss%3A%2F%2Fevil.example%2Fapi%2Fws&token=x";
+        assert_eq!(parse(&[link, "--pair", other]), parse(&[link]));
+        assert_eq!(parse(&[link, "--remote"]), parse(&[link]));
+        assert!(parse(&["seek://nonsense", "--pair", other]).is_err());
     }
 
     #[test]
@@ -284,6 +300,7 @@ mod tests {
         let launched = launch(&paths, Launch::Last, &store, None).unwrap();
         assert!(launched.session.lock.is_some());
         assert!(launched.notice.unwrap().contains("Could not reach Gone"));
+        assert_eq!(launched.unreachable.unwrap().name, "Gone");
         assert_eq!(Servers::load(&paths).current, Some(url.clone()));
         assert!(
             launched

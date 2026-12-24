@@ -58,6 +58,7 @@ fn main() {
                 session,
                 notice: launched_notice,
                 server,
+                ..
             }) if session.paths_are_elsewhere() => {
                 remote = true;
                 notice = launched_notice;
@@ -73,6 +74,7 @@ fn main() {
                 session,
                 notice: launched_notice,
                 server,
+                ..
             }) => {
                 notice = launched_notice;
                 quit_with_daemon = session.found_locally;

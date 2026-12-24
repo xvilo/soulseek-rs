@@ -8,7 +8,9 @@ use futures_util::{SinkExt, StreamExt};
 use slsk_config::paths::Paths;
 use slsk_config::settings::{Settings, SettingsFiles};
 use slsk_core::api::{Command, ConnectionState, Event, NoticeLevel, RoomSummary};
-use slsk_core::remote::{LocalDaemon, RemoteError, SEARCH_IDS_PER_RANGE, ServerMessage};
+use slsk_core::remote::{
+    LocalDaemon, PairingLink, RemoteError, SEARCH_IDS_PER_RANGE, ServerMessage, try_server,
+};
 use slsk_core::{Client, EngineConfig, EventReceiver, PortMappingMode};
 use slsk_daemon::{Options, Running};
 use slsk_proto::server::{FromServer, ToServer};
@@ -236,6 +238,26 @@ async fn a_wrong_token_is_refused() {
         "HTTP/1.1 204 No Content"
     );
     setup.daemon.stop().await;
+}
+
+#[tokio::test]
+async fn a_server_is_tried_without_staying_attached() {
+    let setup = logged_in_daemon().await;
+    let try_with = |token: &str| {
+        let link = PairingLink {
+            url: url(&setup.daemon),
+            token: token.into(),
+            name: None,
+        };
+        tokio::task::spawn_blocking(move || try_server(&link))
+    };
+    assert!(try_with(TOKEN).await.unwrap().is_ok());
+    assert!(matches!(
+        try_with("wrong").await.unwrap(),
+        Err(RemoteError::Unauthorized)
+    ));
+    let (_client, mut events) = attach(&setup.daemon, TOKEN).await.unwrap();
+    expect_attached(&mut events).await;
 }
 
 #[tokio::test]

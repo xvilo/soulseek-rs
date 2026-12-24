@@ -63,6 +63,7 @@ fn main() -> ExitCode {
         session,
         notice: launch_notice,
         server,
+        ..
     } = match launch(&paths, choice, &KeychainStore, find_seekd().as_deref()) {
         Ok(launched) => launched,
         Err(AttachError::AlreadyRunning) => {

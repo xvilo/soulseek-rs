@@ -4,6 +4,8 @@
 #[cfg(feature = "remote")]
 mod attach;
 #[cfg(feature = "remote")]
+mod connect;
+#[cfg(feature = "remote")]
 mod launch;
 #[cfg(feature = "remote")]
 mod spawn;
@@ -16,6 +18,8 @@ use slsk_config::paths::Paths;
 
 #[cfg(feature = "remote")]
 pub use attach::{AttachError, RemoteTarget, Session, start_or_attach, start_or_attach_with};
+#[cfg(feature = "remote")]
+pub use connect::{save_server, try_server};
 #[cfg(feature = "remote")]
 pub use launch::{Launch, Launched, launch};
 pub use slsk_model::remote::*;
