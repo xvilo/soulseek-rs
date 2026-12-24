@@ -25,6 +25,7 @@ use tokio::task::JoinHandle;
 
 use super::{Background, Engine};
 use crate::api::{Direction, Event, Transfer, TransferId, TransferState};
+pub(super) use local_path::download_destination;
 use persist::StoredDownload;
 use throttle::Throttle;
 

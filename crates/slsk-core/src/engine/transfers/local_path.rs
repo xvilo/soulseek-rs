@@ -67,15 +67,16 @@ fn cut_to(text: &str, max_bytes: usize) -> &str {
 }
 
 /// `folders` are the remote folder names to recreate below the downloads
-/// folder (and the user's folder), outermost first.
-pub(super) fn download_destination(
+/// folder, outermost first. With a `username` they go in that user's folder
+/// when the settings ask for one.
+pub(in crate::engine) fn download_destination(
     downloads: &Downloads,
-    username: &str,
+    username: Option<&str>,
     folders: &[&str],
     file_name: &str,
 ) -> PathBuf {
     let mut path = downloads.folder.clone();
-    if downloads.per_user_folders {
+    if let Some(username) = username.filter(|_| downloads.per_user_folders) {
         path.push(sanitize_component(username));
     }
     for folder in folders.iter().filter(|folder| !folder.trim().is_empty()) {
@@ -141,7 +142,7 @@ mod tests {
 
     #[test]
     fn destination_uses_user_and_folder_names() {
-        let path = download_destination(&downloads(), "bob", &["Album"], "01 song.mp3");
+        let path = download_destination(&downloads(), Some("bob"), &["Album"], "01 song.mp3");
         assert_eq!(path, Path::new("/dl/bob/Album/01 song.mp3"));
     }
 
@@ -149,13 +150,13 @@ mod tests {
     fn per_user_folders_can_be_off() {
         let mut settings = downloads();
         settings.per_user_folders = false;
-        let path = download_destination(&settings, "bob", &["Album"], "a.mp3");
+        let path = download_destination(&settings, Some("bob"), &["Album"], "a.mp3");
         assert_eq!(path, Path::new("/dl/Album/a.mp3"));
     }
 
     #[test]
     fn hostile_names_stay_inside_the_downloads_folder() {
-        let path = download_destination(&downloads(), "../../x", &["..", "/etc", ":"], "..");
+        let path = download_destination(&downloads(), Some("../../x"), &["..", "/etc", ":"], "..");
         assert!(path.starts_with("/dl"), "{}", path.display());
         assert_eq!(path, Path::new("/dl/_.._x/_/_etc/_/_"));
         for part in path.components().skip(2) {
@@ -165,7 +166,7 @@ mod tests {
 
     #[test]
     fn empty_folder_names_are_skipped() {
-        let path = download_destination(&downloads(), "bob", &[""], "a.mp3");
+        let path = download_destination(&downloads(), Some("bob"), &[""], "a.mp3");
         assert_eq!(path, Path::new("/dl/bob/a.mp3"));
     }
 
@@ -182,7 +183,7 @@ mod tests {
     #[test]
     fn long_names_are_cut_to_fit_keeping_the_extension() {
         let name = format!("{}.mp3", "a".repeat(300));
-        let path = download_destination(&downloads(), "bob", &[], &name);
+        let path = download_destination(&downloads(), Some("bob"), &[], &name);
         assert_eq!(name_of(&path).len(), 255);
         assert!(name_of(&path).ends_with("aaa.mp3"));
     }
@@ -190,7 +191,7 @@ mod tests {
     #[test]
     fn long_folder_names_are_cut_to_fit() {
         let folder = "b".repeat(300);
-        let path = download_destination(&downloads(), "bob", &[&folder], "a.mp3");
+        let path = download_destination(&downloads(), Some("bob"), &[&folder], "a.mp3");
         let folder = path.parent().unwrap();
         assert_eq!(name_of(folder), "b".repeat(255));
     }
@@ -198,7 +199,7 @@ mod tests {
     #[test]
     fn cjk_names_are_cut_on_a_character_boundary() {
         let name = format!("{}.flac", "日".repeat(90));
-        let path = download_destination(&downloads(), "bob", &[], &name);
+        let path = download_destination(&downloads(), Some("bob"), &[], &name);
         let fitted = name_of(&path);
         assert!(fitted.len() <= 255, "{}", fitted.len());
         assert_eq!(fitted, format!("{}.flac", "日".repeat(83)));
@@ -217,7 +218,7 @@ mod tests {
     #[test]
     fn a_long_extension_is_cut_like_the_rest_of_the_name() {
         let name = format!("a.{}", "x".repeat(300));
-        let path = download_destination(&downloads(), "bob", &[], &name);
+        let path = download_destination(&downloads(), Some("bob"), &[], &name);
         assert_eq!(name_of(&path), format!("a.{}", "x".repeat(253)));
 
         let taken = free_name(&path, |candidate| candidate == path);
@@ -229,7 +230,7 @@ mod tests {
     #[test]
     fn numbered_names_still_fit() {
         let name = format!("{}.mp3", "日".repeat(84));
-        let target = download_destination(&downloads(), "bob", &[], &name);
+        let target = download_destination(&downloads(), Some("bob"), &[], &name);
         let numbered = free_name(&target, |path| path == target);
         let fitted = name_of(&numbered);
         assert!(fitted.len() <= 255, "{}", fitted.len());

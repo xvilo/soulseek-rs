@@ -98,6 +98,13 @@ pub enum Command {
         username: String,
         folder: String,
     },
+    /// Downloads a file into `folders` below the downloads folder, outermost
+    /// first, whatever the user's folder setting says.
+    DownloadInto {
+        username: String,
+        file: RemoteFile,
+        folders: Vec<String>,
+    },
     PauseTransfer(TransferId),
     ResumeTransfer(TransferId),
     RetryTransfer(TransferId),

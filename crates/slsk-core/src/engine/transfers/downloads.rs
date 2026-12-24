@@ -3,12 +3,14 @@
 //! connection and send their token. We answer with how much we already
 //! have, and they send the rest.
 
+use std::path::PathBuf;
+
 use slsk_proto::peer::{PeerMessage, TransferReply};
 use slsk_proto::types::UserStatus;
 use tokio::net::TcpStream;
 
 use super::file_stream::{self, Done, Failure, Receive, Reporter, Timing};
-use super::local_path::{download_destination, incomplete_path};
+use super::local_path::incomplete_path;
 use super::{Entry, Task, TransferNews, TransferTimer, send_news};
 use crate::api::{Direction, RemoteFile, Transfer, TransferId, TransferState};
 use crate::engine::files::FileConnection;
@@ -16,13 +18,11 @@ use crate::engine::peer_connection::ConnectionId;
 use crate::engine::{Engine, Timer};
 
 impl Engine {
-    /// `folders` are the remote folder names to recreate under the
-    /// downloads folder, outermost first.
     pub(in crate::engine) fn download(
         &mut self,
         username: String,
         file: RemoteFile,
-        folders: &[&str],
+        destination: PathBuf,
     ) {
         let transfers = &self.transfers;
         if transfers
@@ -36,7 +36,7 @@ impl Engine {
         let transfer = Transfer {
             id,
             direction: Direction::Download,
-            local_path: download_destination(downloads, &username, folders, file.file_name()),
+            local_path: destination,
             username,
             bytes_done: 0,
             state: TransferState::Queued { place: None },

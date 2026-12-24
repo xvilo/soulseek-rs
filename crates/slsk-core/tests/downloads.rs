@@ -145,6 +145,24 @@ async fn a_download_lands_in_the_users_folder() {
     assert!(leftovers.is_empty(), "{leftovers:?}");
 }
 
+#[tokio::test]
+async fn a_download_into_a_folder_skips_the_users_folder() {
+    let (_server, mut client) = support::logged_in(|_| {}).await;
+    client.send(Command::DownloadInto {
+        username: "bob".into(),
+        file: remote_file(SONG, 10),
+        folders: vec!["lidarr".into(), "Album 1".into(), "../CD1".into()],
+    });
+    let queued = transfer_update(&mut client, |t| t.file.path == SONG).await;
+    let expected = client
+        .downloads_folder()
+        .join("lidarr")
+        .join("Album 1")
+        .join("_CD1")
+        .join("song.mp3");
+    assert_eq!(queued.local_path, expected);
+}
+
 async fn wait_for_state(client: &mut TestClient, id: TransferId, state: TransferState) -> Transfer {
     transfer_update(client, |t| t.id == id && t.state == state).await
 }

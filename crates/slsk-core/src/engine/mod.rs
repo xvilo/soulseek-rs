@@ -51,7 +51,7 @@ use search::Searches;
 use server::{LinkEvent, LinkId, ServerLink};
 use session::{Credentials, Phase, Session, login_failure_text};
 use shares::Shares;
-use transfers::Transfers;
+use transfers::{Transfers, download_destination};
 use upload_status::UploadStatus;
 use users::UserList;
 
@@ -303,10 +303,30 @@ impl Engine {
                     .next()
                     .unwrap_or_default()
                     .to_owned();
-                self.download(username, file, &[&folder]);
+                let destination = download_destination(
+                    &self.settings.downloads,
+                    Some(&username),
+                    &[&folder],
+                    file.file_name(),
+                );
+                self.download(username, file, destination);
             }
             Command::DownloadFolder { username, folder } => {
                 self.download_folder(&username, folder);
+            }
+            Command::DownloadInto {
+                username,
+                file,
+                folders,
+            } => {
+                let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
+                let destination = download_destination(
+                    &self.settings.downloads,
+                    None,
+                    &folders,
+                    file.file_name(),
+                );
+                self.download(username, file, destination);
             }
             Command::PauseTransfer(id) => self.pause_transfer(id),
             Command::ResumeTransfer(id) | Command::RetryTransfer(id) => self.resume_transfer(id),

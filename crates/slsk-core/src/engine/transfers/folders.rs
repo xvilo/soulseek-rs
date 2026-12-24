@@ -5,7 +5,7 @@
 use slsk_proto::peer::PeerMessage;
 use slsk_proto::types::SharedFolder;
 
-use super::{FolderRequest, TransferTimer};
+use super::{FolderRequest, TransferTimer, download_destination};
 use crate::api::{NoticeLevel, RemoteFile};
 use crate::engine::{Engine, Timer};
 
@@ -53,7 +53,13 @@ impl Engine {
             .expect("checked above");
         for (file, subfolders) in files_to_download(&request.folder, folders) {
             let subfolders: Vec<&str> = subfolders.iter().map(String::as_str).collect();
-            self.download(username.to_owned(), file, &subfolders);
+            let destination = download_destination(
+                &self.settings.downloads,
+                Some(username),
+                &subfolders,
+                file.file_name(),
+            );
+            self.download(username.to_owned(), file, destination);
         }
     }
 

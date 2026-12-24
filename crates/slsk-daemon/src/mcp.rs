@@ -6,7 +6,6 @@
 //! on every request.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
 use axum::Router;
@@ -32,12 +31,13 @@ use slsk_core::api::{
     ChatLine, Command, ConnectionState, Direction, Event, Gap, GapReason, RemoteFile, SearchId,
     SearchResult, TransferId, TransferState,
 };
-use slsk_core::remote::{ChatTarget, SEARCH_IDS_PER_RANGE};
+use slsk_core::remote::ChatTarget;
 use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
 
 use crate::hub::Hub;
 use crate::oauth::{Authorized, OAuth, Scope, bearer_challenge};
+use crate::search::{self, Start};
 use crate::store::MAX_HISTORY_PAGE;
 
 const SEARCH_WAIT_DEFAULT: u64 = 8;
@@ -604,27 +604,6 @@ fn gaps_within(gaps: &[Gap], older: Option<SystemTime>, newer: Option<SystemTime
         .collect()
 }
 
-/// A search and its id range, cancelled and given back when the tool call
-/// ends in any way, including the agent dropping the request.
-struct Searching<'a> {
-    hub: &'a Hub,
-    range: u32,
-    search: SearchId,
-}
-
-impl Drop for Searching<'_> {
-    fn drop(&mut self) {
-        // Cancelled before the range is given back, so late results can't
-        // reach whoever takes the range next.
-        self.hub.send(Command::CancelSearch(self.search));
-        self.hub.release_range(self.range);
-    }
-}
-
-/// Spreads the ids handed out within a range, so a range reused right after
-/// a search is cancelled doesn't start a search with the same id.
-static NEXT_SEARCH: AtomicU32 = AtomicU32::new(0);
-
 impl SeekMcp {
     /// Runs a tool. Waits end early once `stop` is cancelled: the agent
     /// cancelled the request or seekd is stopping.
@@ -779,45 +758,16 @@ impl SeekMcp {
             .limit
             .unwrap_or(SEARCH_LIMIT_DEFAULT)
             .clamp(1, SEARCH_LIMIT_MAX);
-        let range = self
-            .hub
-            .take_range()
-            .ok_or("too many front-ends are attached to seekd")?;
-        let offset = NEXT_SEARCH.fetch_add(1, Ordering::Relaxed) % SEARCH_IDS_PER_RANGE;
-        let id = SearchId(range * SEARCH_IDS_PER_RANGE + offset);
-        let searching = Searching {
-            hub: &self.hub,
-            range,
-            search: id,
-        };
-        let mut events = self.hub.events();
-        self.hub.send(Command::Search {
-            id,
-            query: query.clone(),
-        });
-        let mut results = Vec::new();
-        let deadline = tokio::time::Instant::now() + wait;
-        loop {
-            tokio::select! {
-                () = tokio::time::sleep_until(deadline) => break,
-                () = stop.cancelled() => break,
-                event = events.recv() => match event {
-                    Ok(event) => {
-                        if let Event::SearchResults { id: got, results: found } = &*event
-                            && *got == id
-                        {
-                            results.extend(found.iter().cloned());
-                            if results.len() >= SEARCH_COLLECT_MAX {
-                                break;
-                            }
-                        }
-                    }
-                    Err(RecvError::Lagged(_)) => {}
-                    Err(RecvError::Closed) => break,
-                },
-            }
-        }
-        drop(searching);
+        let mut results = search::collect(
+            &self.hub,
+            query.clone(),
+            Start::Now,
+            wait,
+            SEARCH_COLLECT_MAX,
+            stop.cancelled(),
+        )
+        .await
+        .map_err(|_| "too many front-ends are attached to seekd")?;
         let total = results.len();
         let users = results
             .iter()

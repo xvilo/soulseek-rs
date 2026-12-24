@@ -315,7 +315,7 @@ impl DemoEngine {
                     delay += Duration::from_millis(400);
                 }
             }
-            Command::Download { username, file } => {
+            Command::Download { username, file } | Command::DownloadInto { username, file, .. } => {
                 self.add_transfer(&username, file, Direction::Download);
             }
             Command::DownloadFolder { username, folder } => {

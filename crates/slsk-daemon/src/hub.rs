@@ -6,15 +6,17 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
-use slsk_core::api::{Command, ConnectionState, Event};
+use slsk_core::api::{Command, ConnectionState, Event, SearchId};
 use slsk_core::remote::MAX_RANGES;
 use slsk_core::state::AppState;
 use slsk_core::{Client, EventReceiver};
 use slsk_model::alert::{Alert, alert_for};
 use tokio::sync::{broadcast, watch};
+use tokio::time::Instant;
 
+use crate::search::Pace;
 use crate::store::{Account, Recorder, Restored, Store, Write};
 
 /// Events one slow front-end may fall behind by before it is sent the whole
@@ -32,6 +34,7 @@ pub struct Hub {
     ready: watch::Sender<bool>,
     closing: watch::Sender<bool>,
     store: Option<Store>,
+    pace: Mutex<Pace>,
 }
 
 struct Inner {
@@ -95,6 +98,7 @@ impl Hub {
             ready: watch::Sender::new(false),
             closing: watch::Sender::new(false),
             store,
+            pace: Mutex::default(),
         })
     }
 
@@ -252,7 +256,25 @@ impl Hub {
     }
 
     pub fn send(&self, command: Command) {
+        if matches!(command, Command::Search { .. }) {
+            self.pace().count(Instant::now());
+        }
         self.client.send(command);
+    }
+
+    /// Starts a search unless there were too many lately, whoever asked for
+    /// them; then it says how long until there's room.
+    pub fn try_search(&self, id: SearchId, query: &str) -> Result<(), Duration> {
+        self.pace().take(Instant::now())?;
+        self.client.send(Command::Search {
+            id,
+            query: query.to_owned(),
+        });
+        Ok(())
+    }
+
+    fn pace(&self) -> MutexGuard<'_, Pace> {
+        self.pace.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Folds one engine event into the shared state and passes it on. The
@@ -311,7 +333,7 @@ impl Hub {
 
 #[cfg(test)]
 mod tests {
-    use slsk_core::api::{ConnectionState, NoticeLevel, SearchId, UserInfo};
+    use slsk_core::api::{ConnectionState, NoticeLevel, UserInfo};
 
     use super::*;
 

@@ -1,6 +1,6 @@
 # Use Seek from Lidarr: design
 
-Status: draft, waiting for approval.
+Status: approved.
 
 ## Intent
 
@@ -53,9 +53,10 @@ Torznab with qBittorrent also works on a stock Lidarr, but means faking torrents
 - `t=music` without artist and album is Lidarr's connection test and RSS sync. It gets one fixed placeholder item that matches no artist, because the test fails on an empty answer. Grabbing it fails.
 - An artist-only search returns nothing.
 - Files are grouped by user and folder; `CD1`, `Disc 2` and the like count with the folder above them.
+- Numbered discs have to be complete from the first on: `CD1` alone is half an album. Lidarr sends the year only when an album is named after its artist; then a folder from another year is refused.
 - A folder is returned only when it's clearly the album. Its own name, without the artist, year, format, disc number and edition words such as "Deluxe" or "Remastered", has to equal the album title, so *Greatest Hits II* isn't offered for *Greatest Hits*. The words of the artist's name have to be in the path as well. That also means every track matched the search, so the list of files is complete.
 - It needs at least half as many tracks as the most common count among the folders found.
-- Folders of users with a free upload slot are returned. Only if there are none, the ones with a queue are, shortest first. Lidarr can't see queues, so it can't choose on them.
+- Folders of users with a free upload slot are returned. Only if there are none, the ones with a queue are, at most the 10 shortest. Lidarr can't see queues, so it can't choose on them.
 - The title is `ARTIST - ALBUM (YEAR) [QUALITY]`, with the names Lidarr asked for, the year when the folder's path has one, and quality from the files: `FLAC`, `FLAC 24bit`, `MP3 320`, `MP3 VBR V0` and so on, spelled the way Lidarr reads them. A folder of mixed quality gets the lowest.
 - The publish date is made from the user and folder, always the same and long ago. Lidarr blocklists by title and exact date, so a date of "now" would let it grab the same failed folder again.
 - At most 30 searches start in 220 seconds, counted over everyone who uses this `seekd`, since the server sees one account and is reported to block those that go much faster. Only Lidarr's searches wait: up to 60 seconds for room, then 429. Lidarr switches an indexer off for a while after a 429 and skips the albums it was searching for, so that's the last resort. A bulk search runs one album at a time and stays below the limit by itself.
@@ -76,13 +77,13 @@ A job's state follows from its transfers, the ones that write into its folder, a
 | Any waiting or running | Queued or downloading, with size left and time left |
 | All files done | Completed, with the folder's path |
 | A file failed for good, was removed in Seek before it finished, or is already being downloaded by hand | Failed, with the reason |
-| Nothing received for 2 hours | Failed; what's left is cancelled |
+| Nothing received for 2 hours while logged in to Soulseek | Failed; what's left is cancelled |
 
 Covers and log files aren't downloaded; Lidarr gets artwork elsewhere.
 
 When Lidarr itself refuses to import an album, it stays in Lidarr's queue for the user to settle, as with any download client. Offering only clear matches keeps that rare.
 
-- `mode=queue`, `history`, `version`, `get_config`, `fullstatus`, `addfile` and `retry` answer what Lidarr reads from them. The version is a real SABnzbd one that Lidarr accepts. `get_config` names one category, `music`, and the downloads folder.
+- `mode=queue`, `history`, `version`, `get_config`, `fullstatus` and `addfile` answer what Lidarr reads from them. The version is a real SABnzbd one that Lidarr accepts. `get_config` names one category, `music`, and the downloads folder.
 - Removing a job drops its transfers from Seek's list. With `del_files`, `seekd` also deletes the files the job wrote. Either way it removes the job's folder when it's empty.
 - Downloads started from Lidarr show in Seek's apps like any other.
 

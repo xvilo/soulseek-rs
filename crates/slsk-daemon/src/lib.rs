@@ -11,6 +11,7 @@ pub mod oauth;
 pub mod options;
 pub mod pairing;
 pub mod push;
+mod search;
 pub mod store;
 
 use std::future::Future;
