@@ -237,11 +237,11 @@ Leave Usenet Retention under Settings, Indexers at 0. Soulseek files have no pub
 What to expect:
 
 - Lidarr finds albums when it searches for them. Soulseek has no list of new files, so its RSS sync finds nothing here.
-- A folder is offered only when its name is the album's title, give or take the artist, the year, the format and words such as "Deluxe". Albums in folders with other names aren't found; download those in Seek.
+- A folder is offered only when its name is the album's title, give or take the artist, the year, the format and words such as "Deluxe". A folder of bonus tracks or a range of years isn't the album. Compilations by Various Artists need "VA", "Various" or "Soundtrack" somewhere in the path. Albums in folders with other names aren't found; download those in Seek.
 - Users with a free upload slot are offered, and only when there are none, the ten with the shortest queues.
 - A search takes 15 seconds. `seekd` starts at most 30 in 220 seconds, everyone's together; above that Lidarr waits, and after a minute it skips the indexer for a while.
 - Each album goes to its own folder in `lidarr` in the downloads folder, without covers and logs. Lidarr deletes that folder once it has imported the album.
-- A download fails when a file fails, when you remove one in Seek, or when nothing arrives for 2 hours. Lidarr then blocks that release and tries another.
+- A download fails when a file fails, when you remove one in Seek, when you were already downloading one yourself, or when nothing arrives for 2 hours. The 2 hours stop counting while a file is paused or Seek is logged out. Lidarr then blocks that release and tries another.
 
 ## Run the image with Docker
 

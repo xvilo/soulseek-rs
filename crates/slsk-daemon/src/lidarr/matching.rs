@@ -23,19 +23,18 @@ const VARIOUS_ARTISTS: &str = "various artists";
 
 /// 2010-01-01. Lidarr prefers newer releases, but anything this old counts
 /// as equally old.
-const FIRST_PUBLISHED: Duration = Duration::from_secs(1_262_304_000);
+pub const FIRST_PUBLISHED: Duration = Duration::from_hours(14_610 * 24);
 const PUBLISHED_WITHIN_SECS: u64 = 365 * 24 * 3600;
 
 /// Words that say which edition or format a folder holds, not which album.
+/// "Bonus" and "remasters" aren't among them: a folder of only bonus tracks
+/// or a compilation of remasters is something else.
 const EDITION_WORDS: &[&str] = &[
-    "24bit",
-    "16bit",
     "aac",
     "alac",
     "anniversary",
     "ape",
     "bit",
-    "bonus",
     "cbr",
     "cd",
     "cdrip",
@@ -64,12 +63,9 @@ const EDITION_WORDS: &[&str] = &[
     "reissue",
     "remaster",
     "remastered",
-    "remasters",
     "res",
     "rip",
     "special",
-    "track",
-    "tracks",
     "uk",
     "usa",
     "v0",
@@ -81,11 +77,24 @@ const EDITION_WORDS: &[&str] = &[
     "wav",
     "web",
 ];
-const FORMAT_NUMBERS: &[&str] = &[
-    "16", "24", "32", "44", "48", "88", "96", "128", "160", "176", "192", "224", "256", "320",
-];
 const NUMBER_SUFFIXES: &[&str] = &[
     "bit", "khz", "kbps", "k", "cd", "lp", "st", "nd", "rd", "th",
+];
+const BITRATES: &[&str] = &["128", "160", "192", "224", "256", "320"];
+const BIT_DEPTHS: &[&str] = &["16", "24", "32"];
+const SAMPLE_RATES: &[&str] = &["44", "48", "88", "96", "176", "192"];
+const CODECS: &[&str] = &["aac", "cbr", "flac", "mp3", "ogg", "opus", "vbr"];
+const UNITS: &[&str] = &["bit", "kbps", "khz"];
+
+/// What a compilation's path says, since it has no artist to go by.
+const COMPILATION_WORDS: &[&str] = &[
+    "compilation",
+    "compilations",
+    "ost",
+    "soundtrack",
+    "soundtracks",
+    "va",
+    "various",
 ];
 
 /// The album Lidarr asks for.
@@ -186,6 +195,17 @@ pub fn releases(wanted: &Wanted, results: Vec<SearchResult>) -> Vec<Release> {
         .collect()
 }
 
+/// The engine stops passing results on at `limit`, wherever that is in a
+/// user's answer, so that user's folders may lack tracks.
+pub fn drop_cut_short(mut results: Vec<SearchResult>, limit: usize) -> Vec<SearchResult> {
+    if results.len() >= limit
+        && let Some(last) = results.last().map(|result| result.username.clone())
+    {
+        results.retain(|result| result.username != last);
+    }
+    results
+}
+
 fn release(wanted: &Wanted, folder: Folder, year: Option<u16>) -> Option<Release> {
     let quality = quality::lowest(folder.files.iter().map(|file| &file.file))?;
     let year = year.map_or_else(String::new, |year| format!(" ({year})"));
@@ -262,9 +282,9 @@ fn album_folder(folder: &str) -> (String, Option<u32>) {
     {
         return (parent.to_owned(), Some(disc));
     }
-    if let Some((album, disc)) = trailing_disc(name) {
+    if let Some((album, disc)) = labelled_disc(name) {
         let path = if parent.is_empty() {
-            album.to_owned()
+            album
         } else {
             format!("{parent}\\{album}")
         };
@@ -289,20 +309,28 @@ fn leading_disc(name: &str) -> Option<u32> {
     })
 }
 
-/// `Album CD1`, `Album (Disc 2)`, with what comes before it.
-fn trailing_disc(name: &str) -> Option<(&str, u32)> {
-    let open = name.trim_end_matches([' ', ')', ']', '}']);
-    let before_digits = open.trim_end_matches(|c: char| c.is_ascii_digit());
-    let disc = disc_number(&open[before_digits.len()..])?;
-    let label = before_digits.trim_end_matches([' ', '.', '_', '-', '#']);
-    let lowercase = label.to_ascii_lowercase();
-    let word = DISC_WORDS.iter().find(|word| lowercase.ends_with(**word))?;
-    let before = &label[..label.len() - word.len()];
-    if before.ends_with(char::is_alphanumeric) {
-        return None;
-    }
-    let album = before.trim_end_matches([' ', '-', '_', '(', '[', '{', ',', '.']);
-    (!album.is_empty()).then_some((album, disc))
+/// `Album CD1`, `Album (Disc 2) [FLAC]`, with the name without the disc.
+fn labelled_disc(name: &str) -> Option<(String, u32)> {
+    let lowercase = name.to_ascii_lowercase();
+    DISC_WORDS
+        .iter()
+        .flat_map(|word| lowercase.match_indices(word))
+        .find_map(|(at, word)| {
+            let before = &name[..at];
+            if before.ends_with(char::is_alphanumeric) {
+                return None;
+            }
+            let rest = name[at + word.len()..].trim_start_matches([' ', '.', '_', '-', '#']);
+            let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+            if after.starts_with(char::is_alphanumeric) {
+                return None;
+            }
+            let disc = disc_number(&rest[..rest.len() - after.len()])?;
+            let before = before.trim_end_matches([' ', '-', '_', '(', '[', '{', ',', '.']);
+            let after = after.trim_start_matches([' ', '-', '_', ')', ']', '}', ',', '.']);
+            let album = format!("{before} {after}").trim().to_owned();
+            (!before.is_empty()).then_some((album, disc))
+        })
 }
 
 fn disc_number(digits: &str) -> Option<u32> {
@@ -346,54 +374,110 @@ fn usual_track_count(counts: impl Iterator<Item = usize>) -> usize {
 fn matches(wanted: &Wanted, folder: &Folder) -> Option<Option<u16>> {
     let various = wanted.by_various_artists();
     let artist = words(&wanted.artist);
-    let by_artist = |file: &ReleaseFile| {
-        let path: HashSet<String> = words(&file.file.path).into_iter().collect();
-        artist.iter().all(|word| path.contains(word))
-    };
-    if !various && (artist.is_empty() || !folder.files.iter().all(by_artist)) {
-        return None;
-    }
     let album = words(&wanted.album);
-    let name = words(folder.path.rsplit('\\').next().unwrap_or_default());
-    if album.is_empty() || name.len() < album.len() {
+    if artist.is_empty() || album.is_empty() {
         return None;
     }
-    (0..=name.len() - album.len())
+    let by_artist = |file: &ReleaseFile| {
+        let path: HashSet<String> = every_word(&file.file.path).into_iter().collect();
+        if various {
+            COMPILATION_WORDS.iter().any(|word| path.contains(*word))
+        } else {
+            artist.iter().all(|word| path.contains(word))
+        }
+    };
+    if !folder.files.iter().all(by_artist) {
+        return None;
+    }
+    let (parents, name) = folder.path.rsplit_once('\\').unwrap_or(("", &folder.path));
+    if has_year_range(name) && !has_year_range(&wanted.album) {
+        return None;
+    }
+    let name = words(name);
+    let last_parent = words(parents.rsplit('\\').next().unwrap_or_default());
+    (0..=name.len().checked_sub(album.len())?)
         .filter(|&at| name[at..at + album.len()] == album[..])
         .find_map(|at| {
             let before = &name[..at];
             let after = &name[at + album.len()..];
+            let is_the_artist = |word: &String| artist.contains(word) || (various && word == "va");
             let says_nothing_else = [before, after].iter().all(|rest| {
-                (0..rest.len()).all(|at| {
-                    artist.contains(&rest[at])
-                        || (various && rest[at] == "va")
-                        || describes_the_edition(rest, at)
-                })
+                (0..rest.len())
+                    .all(|at| is_the_artist(&rest[at]) || describes_the_edition(rest, at))
             });
             if !says_nothing_else {
                 return None;
             }
-            let years: Vec<u16> = before.iter().chain(after).filter_map(|w| year(w)).collect();
+            let rest = || before.iter().chain(after);
+            let years: Vec<u16> = rest()
+                .filter(|word| !is_the_artist(word))
+                .filter_map(|word| year(word))
+                .collect();
             let another_year = wanted.year.is_some_and(|wanted| {
                 !years.is_empty() && years.iter().all(|year| year.abs_diff(wanted) > 1)
             });
-            (!another_year).then(|| years.first().copied())
+            // `Music\Weezer` is where someone keeps everything by Weezer.
+            let may_be_all_their_music = album == artist
+                && years.is_empty()
+                && !rest().any(is_the_artist)
+                && !artist.iter().all(|word| last_parent.contains(word));
+            (!another_year && !may_be_all_their_music).then(|| years.first().copied())
         })
 }
 
+/// Whether the word at `at` only says which edition or format it is. A
+/// number counts only when what's next to it shows it isn't a volume, as in
+/// `Chicago 16`.
 fn describes_the_edition(words: &[String], at: usize) -> bool {
     let word = words[at].as_str();
-    if year(word).is_some() || EDITION_WORDS.contains(&word) || FORMAT_NUMBERS.contains(&word) {
+    let is_one_of = |at: Option<usize>, list: &[&str]| {
+        at.and_then(|at| words.get(at))
+            .is_some_and(|word| list.contains(&word.as_str()))
+    };
+    let previous = at.checked_sub(1);
+    let next = Some(at + 1);
+    if year(word).is_some() || EDITION_WORDS.contains(&word) || BITRATES.contains(&word) {
         return true;
     }
+    if BIT_DEPTHS.contains(&word) || SAMPLE_RATES.contains(&word) {
+        return is_one_of(next, UNITS)
+            || is_one_of(previous, CODECS)
+            || (BIT_DEPTHS.contains(&word) && is_one_of(next, SAMPLE_RATES))
+            || (SAMPLE_RATES.contains(&word)
+                && (is_one_of(previous, BIT_DEPTHS)
+                    || is_one_of(next, &["1", "2", "4", "1khz", "2khz", "4khz"])));
+    }
     // The end of a sample rate such as 44.1 kHz.
-    if matches!(word, "1" | "2" | "4") && at > 0 {
-        return matches!(words[at - 1].as_str(), "44" | "88" | "176");
+    if matches!(word, "1" | "2" | "4") {
+        return is_one_of(previous, &["44", "88", "176"]);
     }
     NUMBER_SUFFIXES.iter().any(|suffix| {
         word.strip_suffix(suffix).is_some_and(|number| {
             !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
         })
+    })
+}
+
+/// `1967-1970`: a compilation of those years. `(1997) [2016 Remaster]` isn't
+/// one.
+fn has_year_range(name: &str) -> bool {
+    let mut numbers = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .filter(|word| year(word).is_some())
+        .map(|word| {
+            let start = word.as_ptr() as usize - name.as_ptr() as usize;
+            (start, start + word.len())
+        });
+    let Some((_, mut end)) = numbers.next() else {
+        return false;
+    };
+    numbers.any(|(start, next_end)| {
+        let between = &name[end..start];
+        end = next_end;
+        between
+            .chars()
+            .all(|c| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '~' | '_'))
     })
 }
 
@@ -412,22 +496,24 @@ fn is_filler(word: &str) -> bool {
 /// Lowercase words without accents, apostrophes and filler, so names compare
 /// equal however they're written.
 fn words(text: &str) -> Vec<String> {
+    let all = every_word(text);
+    if all.iter().all(|word| is_filler(word)) {
+        return all;
+    }
+    all.into_iter().filter(|word| !is_filler(word)).collect()
+}
+
+fn every_word(text: &str) -> Vec<String> {
     let plain: String = text
         .nfkd()
         .filter(|c| !is_combining_mark(*c) && !matches!(c, '\'' | '’' | '‘' | '`' | '´'))
         .flat_map(char::to_lowercase)
         .collect();
-    let all: Vec<&str> = plain
+    plain
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
-        .collect();
-    let telling: Vec<&str> = all
-        .iter()
-        .copied()
-        .filter(|word| !is_filler(word))
-        .collect();
-    let kept = if telling.is_empty() { all } else { telling };
-    kept.into_iter().map(str::to_owned).collect()
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]
@@ -485,6 +571,8 @@ mod tests {
             "Music\\Radiohead\\OK.Computer.1997.24bit-44.1kHz",
             "Music\\Radiohead\\(1997) Ok Computer [2016 Remaster] [24-96]",
             "Music\\Radiohead\\[1997] OK Computer 20th Anniversary Edition",
+            "Music\\Radiohead\\OK Computer (1997) [2016 Remaster] [320]",
+            "Music\\Radiohead\\OK Computer [FLAC 16-44.1]",
         ] {
             assert_eq!(found(&okc, &[folder]).len(), 1, "{folder}");
         }
@@ -510,6 +598,29 @@ mod tests {
             ),
             ("Taylor Swift", "1989", "Taylor Swift\\Red"),
             ("Peter Gabriel", "Peter Gabriel", "Peter Gabriel - Us"),
+            ("The Beatles", "The Beatles", "The Beatles - 1967-1970"),
+            ("Led Zeppelin", "Led Zeppelin", "Led Zeppelin - Remasters"),
+            ("Chicago", "Chicago", "Chicago\\Chicago 16"),
+            ("Chicago", "Chicago", "Chicago\\Chicago 16 [FLAC]"),
+            (
+                "Radiohead",
+                "OK Computer",
+                "Radiohead\\OK Computer (Bonus CD)",
+            ),
+            (
+                "Radiohead",
+                "OK Computer",
+                "Radiohead\\OK Computer - Bonus Tracks",
+            ),
+            (
+                "Black Sabbath",
+                "Greatest Hits",
+                "Black Sabbath\\Greatest Hits 1970-1978",
+            ),
+            ("Weezer", "Weezer", "Music\\Weezer"),
+            ("Weezer", "Weezer", "Music\\Weezer [FLAC]"),
+            ("Various Artists", "Greatest Hits", "Queen\\Greatest Hits"),
+            ("Various Artists", "Now 42", "VA\\Now 42 44"),
         ] {
             let releases = found(&wanted(artist, album), &[folder]);
             assert!(releases.is_empty(), "{folder}: {releases:?}");
@@ -526,6 +637,12 @@ mod tests {
                 "Simon and Garfunkel\\Bookends",
             ),
             ("The Beatles", "Abbey Road", "Beatles\\Abbey Road"),
+            ("The The", "Soul Mining", "The The - Soul Mining"),
+            (
+                "The Beatles",
+                "1967-1970",
+                "The Beatles\\1967 - 1970 (1973)",
+            ),
             ("Guns N’ Roses", "Don't Cry", "Guns N' Roses\\Dont Cry"),
         ] {
             assert_eq!(
@@ -542,7 +659,19 @@ mod tests {
         blue.year = Some(1994);
         assert_eq!(found(&blue, &["Weezer\\Weezer (1994)"]).len(), 1);
         assert_eq!(found(&blue, &["Weezer\\Weezer"]).len(), 1);
-        assert!(found(&blue, &["Weezer\\Weezer (2001)"]).is_empty());
+        assert_eq!(found(&blue, &["Weezer\\Weezer (2001)"]), []);
+
+        let mut the_1975 = wanted("The 1975", "The 1975");
+        the_1975.year = Some(2013);
+        for (folder, title) in [
+            ("The 1975 - The 1975 [FLAC]", "The 1975 - The 1975 [FLAC]"),
+            (
+                "The 1975 - The 1975 (2013)",
+                "The 1975 - The 1975 (2013) [FLAC]",
+            ),
+        ] {
+            assert_eq!(found(&the_1975, &[folder])[0].title, title);
+        }
     }
 
     #[test]
@@ -560,6 +689,14 @@ mod tests {
                 "Pink Floyd\\The Wall [1979] Disc 02",
             ],
             ["Pink Floyd\\The Wall", "Pink Floyd\\The Wall\\CD2"],
+            [
+                "Pink Floyd\\The Wall (CD1) [FLAC]",
+                "Pink Floyd\\The Wall (CD2) [FLAC]",
+            ],
+            [
+                "Pink Floyd\\The Wall Disc 1 (1979)",
+                "Pink Floyd\\The Wall Disc 2 (1979)",
+            ],
         ] {
             let releases = found(&wall, &discs);
             assert_eq!(releases.len(), 1, "{discs:?}");
@@ -622,6 +759,16 @@ mod tests {
         assert_ne!(other.id, first.id);
         assert_ne!(other.published, first.published);
         assert_eq!(stable_hash(&["a"]), 0x089b_e207_b544_f1e4);
+    }
+
+    #[test]
+    fn a_user_whose_results_were_cut_short_is_left_out() {
+        let mut results = album("bob", "Air\\Moon Safari", 10);
+        results.extend(album("erin", "Air\\Moon Safari", 6));
+        let kept = drop_cut_short(results.clone(), 16);
+        assert!(kept.iter().all(|result| result.username == "bob"));
+        assert_eq!(kept.len(), 10);
+        assert_eq!(drop_cut_short(results.clone(), 17), results);
     }
 
     #[test]

@@ -54,7 +54,7 @@ Torznab with qBittorrent also works on a stock Lidarr, but means faking torrents
 - An artist-only search returns nothing.
 - Files are grouped by user and folder; `CD1`, `Disc 2` and the like count with the folder above them.
 - Numbered discs have to be complete from the first on: `CD1` alone is half an album. Lidarr sends the year only when an album is named after its artist; then a folder from another year is refused.
-- A folder is returned only when it's clearly the album. Its own name, without the artist, year, format, disc number and edition words such as "Deluxe" or "Remastered", has to equal the album title, so *Greatest Hits II* isn't offered for *Greatest Hits*. The words of the artist's name have to be in the path as well. That also means every track matched the search, so the list of files is complete.
+- A folder is returned only when it's clearly the album. Its own name, without the artist, year, format, disc number and edition words such as "Deluxe" or "Remastered", has to equal the album title, so *Greatest Hits II* isn't offered for *Greatest Hits*. The words of the artist's name have to be in the path as well, or for Various Artists a word such as "VA" or "Soundtrack". An album named after its artist needs more than a folder with the artist's name, which often holds all their music. That also means every track matched the search, so the list of files is complete.
 - It needs at least half as many tracks as the most common count among the folders found.
 - Folders of users with a free upload slot are returned. Only if there are none, the ones with a queue are, at most the 10 shortest. Lidarr can't see queues, so it can't choose on them.
 - The title is `ARTIST - ALBUM (YEAR) [QUALITY]`, with the names Lidarr asked for, the year when the folder's path has one, and quality from the files: `FLAC`, `FLAC 24bit`, `MP3 320`, `MP3 VBR V0` and so on, spelled the way Lidarr reads them. A folder of mixed quality gets the lowest.
@@ -77,7 +77,7 @@ A job's state follows from its transfers, the ones that write into its folder, a
 | Any waiting or running | Queued or downloading, with size left and time left |
 | All files done | Completed, with the folder's path |
 | A file failed for good, was removed in Seek before it finished, or is already being downloaded by hand | Failed, with the reason |
-| Nothing received for 2 hours while logged in to Soulseek | Failed; what's left is cancelled |
+| Nothing received for 2 hours, not counting time logged out of Soulseek or with a file paused | Failed; what's left is cancelled |
 
 Covers and log files aren't downloaded; Lidarr gets artwork elsewhere.
 

@@ -1,4 +1,4 @@
-//! The download client: the part of SABnzbd's API Lidarr uses.
+//! The download client: the part of `SABnzbd`'s API Lidarr uses.
 
 use std::collections::HashMap;
 
@@ -16,7 +16,7 @@ pub const PATH: &str = "/lidarr/sabnzbd/api";
 
 /// A version Lidarr knows how to talk to.
 const VERSION: &str = "4.3.3";
-/// What SABnzbd calls a download without a category.
+/// What `SABnzbd` calls a download without a category.
 const NO_CATEGORY: &str = "*";
 
 pub async fn api(
@@ -52,8 +52,10 @@ pub async fn api(
             let Some(nzb) = posted_nzb(request).await else {
                 return error("This client only takes downloads found by Seek's own indexer");
             };
-            let id = lidarr.jobs.add(&lidarr.hub, nzb, category);
-            json!({ "status": true, "nzo_ids": [id] })
+            match lidarr.jobs.add(&lidarr.hub, nzb, category).await {
+                Ok(id) => json!({ "status": true, "nzo_ids": [id] }),
+                Err(err) => return error(&format!("Seek couldn't save the download: {err}")),
+            }
         }
         _ => return error("not implemented"),
     };
@@ -140,7 +142,7 @@ fn queue(jobs: &[JobView]) -> Value {
     json!({ "queue": { "paused": false, "slots": slots } })
 }
 
-/// Newest first, like SABnzbd. A `limit` of 0 means all.
+/// Newest first, like `SABnzbd`. A `limit` of 0 means all.
 fn history(jobs: &[JobView], limit: Option<usize>) -> Value {
     let slots: Vec<Value> = jobs
         .iter()

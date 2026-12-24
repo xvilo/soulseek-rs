@@ -26,15 +26,34 @@ const FILE: &str = "lidarr.json";
 
 /// A download that got nothing for this long won't come: the user went
 /// offline, or their queue doesn't move.
-const STALL_LIMIT: Duration = Duration::from_secs(2 * 3600);
+const STALL_LIMIT: Duration = Duration::from_hours(2);
 const STALL_CHECK: Duration = Duration::from_secs(60);
 
 /// Leaves room for the job's id within the 255 bytes a file name may have.
 const MAX_TITLE_BYTES: usize = 180;
 
+/// A copy into the downloads folder that was under way when its transfer was
+/// cancelled still finishes. This is how long it gets before the job's folder
+/// is cleaned a second time.
+const LATE_FILES: Duration = if cfg!(test) {
+    Duration::from_millis(200)
+} else {
+    Duration::from_mins(2)
+};
+
 pub struct Jobs {
     path: PathBuf,
-    jobs: Mutex<Vec<Job>>,
+    all: Mutex<Vec<Job>>,
+    /// Held while writing the file.
+    writing: Mutex<()>,
+}
+
+/// What following an event leads to.
+#[derive(Debug, Default)]
+struct Step {
+    /// The jobs have to be saved.
+    changed: bool,
+    commands: Vec<Command>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -59,6 +78,11 @@ struct JobFile {
     saved: Option<PathBuf>,
     #[serde(skip)]
     transfer: Option<TransferId>,
+    /// Where the transfer will put it.
+    #[serde(skip)]
+    target: Option<PathBuf>,
+    #[serde(skip)]
+    paused: bool,
     #[serde(skip)]
     bytes_done: u64,
     #[serde(skip)]
@@ -92,6 +116,8 @@ impl JobFile {
             wanted,
             saved: None,
             transfer: None,
+            target: None,
+            paused: false,
             bytes_done: 0,
             bytes_per_sec: 0,
         }
@@ -164,21 +190,22 @@ impl Job {
             .collect()
     }
 
-    /// Takes over what a transfer says about one of the files. Returns
-    /// whether the job has to be saved, and what to do next.
-    fn update(&mut self, transfer: &Transfer, now: Instant) -> (bool, Vec<Command>) {
+    /// Takes over what a transfer says about one of the files.
+    fn update(&mut self, transfer: &Transfer, now: Instant) -> Step {
         let was_active = self.is_active();
         let Some(file) = self
             .files
             .iter_mut()
             .find(|file| file.wanted.file.path == transfer.file.path)
         else {
-            return (false, Vec::new());
+            return Step::default();
         };
         if transfer.bytes_done > file.bytes_done {
             self.last_data = now;
         }
         file.transfer = Some(transfer.id);
+        file.target = Some(transfer.local_path.clone());
+        file.paused = transfer.state == TransferState::Paused;
         file.bytes_done = transfer.bytes_done;
         file.bytes_per_sec = match transfer.state {
             TransferState::InProgress { bytes_per_sec } => bytes_per_sec,
@@ -192,13 +219,19 @@ impl Job {
                 if was_active && !self.is_active() {
                     tracing::info!(title = %self.title, "a download for Lidarr is complete");
                 }
-                (changed, Vec::new())
+                Step {
+                    changed,
+                    commands: Vec::new(),
+                }
             }
             TransferState::Failed { reason } if was_active => {
                 let reason = format!("{}: {reason}", transfer.file.file_name());
-                (true, self.fail(reason, Some(transfer.id)))
+                Step {
+                    changed: true,
+                    commands: self.fail(reason, Some(transfer.id)),
+                }
             }
-            _ => (false, Vec::new()),
+            _ => Step::default(),
         }
     }
 
@@ -234,7 +267,11 @@ impl Job {
     /// Deletes the files the job wrote when asked to, and in any case the
     /// folders that are empty then.
     fn clean_up(&self, delete_files: bool) {
-        for path in self.files.iter().filter_map(|file| file.saved.as_ref()) {
+        for path in self
+            .files
+            .iter()
+            .filter_map(|file| file.saved.as_ref().or(file.target.as_ref()))
+        {
             let Some(folder) = self.folder_of(path) else {
                 continue;
             };
@@ -282,8 +319,10 @@ impl Jobs {
     /// overwritten.
     pub fn open(data_dir: &Path) -> Arc<Self> {
         let path = data_dir.join(FILE);
-        let jobs = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|err| {
+        let read = std::fs::read(&path)
+            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(std::io::Error::other));
+        let jobs = read.unwrap_or_else(|err| {
+            if err.kind() != std::io::ErrorKind::NotFound {
                 let aside = path.with_extension("json.unreadable");
                 tracing::warn!(
                     "could not read {}, so Lidarr's downloads are forgotten; it's kept as {}: {err}",
@@ -291,34 +330,48 @@ impl Jobs {
                     aside.display()
                 );
                 let _ = std::fs::rename(&path, aside);
-                Vec::new()
-            }),
-            Err(err) => {
-                if err.kind() != std::io::ErrorKind::NotFound {
-                    tracing::warn!("could not read {}: {err}", path.display());
-                }
-                Vec::new()
             }
-        };
+            Vec::new()
+        });
         Arc::new(Self {
             path,
-            jobs: Mutex::new(jobs),
+            all: Mutex::new(jobs),
+            writing: Mutex::default(),
         })
     }
 
     fn jobs(&self) -> MutexGuard<'_, Vec<Job>> {
-        self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+        self.all.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn save(&self, jobs: &[Job]) {
-        let bytes = serde_json::to_vec_pretty(jobs).expect("jobs always encode");
-        if let Err(err) = private_file::replace(&self.path, &bytes) {
+    /// Writes the jobs as they are once it's this call's turn, so the last
+    /// one to write always writes the latest.
+    fn write(&self) -> std::io::Result<()> {
+        let _turn = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let bytes = serde_json::to_vec_pretty(&*self.jobs()).expect("jobs always encode");
+        private_file::replace(&self.path, &bytes)
+    }
+
+    async fn save(self: &Arc<Self>) -> std::io::Result<()> {
+        let jobs = self.clone();
+        let saved = tokio::task::spawn_blocking(move || jobs.write())
+            .await
+            .map_err(std::io::Error::other)
+            .flatten();
+        if let Err(err) = &saved {
             tracing::warn!("could not write {}: {err}", self.path.display());
         }
+        saved
     }
 
-    /// Starts a job and returns its id.
-    pub fn add(&self, hub: &Hub, nzb: Nzb, category: String) -> String {
+    /// Starts a job and returns its id. Fails when the job can't be saved,
+    /// since a restart would forget it.
+    pub async fn add(
+        self: &Arc<Self>,
+        hub: &Hub,
+        nzb: Nzb,
+        category: String,
+    ) -> std::io::Result<String> {
         let mut job = Job::new(nzb, category);
         // The engine downloads a file once at a time, so one that's already
         // on its way would never arrive in this job's folder.
@@ -340,31 +393,40 @@ impl Jobs {
             job.missing()
         };
         let id = job.id.clone();
-        let mut jobs = self.jobs();
-        jobs.push(job);
-        self.save(&jobs);
+        self.jobs().push(job);
+        if let Err(err) = self.save().await {
+            self.jobs().retain(|job| job.id != id);
+            return Err(err);
+        }
         for command in commands {
             hub.send(command);
         }
-        id
+        Ok(id)
     }
 
     /// Forgets a job, cancels what's left of it and takes its downloads off
     /// Seek's list. `false` when there's no such job.
-    pub async fn remove(&self, hub: &Hub, id: &str, delete_files: bool) -> bool {
+    pub async fn remove(self: &Arc<Self>, hub: &Hub, id: &str, delete_files: bool) -> bool {
         let job = {
             let mut jobs = self.jobs();
             let Some(at) = jobs.iter().position(|job| job.id == id) else {
                 return false;
             };
-            let job = jobs.remove(at);
-            self.save(&jobs);
-            job
+            Arc::new(jobs.remove(at))
         };
+        let _ = self.save().await;
         for transfer in job.files.iter().filter_map(|file| file.transfer) {
             hub.send(Command::RemoveTransfer(transfer));
         }
-        let _ = tokio::task::spawn_blocking(move || job.clean_up(delete_files)).await;
+        let clean_up =
+            move |job: Arc<Job>| tokio::task::spawn_blocking(move || job.clean_up(delete_files));
+        let _ = clean_up(job.clone()).await;
+        if delete_files && job.files.iter().any(|file| file.saved.is_none()) {
+            tokio::spawn(async move {
+                tokio::time::sleep(LATE_FILES).await;
+                let _ = clean_up(job).await;
+            });
+        }
         true
     }
 
@@ -379,7 +441,7 @@ impl Jobs {
     pub async fn run(self: Arc<Self>, hub: Arc<Hub>, mut events: broadcast::Receiver<Arc<Event>>) {
         let mut check = tokio::time::interval(STALL_CHECK);
         loop {
-            let commands = tokio::select! {
+            let step = tokio::select! {
                 event = events.recv() => match event {
                     Ok(event) => self.follow(&event, Instant::now()),
                     Err(RecvError::Lagged(_)) => self.catch_up(&hub, Instant::now()),
@@ -390,42 +452,42 @@ impl Jobs {
                     self.fail_stalled(logged_in, Instant::now())
                 }
             };
-            for command in commands {
+            for command in step.commands {
                 hub.send(command);
+            }
+            if step.changed {
+                let _ = self.save().await;
             }
         }
     }
 
-    fn follow(&self, event: &Event, now: Instant) -> Vec<Command> {
+    fn follow(&self, event: &Event, now: Instant) -> Step {
         match event {
-            Event::TransferUpdated(transfer) => {
-                let mut jobs = self.jobs();
-                let Some(job) = jobs.iter_mut().find(|job| job.owns(transfer)) else {
-                    return Vec::new();
-                };
-                let (changed, commands) = job.update(transfer, now);
-                if changed {
-                    self.save(&jobs);
-                }
-                commands
-            }
+            Event::TransferUpdated(transfer) => self
+                .jobs()
+                .iter_mut()
+                .find(|job| job.owns(transfer))
+                .map_or_default(|job| job.update(transfer, now)),
             Event::TransferRemoved(id) => self.removed(*id),
             // By now the engine has reported every download it kept, so one
             // that's missing was lost and has to be asked for again.
-            Event::Connection(ConnectionState::LoggedIn { .. }) => self
-                .jobs()
-                .iter_mut()
-                .filter(|job| job.is_active())
-                .flat_map(|job| {
-                    job.last_data = now;
-                    job.missing()
-                })
-                .collect(),
-            _ => Vec::new(),
+            Event::Connection(ConnectionState::LoggedIn { .. }) => Step {
+                changed: false,
+                commands: self
+                    .jobs()
+                    .iter_mut()
+                    .filter(|job| job.is_active())
+                    .flat_map(|job| {
+                        job.last_data = now;
+                        job.missing()
+                    })
+                    .collect(),
+            },
+            _ => Step::default(),
         }
     }
 
-    fn removed(&self, id: TransferId) -> Vec<Command> {
+    fn removed(&self, id: TransferId) -> Step {
         let mut jobs = self.jobs();
         let Some((job, at)) = jobs.iter_mut().find_map(|job| {
             let at = job
@@ -434,23 +496,25 @@ impl Jobs {
                 .position(|file| file.transfer == Some(id))?;
             Some((job, at))
         }) else {
-            return Vec::new();
+            return Step::default();
         };
         let was_active = job.is_active();
         let file = &mut job.files[at];
         file.transfer = None;
+        file.paused = false;
         file.bytes_per_sec = 0;
         if !was_active || file.saved.is_some() {
-            return Vec::new();
+            return Step::default();
         }
         let reason = format!("{} was removed in Seek", file.wanted.file.file_name());
-        let commands = job.fail(reason, None);
-        self.save(&jobs);
-        commands
+        Step {
+            changed: true,
+            commands: job.fail(reason, None),
+        }
     }
 
     /// After missing events, goes by the transfers as they are now.
-    fn catch_up(&self, hub: &Hub, now: Instant) -> Vec<Command> {
+    fn catch_up(&self, hub: &Hub, now: Instant) -> Step {
         let transfers = hub.read_state(|state| state.transfers.clone());
         let gone: Vec<TransferId> = self
             .jobs()
@@ -461,29 +525,29 @@ impl Jobs {
             .collect();
         transfers
             .into_values()
-            .flat_map(|transfer| self.follow(&Event::TransferUpdated(transfer), now))
-            .chain(gone.into_iter().flat_map(|id| self.removed(id)))
-            .collect()
+            .map(|transfer| self.follow(&Event::TransferUpdated(transfer), now))
+            .chain(gone.into_iter().map(|id| self.removed(id)))
+            .fold(Step::default(), |mut all, step| {
+                all.changed |= step.changed;
+                all.commands.extend(step.commands);
+                all
+            })
     }
 
-    /// The clock stands still while seekd isn't logged in: nothing can
-    /// arrive then, and that's not the uploader's fault.
-    fn fail_stalled(&self, logged_in: bool, now: Instant) -> Vec<Command> {
-        let mut jobs = self.jobs();
-        let mut commands = Vec::new();
-        let mut changed = false;
-        for job in jobs.iter_mut().filter(|job| job.is_active()) {
-            if !logged_in {
+    /// The clock stands still while seekd isn't logged in or a file is
+    /// paused: that nothing arrives then isn't the uploader's fault.
+    fn fail_stalled(&self, logged_in: bool, now: Instant) -> Step {
+        let mut step = Step::default();
+        for job in self.jobs().iter_mut().filter(|job| job.is_active()) {
+            if !logged_in || job.files.iter().any(|file| file.paused) {
                 job.last_data = now;
             } else if now.duration_since(job.last_data) >= STALL_LIMIT {
-                commands.extend(job.fail("Nothing arrived for 2 hours".into(), None));
-                changed = true;
+                step.commands
+                    .extend(job.fail("Nothing arrived for 2 hours".into(), None));
+                step.changed = true;
             }
         }
-        if changed {
-            self.save(&jobs);
-        }
-        commands
+        step
     }
 }
 
@@ -542,8 +606,9 @@ mod tests {
         }
 
         /// Adds a job and returns the transfers the engine would make of it.
-        fn add(&mut self) -> Vec<Transfer> {
-            self.jobs.add(&self.hub, nzb(), "music".into());
+        async fn add(&mut self) -> Vec<Transfer> {
+            let added = self.jobs.add(&self.hub, nzb(), "music".into()).await;
+            added.unwrap();
             let folder = self.root.path().join("dl");
             self.sent()
                 .into_iter()
@@ -581,6 +646,7 @@ mod tests {
             };
             self.jobs
                 .follow(&Event::TransferUpdated(transfer), Instant::now())
+                .commands
         }
 
         fn complete(&self, transfer: &Transfer) {
@@ -596,10 +662,10 @@ mod tests {
 
     const QUEUED: TransferState = TransferState::Queued { place: None };
 
-    #[test]
-    fn a_job_is_queued_then_downloading_then_complete() {
+    #[tokio::test]
+    async fn a_job_is_queued_then_downloading_then_complete() {
         let mut setup = setup();
-        let transfers = setup.add();
+        let transfers = setup.add().await;
         assert_eq!(setup.view().state, State::Queued);
         assert_eq!((setup.view().size, setup.view().bytes_left), (200, 200));
 
@@ -623,10 +689,10 @@ mod tests {
         assert!(folder.join("CD2/b.flac").exists());
     }
 
-    #[test]
-    fn a_failed_file_fails_the_job_and_cancels_the_rest() {
+    #[tokio::test]
+    async fn a_failed_file_fails_the_job_and_cancels_the_rest() {
         let mut setup = setup();
-        let transfers = setup.add();
+        let transfers = setup.add().await;
         setup.follow(&transfers[1], QUEUED, 0);
         let failed = TransferState::Failed {
             reason: "File not shared.".into(),
@@ -641,16 +707,17 @@ mod tests {
         );
     }
 
-    #[test]
-    fn removing_an_unfinished_file_fails_the_job_but_clearing_a_finished_one_does_not() {
+    #[tokio::test]
+    async fn removing_an_unfinished_file_fails_the_job_but_clearing_a_finished_one_does_not() {
         let mut setup = setup();
-        let transfers = setup.add();
+        let transfers = setup.add().await;
         setup.complete(&transfers[0]);
         setup.follow(&transfers[1], QUEUED, 0);
         let remove = |id| {
             setup
                 .jobs
                 .follow(&Event::TransferRemoved(TransferId(id)), Instant::now())
+                .commands
         };
         assert_eq!(remove(1), []);
         assert_eq!(setup.view().state, State::Queued);
@@ -661,51 +728,55 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_job_that_gets_nothing_for_two_hours_fails_unless_seekd_is_logged_out() {
+    #[tokio::test]
+    async fn a_job_that_gets_nothing_for_two_hours_fails_unless_logged_out_or_paused() {
         let mut setup = setup();
-        let transfers = setup.add();
+        let transfers = setup.add().await;
         setup.follow(&transfers[0], QUEUED, 0);
         let start = Instant::now();
         let later = |minutes: u64| start + Duration::from_secs(minutes * 60 + 5);
-        assert_eq!(setup.jobs.fail_stalled(true, later(119)), []);
-        assert_eq!(setup.jobs.fail_stalled(false, later(119)), []);
-        assert_eq!(setup.jobs.fail_stalled(true, later(238)), []);
+        let check =
+            |logged_in, minutes| setup.jobs.fail_stalled(logged_in, later(minutes)).commands;
+        assert_eq!(check(true, 119), []);
+        assert_eq!(check(false, 119), []);
+        assert_eq!(check(true, 238), []);
+        setup.follow(&transfers[0], TransferState::Paused, 0);
+        assert_eq!(check(true, 239), []);
+        setup.follow(&transfers[0], QUEUED, 0);
+        assert_eq!(check(true, 358), []);
         assert_eq!(setup.view().state, State::Queued);
-        assert_eq!(
-            setup.jobs.fail_stalled(true, later(239)),
-            [Command::RemoveTransfer(TransferId(1))]
-        );
+        assert_eq!(check(true, 359), [Command::RemoveTransfer(TransferId(1))]);
         assert_eq!(
             setup.view().state,
             State::Failed("Nothing arrived for 2 hours".into())
         );
     }
 
-    #[test]
-    fn a_restart_keeps_jobs_and_asks_again_for_what_was_lost() {
+    #[tokio::test]
+    async fn a_restart_keeps_jobs_and_asks_again_for_what_was_lost() {
         let mut setup = setup();
-        let transfers = setup.add();
+        let transfers = setup.add().await;
         setup.complete(&transfers[0]);
+        setup.jobs.save().await.unwrap();
         setup.jobs = Jobs::open(setup.root.path());
         assert_eq!(setup.view().state, State::Queued);
         let login = Event::Connection(ConnectionState::LoggedIn {
             username: "me".into(),
             motd: String::new(),
         });
-        let again = setup.jobs.follow(&login, Instant::now());
+        let again = setup.jobs.follow(&login, Instant::now()).commands;
         assert!(
             matches!(&again[..], [Command::DownloadInto { file, .. }] if *file == transfers[1].file),
             "{again:?}"
         );
         setup.follow(&transfers[1], QUEUED, 0);
-        assert_eq!(setup.jobs.follow(&login, Instant::now()), []);
+        assert_eq!(setup.jobs.follow(&login, Instant::now()).commands, []);
         setup.complete(&transfers[1]);
         assert_eq!(setup.view().state, State::Completed);
     }
 
-    #[test]
-    fn files_already_downloading_by_hand_fail_the_job_and_are_left_alone() {
+    #[tokio::test]
+    async fn files_already_downloading_by_hand_fail_the_job_and_are_left_alone() {
         let mut setup = setup();
         let by_hand = Transfer {
             id: TransferId(9),
@@ -717,7 +788,8 @@ mod tests {
             state: QUEUED,
         };
         setup.hub.publish(Event::TransferUpdated(by_hand.clone()));
-        setup.jobs.add(&setup.hub, nzb(), "music".into());
+        let added = setup.jobs.add(&setup.hub, nzb(), "music".into()).await;
+        added.unwrap();
         assert_eq!(setup.sent(), []);
         assert!(matches!(setup.view().state, State::Failed(_)));
         setup.follow(&by_hand, TransferState::Completed, 100);
@@ -728,7 +800,7 @@ mod tests {
     async fn removing_a_job_deletes_its_own_files_only_when_asked() {
         for delete_files in [true, false] {
             let mut setup = setup();
-            let transfers = setup.add();
+            let transfers = setup.add().await;
             setup.complete(&transfers[0]);
             setup.complete(&transfers[1]);
             let view = setup.view();
@@ -744,8 +816,8 @@ mod tests {
             assert_eq!(folder.join("CD1").exists(), !delete_files);
             assert_eq!(folder.join("CD2/b.flac").exists(), !delete_files);
             assert!(not_ours.exists());
-            assert!(setup.jobs.list().is_empty());
-            assert!(Jobs::open(setup.root.path()).list().is_empty());
+            assert_eq!(setup.jobs.list(), []);
+            assert_eq!(Jobs::open(setup.root.path()).list(), []);
             assert!(!setup.jobs.remove(&setup.hub, &view.id, true).await);
         }
     }
@@ -753,7 +825,7 @@ mod tests {
     #[tokio::test]
     async fn removing_the_last_file_removes_the_jobs_folder_and_nothing_above_it() {
         let mut setup = setup();
-        let transfers = setup.add();
+        let transfers = setup.add().await;
         setup.complete(&transfers[0]);
         let view = setup.view();
         setup.jobs.remove(&setup.hub, &view.id, true).await;
@@ -761,10 +833,10 @@ mod tests {
         assert!(setup.root.path().join("dl/lidarr").exists());
     }
 
-    #[test]
-    fn missed_events_are_caught_up_with() {
+    #[tokio::test]
+    async fn missed_events_are_caught_up_with() {
         let mut setup = setup();
-        let transfers = setup.add();
+        let transfers = setup.add().await;
         setup.follow(&transfers[0], QUEUED, 0);
         let mut done = transfers[1].clone();
         done.state = TransferState::Completed;
@@ -788,10 +860,48 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_file_is_set_aside() {
+    fn a_file_that_cannot_be_read_is_set_aside() {
+        let aside = "lidarr.json.unreadable";
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join(FILE), "{").unwrap();
-        assert!(Jobs::open(root.path()).list().is_empty());
-        assert!(root.path().join("lidarr.json.unreadable").exists());
+        assert_eq!(Jobs::open(root.path()).list(), []);
+        assert!(root.path().join(aside).exists());
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join(FILE)).unwrap();
+        assert_eq!(Jobs::open(root.path()).list(), []);
+        assert!(root.path().join(aside).exists());
+    }
+
+    #[tokio::test]
+    async fn a_job_that_cannot_be_saved_is_refused() {
+        let mut setup = setup();
+        std::fs::create_dir(setup.root.path().join("lidarr.json.new")).unwrap();
+        let added = setup.jobs.add(&setup.hub, nzb(), "music".into()).await;
+        assert!(added.is_err());
+        assert_eq!(setup.jobs.list(), []);
+        assert_eq!(setup.sent(), []);
+    }
+
+    #[tokio::test]
+    async fn a_file_that_lands_after_its_job_was_removed_is_deleted_too() {
+        let mut setup = setup();
+        let transfers = setup.add().await;
+        setup.follow(&transfers[0], TransferState::Connecting, 0);
+        let id = setup.view().id;
+        assert!(setup.jobs.remove(&setup.hub, &id, true).await);
+        assert_eq!(setup.sent(), [Command::RemoveTransfer(TransferId(1))]);
+
+        let late = &transfers[0].local_path;
+        std::fs::create_dir_all(late.parent().unwrap()).unwrap();
+        std::fs::write(late, "music").unwrap();
+        let job_folder = late.parent().unwrap().parent().unwrap();
+        for _ in 0..500 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            if !job_folder.exists() {
+                return;
+            }
+        }
+        panic!("the late file is still there");
     }
 }

@@ -18,7 +18,7 @@ use slsk_proto::file::encode_transfer_init;
 use slsk_proto::peer::{PeerMessage, TransferReply};
 use slsk_proto::server::ToServer;
 use slsk_proto::types::{ConnectionType, FileAttributes, FileEntry, TransferDirection};
-use support::fake_peer::PeerStream;
+use support::fake_peer::{FakePeer, PeerStream};
 use support::fake_server::FakeServer;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -34,7 +34,7 @@ struct Setup {
     daemon: Running,
     listen_port: u16,
     downloads: PathBuf,
-    _root: TempDir,
+    root: TempDir,
 }
 
 fn free_port() -> u16 {
@@ -56,8 +56,22 @@ async fn daemon(key: Option<&str>, log_in: bool) -> Setup {
     settings.network.server_port = server.port;
     settings.network.listen_port = listen_port;
     settings.save(&paths).unwrap();
-    let downloads = root.path().join("dl");
+    Setup {
+        daemon: start(&root, &mut server, key, log_in).await,
+        server,
+        listen_port,
+        downloads: root.path().join("dl"),
+        root,
+    }
+}
 
+async fn start(
+    root: &TempDir,
+    server: &mut FakeServer,
+    key: Option<&str>,
+    log_in: bool,
+) -> Running {
+    let downloads = root.path().join("dl");
     let mut args = vec![
         "seekd",
         "--data-dir",
@@ -88,13 +102,7 @@ async fn daemon(key: Option<&str>, log_in: bool) -> Setup {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
-    Setup {
-        server,
-        daemon,
-        listen_port,
-        downloads,
-        _root: root,
-    }
+    daemon
 }
 
 struct Answer {
@@ -310,6 +318,29 @@ async fn grab(setup: &mut Setup, size: u64) -> (String, PeerStream) {
     (id, bob)
 }
 
+/// Bob offers the song, and sends it once `seekd` accepts.
+async fn send_song(bob: &mut PeerStream, listen_port: u16) {
+    bob.send(PeerMessage::TransferRequest {
+        direction: TransferDirection::Upload,
+        token: 7,
+        filename: SONG.into(),
+        size: Some(5),
+    })
+    .await;
+    assert_eq!(
+        bob.recv().await,
+        PeerMessage::TransferResponse {
+            token: 7,
+            reply: TransferReply::Allowed { size: None },
+        }
+    );
+    let mut file = PeerStream::connect_as(listen_port, "bob", ConnectionType::File).await;
+    file.send_raw(&encode_transfer_init(7)).await;
+    file.recv_raw(8).await;
+    file.send_raw(b"music").await;
+    file.expect_closed().await;
+}
+
 async fn first_in_history(addr: SocketAddr) -> Value {
     for _ in 0..500 {
         let history = sabnzbd(addr, "history&start=0&limit=60&category=music").await;
@@ -333,24 +364,7 @@ async fn an_album_is_found_downloaded_and_cleaned_up() {
     assert_eq!(slot["status"], "Queued");
     assert_eq!(slot["cat"], "music");
 
-    bob.send(PeerMessage::TransferRequest {
-        direction: TransferDirection::Upload,
-        token: 7,
-        filename: SONG.into(),
-        size: Some(5),
-    })
-    .await;
-    assert_eq!(
-        bob.recv().await,
-        PeerMessage::TransferResponse {
-            token: 7,
-            reply: TransferReply::Allowed { size: None },
-        }
-    );
-    let mut file = PeerStream::connect_as(setup.listen_port, "bob", ConnectionType::File).await;
-    file.send_raw(&encode_transfer_init(7)).await;
-    file.recv_raw(8).await;
-    file.send_raw(b"music").await;
+    send_song(&mut bob, setup.listen_port).await;
 
     let done = first_in_history(addr).await;
     assert_eq!(done["status"], "Completed");
@@ -379,4 +393,32 @@ async fn a_refused_upload_fails_the_download() {
     let failed = first_in_history(setup.daemon.addr).await;
     assert_eq!(failed["status"], "Failed");
     assert_eq!(failed["fail_message"], "01 Bookends.flac: File not shared.");
+}
+
+#[tokio::test]
+async fn a_restart_halfway_still_ends_in_a_finished_album() {
+    let mut setup = daemon(Some(KEY), true).await;
+    let (id, _bob) = grab(&mut setup, 5).await;
+    setup.daemon.stop().await;
+
+    let daemon = start(&setup.root, &mut setup.server, Some(KEY), true).await;
+    let peer = FakePeer::listen().await;
+    setup.server.answer_peer_address("bob", peer.port).await;
+    let mut bob = peer.accept().await;
+    bob.recv_init().await;
+    assert_eq!(
+        bob.recv().await,
+        PeerMessage::QueueUpload {
+            filename: SONG.into()
+        }
+    );
+    send_song(&mut bob, setup.listen_port).await;
+    let done = first_in_history(daemon.addr).await;
+    assert_eq!(done["status"], "Completed");
+    assert_eq!(done["nzo_id"], *id);
+    let folder = PathBuf::from(done["storage"].as_str().unwrap());
+    assert_eq!(
+        std::fs::read(folder.join("01 Bookends.flac")).unwrap(),
+        b"music"
+    );
 }

@@ -1,5 +1,5 @@
 //! Lets Lidarr search Soulseek and download from it, by answering as two
-//! things it already knows: a Newznab indexer and a SABnzbd download client.
+//! things it already knows: a Newznab indexer and a `SABnzbd` download client.
 //! Both are off unless `seekd` is given a key for them.
 
 mod jobs;

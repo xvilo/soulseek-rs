@@ -8,9 +8,10 @@ use std::time::{Duration, UNIX_EPOCH};
 use axum::extract::{Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use slsk_core::EngineConfig;
 
 use super::Lidarr;
-use super::matching::{Release, Wanted, releases};
+use super::matching::{FIRST_PUBLISHED, Release, Wanted, drop_cut_short, releases};
 use super::nzb::Nzb;
 use super::xml::escape;
 use crate::http::token_matches;
@@ -21,8 +22,9 @@ pub const PATH: &str = "/lidarr/newznab/api";
 /// How long a search waits when `seekd` searched a lot lately. Together with
 /// the search itself it stays under the 100 seconds Lidarr waits.
 const PATIENCE: Duration = Duration::from_secs(60);
-const MAX_RESULTS: usize = 10_000;
-const MAX_OFFERS: usize = 2000;
+/// How many files the remembered releases may hold together: some 25 MB, and
+/// the releases of at least 80 searches.
+const MAX_OFFERED_FILES: usize = 100_000;
 
 const ALL_AUDIO: u16 = 3000;
 
@@ -40,8 +42,9 @@ const CAPS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </caps>
 "#;
 
-/// What earlier searches found, so a release can be fetched by its id. Lost
-/// when `seekd` stops; Lidarr then searches again.
+/// What earlier searches found, so a release can be fetched by its id. Lidarr
+/// drops a release that isn't here any more, such as one found before `seekd`
+/// restarted, until its next search.
 #[derive(Default)]
 pub struct Offers(Mutex<VecDeque<Release>>);
 
@@ -54,8 +57,12 @@ impl Offers {
         let mut offers = self.offers();
         offers.retain(|offer| releases.iter().all(|release| release.id != offer.id));
         offers.extend(releases.iter().cloned());
-        let over = offers.len().saturating_sub(MAX_OFFERS);
-        offers.drain(..over);
+        let mut files: usize = offers.iter().map(|offer| offer.files.len()).sum();
+        while files > MAX_OFFERED_FILES
+            && let Some(oldest) = offers.pop_front()
+        {
+            files -= oldest.files.len();
+        }
     }
 
     fn get(&self, id: &str) -> Option<Release> {
@@ -118,19 +125,20 @@ async fn search(lidarr: &Lidarr, wanted: &Wanted, categories: &[u16]) -> Respons
         let _ = closing.wait_for(|closing| *closing).await;
     };
     let start = Start::WhenThereIsRoom(PATIENCE);
+    let limit = EngineConfig::default().max_results_per_search;
     let found = search::collect(
         &lidarr.hub,
         query,
         start,
         lidarr.search_wait,
-        MAX_RESULTS,
+        limit,
         stopping,
     )
     .await;
     match found {
         Ok(results) => {
             let count = results.len();
-            let mut releases = releases(wanted, results);
+            let mut releases = releases(wanted, drop_cut_short(results, limit));
             releases.retain(|release| {
                 categories.is_empty()
                     || categories.contains(&ALL_AUDIO)
@@ -165,7 +173,7 @@ fn placeholder() -> Release {
         title: "Seek only answers searches".into(),
         username: String::new(),
         size: 1,
-        published: UNIX_EPOCH + Duration::from_secs(1_262_304_000),
+        published: UNIX_EPOCH + FIRST_PUBLISHED,
         category: ALL_AUDIO,
         files: Vec::new(),
     }
