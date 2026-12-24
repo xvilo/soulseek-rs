@@ -286,7 +286,7 @@ function PairDevice({ hidden }: { hidden: boolean }) {
     <fieldset hidden={hidden} className="pair">
       <legend>Pair a device</legend>
       <p className="muted">
-        Scan the code with Seek Remote on a phone, or open the link on a computer with Seek installed. It carries the
+        Scan the code with Seek Remote on a phone, or let the Seek desktop app find it on this screen. It carries the
         access token, so anyone who sees it can control Seek.
       </p>
       {pairing ? (
@@ -295,6 +295,9 @@ function PairDevice({ hidden }: { hidden: boolean }) {
           <div className="qr" dangerouslySetInnerHTML={{ __html: pairing.svg }} />
           <code className="pair-link">{pairing.link}</code>
           <div className="toolbar">
+            <a className="button" href={pairing.link}>
+              Open in Seek
+            </a>
             <button
               type="button"
               onClick={() => {
@@ -307,6 +310,7 @@ function PairDevice({ hidden }: { hidden: boolean }) {
               Hide
             </button>
           </div>
+          <p className="muted">Open in Seek needs the Seek desktop app on this computer.</p>
         </>
       ) : (
         <button

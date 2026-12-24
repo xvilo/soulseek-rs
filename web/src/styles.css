@@ -140,7 +140,8 @@ a:focus-visible {
   outline-offset: -1px;
 }
 
-button {
+button,
+a.button {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -149,7 +150,8 @@ button {
   white-space: nowrap;
 }
 
-button:hover:not(:disabled) {
+button:hover:not(:disabled),
+a.button:hover {
   background: var(--surface-hover);
 }
 

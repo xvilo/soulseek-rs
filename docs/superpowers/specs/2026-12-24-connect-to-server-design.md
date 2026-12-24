@@ -1,6 +1,6 @@
 # Connect to a hosted seekd from the apps: design
 
-Status: draft, waiting for approval.
+Status: approved and built.
 
 ## Intent
 
@@ -43,7 +43,7 @@ Attaching already works (`slsk_remote::connect`, `Launch`, `servers.toml`, token
 
 **How to capture the screen** (the builder's call, not the user's):
 
-1. **Chosen: `xcap` on macOS and Windows, own code on Linux** (`x11rb` on X11, the screenshot portal through `ashpd` on Wayland; both are in `Cargo.lock` already). One more code path, but no new library to install on Linux.
+1. **Chosen: CoreGraphics on macOS, `xcap` on Windows, own code on Linux** (`x11rb` on X11, the screenshot portal through `ashpd` on Wayland; both are in `Cargo.lock` already). One more code path, but no new library to install on Linux.
 2. `xcap` everywhere. Least code, but it links PipeWire on Linux, so Seek wouldn't start without it.
 3. GPUI's `screen-capture` feature. Same toolkit, but it isn't implemented on Wayland, streams video where stills are enough, and also brings in `scap` on Linux.
 
@@ -86,7 +86,7 @@ When a code is found, or a `seek://` link arrives, the view shows this instead o
 ```
 
 - Connect tries `slsk_remote::connect` off the UI thread, with the button showing "Connecting…". On success it closes that test connection, saves the server and calls the existing `switch_server`, which restarts Seek attached to it. On failure the error shows in the view and nothing is saved.
-- "Not this one" goes back to the form, and that link is ignored until the view is closed.
+- "Not this one" goes back to the form, and that link is ignored until the view is closed. For a link the OS opened Seek with, it closes the view.
 - Pasting a `seek://pair` link into Address works too, and shows the same confirmation. It replaces the paste field in Settings → Servers.
 - A server that's already saved is updated, not duplicated (`Servers::add` does this).
 - Saved servers are listed with a Switch button, so going back to one before login needs no token or code. The list is left out when there are none.

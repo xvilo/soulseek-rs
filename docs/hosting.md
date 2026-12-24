@@ -59,7 +59,18 @@ Or pair it with a link instead of typing the address and token (see [Pair a devi
 slsk-tui --pair 'seek://pair?url=wss%3A%2F%2Fseek.example.com%2Fapi%2Fws&token=YOUR_TOKEN'
 ```
 
-Paired servers are saved: their names and addresses in `servers.toml` in the config folder, their tokens in the keychain. Settings → Servers (in both apps) lists them next to "This computer". Pick one to start Seek again attached to it, paste a pairing link to add one, or forget one. The apps open wherever they ran last, and fall back to this computer with a notice when that server can't be reached. `--server NAME` picks a saved server from the command line and `--local` this computer. On macOS, clicking a `seek://` link opens the desktop app, saves the server and shows it under Settings → Servers; it doesn't switch until you pick it, since a link from a stranger would point the app at their `seekd`. A saved server that can't be reached at start leaves the app running on this computer, with a notice.
+Or do it inside the app, before or after logging in: choose "Connect to a server…" on the login screen, or add a server under Settings → Servers. Type the address you open the web UI at and the access token. An address without `ws://`, `wss://`, `http://` or `https://` uses TLS unless it's a local one. Seek saves the server only after it answered and took the token, then starts again attached to it.
+
+The desktop app can also read the address and token from a pairing code on your screen. Open "Connect to a server…" in Seek, and in the web UI open Settings → General → Pair a device and show the code. Seek then asks whether to connect to that server. It looks at the screen about once a second, only while that view is open, and doesn't keep the pictures.
+
+- **macOS** asks for permission to record the screen first. Allow Seek under System Settings → Privacy & Security → Screen & System Audio Recording, then quit Seek and open it again. macOS may ask again after an update.
+- **Linux on Wayland** asks before each picture, so press "Find code on screen" while the code is showing.
+
+Or press "Open in Seek" next to the code. That opens the `seek://` link with the desktop app on the same computer, which asks before it connects. On Windows and Linux, a released build of Seek has to have run once for the system to know it opens these links.
+
+Connect only to a `seekd` you trust: it handles your Soulseek login.
+
+Servers are saved with their names and addresses in `servers.toml` in the config folder and their access tokens in the keychain. Settings → Servers (in both apps) lists them next to "This computer", to switch to or forget. The apps open wherever they ran last. When that server can't be reached, they run on this computer and say so on the login screen. `--server NAME` picks a saved server from the command line and `--local` this computer.
 
 If the connection drops later, the app shows a notice, keeps trying every few seconds, and catches up when it's back. Folder paths in an attached app are paths on the machine `seekd` runs on, so "open folder" buttons don't open anything locally.
 
