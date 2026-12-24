@@ -126,7 +126,7 @@ The macOS firewall, if you've turned it on in System Settings, asks whether the 
 
 Your router has to forward the port to your Mac. Seek asks the router to do that through UPnP or NAT-PMP when it starts. To turn this off, use "Port mapping (UPnP / NAT-PMP)" in the terminal app's Settings or "Open the port on my router" in the desktop app's.
 
-After it logs in, Seek checks whether the port can be reached from the internet. It asks the [port checker on Soulseek's website](https://www.slsknet.org/porttest.php?port=2234), which connects back to your public address. Seek sends it only the port number. It checks again when you change the port or the port mapping. To check at any other time, for example after changing your router, select "Check the port" in the terminal app's Settings, or click "Check again" under Network in the desktop app's and the web UI's. The deck, the strip along the bottom of the apps, shows the result:
+After it logs in, Seek checks whether the port can be reached from the internet. It asks the [port checker on Soulseek's website](https://www.slsknet.org/porttest.php?port=2234), which connects back to your public address. Seek sends it only the port number. If the port is closed, Seek tries once more after 15 seconds before it says so. It checks again when you change the port or the port mapping. To check at any other time, for example after changing your router, select "Check the port" in the terminal app's Settings, or click "Check again" under Network in the desktop app's and the web UI's. The deck, the strip along the bottom of the apps, shows the result:
 
 | Terminal app | Desktop app and web UI | Meaning |
 |---|---|---|

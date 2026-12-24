@@ -6,7 +6,6 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use tokio::task::JoinHandle;
 use ureq::Agent;
 use ureq::config::IpFamily;
 use ureq::tls::TlsConfig;
@@ -32,13 +31,19 @@ pub(super) struct PortChecks {
 impl Engine {
     /// Checks the port once we're logged in and the router has answered.
     /// Earlier, the port could be closed only because it isn't mapped yet.
+    /// Whatever else lets connections through may need a moment too, so a
+    /// closed port gets a second chance.
     pub(super) fn port_settled(&mut self) {
         if self.session.is_logged_in() && self.port_status != PortStatus::Unknown {
-            self.check_port();
+            self.start_port_check(Some(self.config.port_recheck_delay));
         }
     }
 
     pub(super) fn check_port(&mut self) {
+        self.start_port_check(None);
+    }
+
+    fn start_port_check(&mut self, recheck_delay: Option<Duration>) {
         let Some(url) = self.config.port_checker.clone() else {
             return;
         };
@@ -58,7 +63,16 @@ impl Engine {
         let release = self.port_release.take();
         let inbox = self.inbox.clone();
         tokio::spawn(async move {
-            let outcome = check(url, port, timeout, release).await;
+            // Checking before the router has closed the old port would find
+            // it open one last time.
+            if let Some(release) = release {
+                let _ = release.await;
+            }
+            let mut outcome = check(url.clone(), port, timeout).await;
+            if let (PortCheck::Closed { .. }, Some(delay)) = (&outcome, recheck_delay) {
+                tokio::time::sleep(delay).await;
+                outcome = check(url, port, timeout).await;
+            }
             let _ = inbox.send(Background::PortCheck { id, outcome });
         });
     }
@@ -78,17 +92,7 @@ impl Engine {
     }
 }
 
-/// `release` is the router still closing the port; checking before it has
-/// would find the port open one last time.
-async fn check(
-    url: String,
-    port: u16,
-    timeout: Duration,
-    release: Option<JoinHandle<()>>,
-) -> PortCheck {
-    if let Some(release) = release {
-        let _ = release.await;
-    }
+async fn check(url: String, port: u16, timeout: Duration) -> PortCheck {
     let answer = tokio::task::spawn_blocking(move || ask(&url, port, timeout)).await;
     let checked_at = SystemTime::now();
     match answer {

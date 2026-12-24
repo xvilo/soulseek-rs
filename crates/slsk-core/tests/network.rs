@@ -127,11 +127,31 @@ async fn logged_in_with_checker(checker: &FakePortChecker) -> (FakeServer, TestC
     let config = EngineConfig {
         port_checker: Some(checker.url.clone()),
         port_check_timeout: Duration::from_secs(2),
+        port_recheck_delay: Duration::from_millis(50),
         ..support::fast_config()
     };
     let mut client = TestClient::start_configured(server.port, |_| {}, config).await;
     support::log_in(&mut server, &mut client).await;
     (server, client)
+}
+
+#[tokio::test]
+async fn a_port_found_closed_after_login_is_checked_once_more() {
+    let mut checker = FakePortChecker::start().await;
+    let (_server, mut client) = logged_in_with_checker(&checker).await;
+    let port = client.listen_port;
+
+    assert_eq!(next_check(&mut client).await, Some(PortCheck::Checking));
+    checker.answer(port, "CLOSED").await;
+    checker.answer(port, "open").await;
+    let check = next_check(&mut client).await;
+    assert!(matches!(check, Some(PortCheck::Open { .. })), "{check:?}");
+
+    client.send(Command::CheckPort);
+    assert_eq!(next_check(&mut client).await, Some(PortCheck::Checking));
+    checker.answer(port, "CLOSED").await;
+    let check = next_check(&mut client).await;
+    assert!(matches!(check, Some(PortCheck::Closed { .. })), "{check:?}");
 }
 
 #[tokio::test]
@@ -141,6 +161,7 @@ async fn the_port_is_checked_after_login_and_again_when_asked() {
     let port = client.listen_port;
 
     assert_eq!(next_check(&mut client).await, Some(PortCheck::Checking));
+    checker.answer(port, "CLOSED").await;
     checker.answer(port, "CLOSED").await;
     let closed = next_check(&mut client).await;
     assert!(
@@ -174,6 +195,7 @@ async fn an_answer_about_the_old_port_is_dropped_after_a_change() {
     assert_eq!(next_check(&mut client).await, Some(PortCheck::Checking));
 
     old_question.answer(old_port, "open").await;
+    checker.answer(new_port, "CLOSED").await;
     checker.answer(new_port, "CLOSED").await;
     let check = next_check(&mut client).await;
     assert!(

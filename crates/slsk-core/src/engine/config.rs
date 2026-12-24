@@ -31,6 +31,9 @@ pub struct EngineConfig {
     /// How long the page may take, which includes its own attempt to reach
     /// us.
     pub port_check_timeout: Duration,
+    /// How long after finding the port closed to check once more. In
+    /// Kubernetes, connections get through only a moment after we log in.
+    pub port_recheck_delay: Duration,
     /// How long reaching a peer may take, direct and through the server
     /// together, before the peer counts as unreachable.
     pub peer_connect_timeout: Duration,
@@ -107,6 +110,7 @@ impl Default for EngineConfig {
             port_mapping_lease: Duration::from_hours(1),
             port_checker: Some("https://www.slsknet.org/porttest.php".into()),
             port_check_timeout: Duration::from_secs(30),
+            port_recheck_delay: Duration::from_secs(15),
             peer_connect_timeout: Duration::from_secs(20),
             peer_idle_timeout: Duration::from_mins(2),
             peer_request_timeout: Duration::from_mins(2),
