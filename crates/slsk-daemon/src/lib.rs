@@ -4,6 +4,7 @@
 
 mod http;
 mod hub;
+mod lidarr;
 #[cfg(feature = "postgres")]
 mod mcp;
 #[cfg(feature = "postgres")]
