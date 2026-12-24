@@ -110,6 +110,7 @@ Each flag has an environment variable; containers use the variables.
 | `SEEK_DATABASE_URL`, `SEEK_DATABASE_URL_FILE` | `--database-url`, `--database-url-file` | A Postgres database for chat, rooms and the saved login, or a file holding its URL. See [Keep chat in a database](#keep-chat-in-a-database) |
 | `SEEK_SECRET_KEY`, `SEEK_SECRET_KEY_FILE` | `--secret-key`, `--secret-key-file` | The key the saved login is encrypted with, at least 16 characters. Needed with a database |
 | `SEEK_MCP` | `--mcp` | Experimental. `true` serves an MCP endpoint for AI agents at `/mcp`. Needs a database, `SEEK_PUBLIC_URL` and the web UI. See [Connect AI agents](#connect-ai-agents) |
+| `SEEK_LIDARR_API_KEY`, `SEEK_LIDARR_API_KEY_FILE` | `--lidarr-api-key`, `--lidarr-api-key-file` | Lets Lidarr search and download with this key, at least 16 characters, or a file holding it. See [Connect Lidarr](#connect-lidarr) |
 | `RUST_LOG` | | Log filter, such as `info` or `slsk_core=debug` |
 
 The overrides are written to `settings.toml`, so the web UI shows them, but the next start replaces them again.
@@ -201,6 +202,46 @@ An app only sees, and can only call, the tools of the scopes you allowed. `chat`
 Access tokens last an hour and the app renews them with a refresh token, which works once and lasts 30 days. Using a refresh token a second time means someone copied it, and revokes the app. Settings, General, Connected apps lists each approved app with the scopes it has and when it was last used; Revoke ends its access from its next request. An app that registered but was never approved is removed after a day, and when 100 are waiting, the oldest make room for a new one. Each app can have 10 authorization requests waiting on the consent screen, and all apps together 1000; past that the oldest go. Until you approve an app once, an error in its authorization request shows on `seekd`'s own page instead of sending the browser to the app's address.
 
 Redirect addresses must be `https`, or `http` to `127.0.0.1`, `[::1]` or `localhost` with any port, as agents on your own computer use. Custom schemes such as `cursor://` are refused: the consent screen sends the browser there from a page that holds the access token, and a scheme like `javascript:` would run in it.
+
+## Connect Lidarr
+
+[Lidarr](https://lidarr.audio) can search Soulseek for the albums you're missing and download them through `seekd`. Lidarr needs no plugin: `seekd` answers it as a Newznab indexer and a SABnzbd download client. This was tried with Lidarr 3.1.6.
+
+Make a key and start `seekd` with it. Don't reuse the access token, since Lidarr puts this key in web addresses; `seekd` refuses to start if they are the same.
+
+```sh
+openssl rand -hex 32
+```
+
+In Lidarr, under Settings, Indexers, add a **Newznab** indexer:
+
+| Field | Value |
+|---|---|
+| URL | `http://SEEKD_HOST:PORT/lidarr/newznab` |
+| API Path | `/api` |
+| API Key | the key |
+
+Under Settings, Download Clients, add **SABnzbd**:
+
+| Field | Value |
+|---|---|
+| Host, Port | where `seekd` listens |
+| URL Base (advanced) | `/lidarr/sabnzbd` |
+| API Key | the key |
+| Category | `music` |
+
+Lidarr has to see the downloads folder too. When it's at another path there, as in separate containers, add a Remote Path Mapping under Settings, Download Clients: the same host as above, the folder as `seekd` sees it, and the folder as Lidarr sees it.
+
+Leave Usenet Retention under Settings, Indexers at 0. Soulseek files have no publish date, so `seekd` makes one up, and with a retention set Lidarr rejects them as too old.
+
+What to expect:
+
+- Lidarr finds albums when it searches for them. Soulseek has no list of new files, so its RSS sync finds nothing here.
+- A folder is offered only when its name is the album's title, give or take the artist, the year, the format and words such as "Deluxe". Albums in folders with other names aren't found; download those in Seek.
+- Users with a free upload slot are offered, and only when there are none, the ten with the shortest queues.
+- A search takes 15 seconds. `seekd` starts at most 30 in 220 seconds, everyone's together; above that Lidarr waits, and after a minute it skips the indexer for a while.
+- Each album goes to its own folder in `lidarr` in the downloads folder, without covers and logs. Lidarr deletes that folder once it has imported the album.
+- A download fails when a file fails, when you remove one in Seek, or when nothing arrives for 2 hours. Lidarr then blocks that release and tries another.
 
 ## Run the image with Docker
 
@@ -330,6 +371,22 @@ Without it the chart makes `seek-app-secret` with a random key and keeps it acro
 ```
 Error: execution error at (seek/templates/deployment.yaml:67:16): mcp.enabled needs database.enabled: approved apps and their tokens live in the database
 ```
+
+### Lidarr
+
+`lidarr.enabled: true` lets Lidarr in (see [Connect Lidarr](#connect-lidarr)), with the key from the secret `lidarr.existingSecret`:
+
+```sh
+kubectl -n seek create secret generic seek-lidarr --from-literal=lidarr-api-key="$(openssl rand -hex 32)"
+```
+
+```yaml
+lidarr:
+  enabled: true
+  existingSecret: seek-lidarr
+```
+
+In the same cluster Lidarr reaches `seekd` at the service, such as `seek.seek.svc.cluster.local` port 8080, so the key stays inside. Mount the same downloads volume in Lidarr and map `/downloads/` to where it is there.
 
 ### Letting peers reach you
 

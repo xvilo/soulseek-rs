@@ -175,6 +175,7 @@ On macOS, settings and data share one folder:
 | `settings.toml` | Settings |
 | `themes/` | Your own themes, see [Theming](theming.md) |
 | `transfers.json` | The download queue |
+| `lidarr.json` | `seekd` only: the albums Lidarr is downloading, see [Hosting](hosting.md#connect-lidarr) |
 | `push.json` | `seekd` only: its web push key and the browsers that subscribed, see [Hosting](hosting.md#notifications-in-the-browser) |
 | `incomplete/` | Unfinished downloads |
 | `seek.lock` | The single-copy lock |

@@ -37,7 +37,7 @@ An arrow means "depends on". Dependencies only point down, and `slsk-remote` sit
 | `slsk-tui` | The terminal app (ratatui, crossterm) |
 | `slsk-gui` | The desktop app (GPUI, gpui-component) |
 | `slsk-update` | Checking GitHub for a newer release and installing it for the next start |
-| `slsk-daemon` | `seekd`: the engine without a window, served over a WebSocket, with the web UI built in, its optional Postgres store, and an MCP endpoint with OAuth |
+| `slsk-daemon` | `seekd`: the engine without a window, served over a WebSocket, with the web UI built in, its optional Postgres store, an MCP endpoint with OAuth, and the APIs Lidarr uses |
 | `web/` (not a crate) | The web UI: React and TypeScript, built with Vite |
 
 `slsk-proto` and `slsk-shares` do no networking, and `slsk-shares` is synchronous, so the engine calls it from blocking tasks. The public API of `slsk-core` is `Client`, `Command`, `Event` and `AppState`.
@@ -103,6 +103,16 @@ With `--mcp`, a database and `--public-url`, `seekd` serves MCP at `/mcp` for AI
 `mcp` uses `rmcp`'s streamable HTTP service in stateless mode with JSON answers. A middleware in front of it looks up the bearer token on every request, answers 401 with `WWW-Authenticate: Bearer resource_metadata=…` when there is none, and puts the grant's scopes in the request's extensions, where `list_tools` and `call_tool` read them; revoking a grant therefore takes effect on the next request. Each tool call stands alone, like a front-end that attaches for one question: `search` takes a search id range from `Hub::take_range`, collects `SearchResults` for its id from `Hub::events`, and a guard cancels the search and gives the range back however the call ends, also when the agent drops the request; `browse_user` and `user_info` send their command and wait for the answer on the same events. History reads go to `Store::history`, with the gaps from `AppState.gaps` between the line older than the page (or the start) and the line newer than it (or now), so a gap between pages shows on one of them. `Room.joined` is true only once the server confirmed a join and until the connection drops, so `join_room` and `send_room_message` treat a room restored from the database as not joined yet. `Hello` carries `Capabilities { mcp }`, which shows Connected apps in the web UI's settings.
 
 Tests: `an_approved_app_uses_the_tools_its_scopes_allow_until_it_is_revoked` and `authorize_refuses_unknown_apps_without_redirecting_and_errors_go_back_to_known_ones` in `crates/slsk-daemon/tests/mcp.rs`, which need `SEEK_TEST_DATABASE_URL` like the store tests, and the unit tests in `oauth/rules.rs` for PKCE, redirect URIs and scopes.
+
+### Lidarr
+
+With `--lidarr-api-key`, `seekd` serves the parts of two APIs that Lidarr uses, at `/lidarr/newznab/api` and `/lidarr/sabnzbd/api` (`crates/slsk-daemon/src/lidarr/`); without it both answer 404. [Hosting](hosting.md#connect-lidarr) covers setting it up.
+
+`newznab` turns an album search into one Soulseek search through `search::collect`, which MCP uses too. `matching::releases` groups the results by user and folder, with disc folders under the album's, and keeps the folders that are clearly the album: Lidarr can't check that, since every title carries the names it asked for. `quality` writes the quality in the words Lidarr's parser reads. A release's id and publish date come from a hash of its user, folder and title, because Lidarr's blocklist goes by title and exact date. `Hub` counts every search anyone starts (`search::Pace`); only Lidarr's wait for room.
+
+The `.nzb` Lidarr fetches holds the user and the files as encoded JSON, and Lidarr hands it unchanged to `sabnzbd`, which makes it a job (`jobs.rs`). A job sends `Command::DownloadInto` for each file, into a folder named after the job's id, so no other download writes there and Lidarr can delete it as a whole. `Jobs::run` follows the engine's events and matches transfers to jobs by that folder, not by transfer id. Jobs are kept in `lidarr.json` in the data folder; once logged in after a restart, a job asks again for files no transfer is left for.
+
+Tests: `crates/slsk-daemon/tests/lidarr.rs` sends the requests Lidarr sends to a `seekd` with a fake server and peer; the unit tests in `matching.rs`, `quality.rs` and `jobs.rs` cover the rules.
 
 ## Connection kinds
 

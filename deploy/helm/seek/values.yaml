@@ -78,6 +78,15 @@ appSecret:
 mcp:
   enabled: false
 
+# Lets Lidarr search and download through seekd, as a Newznab indexer and a
+# SABnzbd download client. The secret holds a key of its own, not the access
+# token; it can be the same secret as auth.existingSecret. See
+# docs/hosting.md.
+lidarr:
+  enabled: false
+  existingSecret: ""
+  key: lidarr-api-key
+
 # The port other Soulseek users connect to. Soulseek only tells the server a
 # port number; the server pairs it with the address our connection to it
 # comes from. So peers reach us only if traffic to that address and port

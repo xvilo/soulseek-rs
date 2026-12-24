@@ -78,6 +78,10 @@ spec:
             - name: SEEK_MCP
               value: "true"
             {{- end }}
+            {{- if .Values.lidarr.enabled }}
+            - name: SEEK_LIDARR_API_KEY_FILE
+              value: /run/secrets/seek-lidarr/{{ .Values.lidarr.key }}
+            {{- end }}
             {{- if $withAccount }}
             - name: SEEK_USERNAME
               valueFrom:
@@ -157,6 +161,11 @@ spec:
               mountPath: /run/secrets/seek-app
               readOnly: true
             {{- end }}
+            {{- if .Values.lidarr.enabled }}
+            - name: lidarr
+              mountPath: /run/secrets/seek-lidarr
+              readOnly: true
+            {{- end }}
             - name: data
               mountPath: /data
             - name: downloads
@@ -190,6 +199,14 @@ spec:
             items:
               - key: {{ .Values.appSecret.key }}
                 path: {{ .Values.appSecret.key }}
+        {{- end }}
+        {{- if .Values.lidarr.enabled }}
+        - name: lidarr
+          secret:
+            secretName: {{ required "lidarr.enabled needs lidarr.existingSecret: the secret with the key Lidarr sends" .Values.lidarr.existingSecret }}
+            items:
+              - key: {{ .Values.lidarr.key }}
+                path: {{ .Values.lidarr.key }}
         {{- end }}
         {{- range $name := list "data" "downloads" }}
         {{- $volume := index $.Values.persistence $name }}

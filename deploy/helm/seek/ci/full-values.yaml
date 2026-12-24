@@ -29,3 +29,6 @@ database:
       storageClass: fast
 mcp:
   enabled: true
+lidarr:
+  enabled: true
+  existingSecret: seek-lidarr

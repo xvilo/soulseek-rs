@@ -91,6 +91,8 @@ When Lidarr itself refuses to import an album, it stays in Lidarr's queue for th
 
 Seek and Lidarr already mount the same NAS share, at `/downloads` and `/mnt/content/downloads`. No volume changes are needed, only a remote path mapping in Lidarr: host `seek.seek.svc.cluster.local`, remote `/downloads/`, local `/mnt/content/downloads/`. Lidarr talks to Seek inside the cluster, so the key never crosses the internet.
 
+Checked against Lidarr 3.1.6 in a container: both Test buttons, a search, a refused download that was blocklisted and replaced, an import and the clean-up.
+
 Changes in the `flux` repository: the key in the encrypted `seek-auth` secret, and `lidarr.enabled` in the release. Adding the indexer, download client and path mapping in Lidarr is done by hand.
 
 Lidarr's Usenet retention has to stay at 0, its default, or it rejects the made-up dates as too old.
