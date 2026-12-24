@@ -11,6 +11,7 @@ pub mod connect;
 pub use slsk_demo as demo;
 pub mod fonts;
 pub mod inputs;
+pub mod link_scheme;
 pub mod menus;
 pub mod model;
 pub mod notifier;

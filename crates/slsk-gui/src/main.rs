@@ -54,6 +54,17 @@ fn main() {
         choice => choice,
     };
 
+    // A debug build would leave links pointing into a build folder.
+    if !demo_mode && !cfg!(debug_assertions) {
+        std::thread::spawn(|| {
+            let registered =
+                std::env::current_exe().and_then(|exe| slsk_gui::link_scheme::register(&exe));
+            if let Err(err) = registered {
+                eprintln!("Seek won't open seek:// links: {err}");
+            }
+        });
+    }
+
     // The demo never touches the real data folder, so it can run next to a
     // real session.
     let mut remote = false;
