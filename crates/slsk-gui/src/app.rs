@@ -14,7 +14,7 @@ use gpui::{
 };
 use slsk_config::credentials::CredentialStore;
 use slsk_config::resolved::ResolvedTheme;
-use slsk_config::servers::{SavedServer, ServerFiles, Servers};
+use slsk_config::servers::{SavedServer, ServerFiles, Servers, host_of};
 use slsk_config::settings::Settings;
 use slsk_config::theme::ThemeLibrary;
 use slsk_config::watch::watch_themes;
@@ -183,6 +183,8 @@ pub struct UiState {
     pub dismissed_notices: usize,
     pub form_errors: HashMap<crate::model::settings_form::Field, String>,
     pub update_status: Option<UpdateStatus>,
+    /// Asking whether to log a shared seekd out of Soulseek.
+    pub confirm_log_out: bool,
 }
 
 /// How the last update check went, shown under Settings → Account.
@@ -220,6 +222,7 @@ impl Default for UiState {
             dismissed_notices: 0,
             form_errors: HashMap::new(),
             update_status: None,
+            confirm_log_out: false,
         }
     }
 }
@@ -534,11 +537,23 @@ impl SeekApp {
 
     pub fn open_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
         self.ui.settings_page = page;
+        self.ui.confirm_log_out = false;
         self.select_section(Section::Settings, cx);
     }
 
     fn notice(&mut self, level: NoticeLevel, text: String) {
         self.state.apply(&Event::Notice { level, text });
+    }
+
+    /// What the server in use is called; `None` on this computer.
+    pub fn current_server_name(&self) -> Option<String> {
+        let url = self.current_server.as_ref()?;
+        let saved = self
+            .servers
+            .iter()
+            .flatten()
+            .find(|server| server.url == *url);
+        Some(saved.map_or_else(|| host_of(url), |server| server.name.clone()))
     }
 
     /// Starts Seek again attached to `server`, or on this computer for
@@ -861,6 +876,7 @@ impl SeekApp {
 
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {
         self.ui.has_logged_in = false;
+        self.ui.confirm_log_out = false;
         self.client.send(Command::Disconnect);
         cx.notify();
     }

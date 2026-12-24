@@ -51,6 +51,7 @@ pub fn sidebar(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         )
         .on_click(cx.listener(move |app, _, _, cx| {
             app.ui.settings_page = page;
+            app.ui.confirm_log_out = false;
             cx.notify();
         }))
         .child(page.title())
@@ -139,10 +140,72 @@ fn field(app: &SeekApp, label: &str, field: Field, hint: Option<&str>) -> impl I
     labelled_field(label, input, width, hint, error, &app.theme)
 }
 
+/// Leaving the server and logging it out of Soulseek are easy to mix up,
+/// and the second stops it for everyone who uses it, so that one asks.
+fn connected_server(app: &SeekApp, name: &str, cx: &mut Context<SeekApp>) -> Div {
+    let theme = &app.theme;
+    let row = || div().flex().flex_wrap().gap(theme.unit * 2.0);
+    let column = group(&format!("Connected to {name}"), theme)
+        .child(note(
+            format!("Disconnect to run Seek on this computer again. {name} keeps running."),
+            theme,
+        ))
+        .child(
+            row()
+                .child(
+                    button("server-disconnect", "Disconnect", Variant::Secondary, theme)
+                        .debug_selector(|| "server-disconnect".into())
+                        .on_click(cx.listener(|app, _, _, cx| app.switch_server(None, cx))),
+                )
+                .when(!app.ui.confirm_log_out, |row| {
+                    row.child(
+                        button(
+                            "server-log-out",
+                            format!("Log {name} out of Soulseek…"),
+                            Variant::Ghost,
+                            theme,
+                        )
+                        .debug_selector(|| "server-log-out".into())
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.ui.confirm_log_out = true;
+                            cx.notify();
+                        })),
+                    )
+                }),
+        );
+    if !app.ui.confirm_log_out {
+        return column;
+    }
+    column
+        .child(note(
+            format!(
+                "Log {name} out of Soulseek? Its searches and downloads stop for everyone who uses it, until someone logs it in again."
+            ),
+            theme,
+        ))
+        .child(
+            row()
+                .child(
+                    button("log-out-confirm", "Log out", Variant::Danger, theme)
+                        .debug_selector(|| "log-out-confirm".into())
+                        .on_click(cx.listener(|app, _, _, cx| app.disconnect(cx))),
+                )
+                .child(
+                    button("log-out-cancel", "Cancel", Variant::Ghost, theme)
+                        .debug_selector(|| "log-out-cancel".into())
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.ui.confirm_log_out = false;
+                            cx.notify();
+                        })),
+                ),
+        )
+}
+
 fn account(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
     let theme = app.theme.clone();
     let c = theme.colors;
     let username = app.settings().account.username;
+    let server = app.current_server_name();
     let card = div()
         .flex()
         .items_center()
@@ -165,10 +228,14 @@ fn account(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
                 )
                 .child(note(connection_label(&app.state.connection), &theme)),
         )
-        .child(
-            button("account-log-out", "Log out", Variant::Danger, &theme)
-                .on_click(cx.listener(|app, _, _, cx| app.disconnect(cx))),
-        );
+        .when(server.is_none(), |card| {
+            card.child(
+                button("account-log-out", "Log out", Variant::Danger, &theme)
+                    .debug_selector(|| "account-log-out".into())
+                    .on_click(cx.listener(|app, _, _, cx| app.disconnect(cx))),
+            )
+        });
+    let connected = server.map(|name| connected_server(app, &name, cx));
     let forget = group("Password", &theme)
         .child(note(
             "Your password is kept in the macOS keychain, never in the settings file.",
@@ -208,6 +275,7 @@ fn account(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .flex_col()
         .gap(theme.gap * 2.0)
         .child(card)
+        .children(connected)
         .child(forget)
         .when(!app.remote, |column| column.child(updates))
         .child(version(app, cx))

@@ -72,6 +72,8 @@ Connect only to a `seekd` you trust: it handles your Soulseek login.
 
 Servers are saved with their names and addresses in `servers.toml` in the config folder and their access tokens in the keychain. Settings → Servers (in both apps) lists them next to "This computer", to switch to or forget. The apps open wherever they ran last. When that server can't be reached, they run on this computer and say so on the login screen. `--server NAME` picks a saved server from the command line and `--local` this computer.
 
+To leave a server in the desktop app, press "Disconnect" under Settings → Account. Seek starts again on this computer, and the server keeps running. "Log … out of Soulseek" next to it is something else: it ends the server's own Soulseek session, for everyone who uses it.
+
 If the connection drops later, the app shows a notice, keeps trying every few seconds, and catches up when it's back. Folder paths in an attached app are paths on the machine `seekd` runs on, so "open folder" buttons don't open anything locally.
 
 ## Pair a device

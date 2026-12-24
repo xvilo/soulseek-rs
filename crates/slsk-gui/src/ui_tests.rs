@@ -1397,6 +1397,46 @@ fn the_login_card_leads_back_to_this_computer(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_connected_server_can_be_left_without_logging_it_out(cx: &mut TestAppContext) {
+    let (_root, files) = server_files(&[HOME]);
+    let mut h = open_with(cx, |startup| {
+        startup.servers = Some(files);
+        startup.current_server = Some("wss://seek.example.com/api/ws".into());
+    });
+    h.send(logged_in());
+    h.app.update_in(h.cx, |app, _, cx| {
+        app.open_settings(crate::app::SettingsPage::Account, cx);
+    });
+    assert!(!h.shows("account-log-out"));
+    h.sent();
+
+    h.click("server-log-out");
+    assert!(h.shows("log-out-confirm"));
+    h.click("log-out-cancel");
+    assert!(!h.shows("log-out-confirm"));
+    h.click("server-disconnect");
+    assert_eq!(h.restarts(), vec![vec!["--local".to_owned()]]);
+    assert!(!h.sent().contains(&Command::Disconnect));
+
+    h.click("server-log-out");
+    h.click("log-out-confirm");
+    assert!(h.sent().contains(&Command::Disconnect));
+}
+
+#[gpui::test]
+fn on_this_computer_log_out_needs_no_question(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    h.send(logged_in());
+    h.app.update_in(h.cx, |app, _, cx| {
+        app.open_settings(crate::app::SettingsPage::Account, cx);
+    });
+    assert!(!h.shows("server-disconnect"));
+    h.sent();
+    h.click("account-log-out");
+    assert!(h.sent().contains(&Command::Disconnect));
+}
+
+#[gpui::test]
 fn settings_add_a_server_from_a_pasted_link_and_forget_it(cx: &mut TestAppContext) {
     let (_root, files) = server_files(&[NAS]);
     let mut h = open_with(cx, |startup| startup.servers = Some(files.clone()));

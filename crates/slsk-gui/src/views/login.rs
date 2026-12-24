@@ -9,7 +9,6 @@ use gpui::{
     pulsating_between, px,
 };
 use gpui_component::switch::Switch;
-use slsk_config::servers::host_of;
 use slsk_core::api::ConnectionState;
 
 use crate::app::SeekApp;
@@ -163,12 +162,8 @@ fn unreachable(app: &SeekApp, cx: &mut Context<SeekApp>) -> Option<impl IntoElem
 
 fn where_seek_runs(app: &SeekApp, cx: &mut Context<SeekApp>) -> Option<impl IntoElement> {
     let theme = &app.theme;
-    let servers = app.servers.as_ref()?;
-    let current = app.current_server.as_ref().map(|url| {
-        let name = servers
-            .iter()
-            .find(|server| server.url == *url)
-            .map_or_else(|| host_of(url), |server| server.name.clone());
+    app.servers.as_ref()?;
+    let current = app.current_server_name().map(|name| {
         div()
             .flex()
             .flex_col()
