@@ -116,6 +116,19 @@ pub fn clock(time: SystemTime, zone: &TimeZone) -> String {
     )
 }
 
+/// Like "25 Dec 2026 17:04".
+pub fn date_time(time: SystemTime, zone: &TimeZone) -> String {
+    Timestamp::try_from(time).map_or_else(
+        |_| String::new(),
+        |timestamp| {
+            timestamp
+                .to_zoned_datetime(zone.clone())
+                .strftime("%-d %b %Y %H:%M")
+                .to_string()
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use slsk_proto::types::FileAttributes;

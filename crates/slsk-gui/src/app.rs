@@ -30,6 +30,7 @@ use slsk_core::{Client, EventReceiver};
 use slsk_update::{Outcome, Updater};
 
 use crate::connect::{ConnectEvent, ConnectPanel, ConnectServices};
+use crate::emoji::EmojiUi;
 use crate::inputs::Inputs;
 use crate::model::picture;
 use crate::model::search::{ResultRow, SearchFilters, Sort, result_rows};
@@ -196,6 +197,7 @@ pub struct UiState {
     pub users_tab: UsersTab,
     pub context_menu: Option<ContextMenu>,
     pub user_card: Option<UserCard>,
+    pub emoji: EmojiUi,
     /// The message just copied, which says so for a moment.
     pub copied_message: Option<String>,
     pub remember_password: bool,
@@ -240,6 +242,7 @@ impl Default for UiState {
             users_tab: UsersTab::Buddies,
             context_menu: None,
             user_card: None,
+            emoji: EmojiUi::default(),
             copied_message: None,
             remember_password: true,
             has_logged_in: false,
@@ -292,7 +295,7 @@ pub struct SeekApp {
     notify: Option<fn(&Alert) -> tokio::sync::oneshot::Receiver<()>>,
     /// The last alert that was due a notification, shown or not.
     pub last_alert: Option<Alert>,
-    server_files: Option<ServerFiles>,
+    pub(crate) server_files: Option<ServerFiles>,
     quit_with_daemon: bool,
     pub servers: Option<Vec<SavedServer>>,
     pub current_server: Option<String>,
@@ -388,6 +391,7 @@ impl SeekApp {
             _theme_watch: theme_watch,
             _subscriptions: subscriptions,
         };
+        app.load_recent_emoji();
         for error in theme_errors {
             app.notice(NoticeLevel::Warning, error.to_string());
         }
@@ -920,6 +924,7 @@ impl SeekApp {
         self.ui.search_views.insert(id, SearchView::default());
         self.ui.active_search = Some(id);
         self.ui.section = Section::Search;
+        self.ui.emoji.picker = None;
         Inputs::set(&self.inputs.search_query, "", window, cx);
         self.inputs
             .show_filters(&SearchFilters::default(), window, cx);
@@ -945,6 +950,7 @@ impl SeekApp {
         self.ui.browse_expanded.clear();
         self.ui.browse_folder = None;
         self.ui.section = Section::Browse;
+        self.ui.emoji.picker = None;
         cx.notify();
     }
 
@@ -956,6 +962,7 @@ impl SeekApp {
         self.state.mark_private_chat_read(username);
         self.ui.active_chat = Some(username.to_owned());
         self.ui.section = Section::Chat;
+        self.ui.emoji.picker = None;
         self.chat_scroll.scroll_to_bottom();
         cx.notify();
     }
@@ -965,12 +972,14 @@ impl SeekApp {
         self.ui.active_room = Some(room.to_owned());
         self.ui.show_room_browser = false;
         self.ui.section = Section::Rooms;
+        self.ui.emoji.picker = None;
         self.chat_scroll.scroll_to_bottom();
         cx.notify();
     }
 
     pub fn select_section(&mut self, section: Section, cx: &mut Context<Self>) {
         self.ui.section = section;
+        self.ui.emoji.picker = None;
         self.ui.context_menu = None;
         self.ui.user_card = None;
         self.mark_visible_conversation_read();

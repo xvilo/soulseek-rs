@@ -4,6 +4,7 @@
 pub mod credentials;
 pub mod instance;
 pub mod paths;
+pub mod recent_emoji;
 pub mod resolved;
 pub mod servers;
 pub mod settings;

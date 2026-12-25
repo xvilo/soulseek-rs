@@ -6,6 +6,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::slider::{SliderEvent, SliderState, SliderValue};
 use slsk_config::settings::Settings;
 use slsk_core::api::Command;
+use slsk_core::emoji::replace_codes;
 
 use crate::app::SeekApp;
 use crate::model::search::{MEGABYTE, SearchFilters, filters_from_text};
@@ -21,6 +22,7 @@ pub struct Inputs {
     pub filter_extensions: Entity<InputState>,
     pub chat_composer: Entity<InputState>,
     pub room_composer: Entity<InputState>,
+    pub emoji_search: Entity<InputState>,
     pub new_chat: Entity<InputState>,
     pub browse_user: Entity<InputState>,
     pub add_user: Entity<InputState>,
@@ -87,6 +89,7 @@ impl Inputs {
             filter_extensions: input("flac mp3", window, cx),
             chat_composer: input("Message", window, cx),
             room_composer: input("Message the room", window, cx),
+            emoji_search: input("Search emoji", window, cx),
             new_chat: input("Message a user", window, cx),
             browse_user: input("Browse a user", window, cx),
             add_user: input("Username", window, cx),
@@ -144,6 +147,7 @@ impl Inputs {
             on_enter(&inputs.accent_hex, window, cx, SeekApp::apply_accent_hex),
             on_enter(&inputs.custom_font, window, cx, SeekApp::apply_custom_font),
         ];
+        subscriptions.extend(crate::emoji::subscribe(&inputs, window, cx));
         subscriptions.push(cx.subscribe_in(
             &inputs.font_scale,
             window,
@@ -288,8 +292,10 @@ impl SeekApp {
             .inputs
             .take(&self.inputs.chat_composer.clone(), window, cx);
         if !text.is_empty() {
-            self.client
-                .send(Command::SendPrivateMessage { username, text });
+            self.client.send(Command::SendPrivateMessage {
+                username,
+                text: replace_codes(&text),
+            });
         }
     }
 
@@ -301,7 +307,10 @@ impl SeekApp {
             .inputs
             .take(&self.inputs.room_composer.clone(), window, cx);
         if !text.is_empty() {
-            self.client.send(Command::SayInRoom { room, text });
+            self.client.send(Command::SayInRoom {
+                room,
+                text: replace_codes(&text),
+            });
         }
     }
 

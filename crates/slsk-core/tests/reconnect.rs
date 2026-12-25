@@ -3,7 +3,7 @@ mod support;
 use std::time::Duration;
 
 use slsk_core::EngineConfig;
-use slsk_core::api::{Command, ConnectionState, Event};
+use slsk_core::api::{Command, ConnectionState, Event, GapReason};
 use slsk_proto::server::{FromServer, ToServer};
 use support::{FakeServer, RETRY_DELAY, TestClient};
 
@@ -231,4 +231,20 @@ async fn a_server_that_keeps_talking_stays_connected() {
         })
         .await;
     assert_eq!(state, ConnectionState::Disconnected { reason: None });
+}
+
+#[tokio::test]
+async fn a_login_after_a_lost_connection_records_the_time_in_between() {
+    let (mut server, mut client) = support::logged_in(|_| {}).await;
+    let before = std::time::SystemTime::now();
+    server.drop_connection();
+    server.accept_login("back").await;
+    let gap = client
+        .expect_event(|event| match event {
+            Event::GapRecorded(gap) => Some(*gap),
+            _ => None,
+        })
+        .await;
+    assert_eq!(gap.reason, GapReason::ServerDisconnected);
+    assert!(gap.from <= before && gap.to > before, "{gap:?}");
 }

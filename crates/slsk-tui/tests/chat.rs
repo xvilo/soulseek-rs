@@ -2,7 +2,7 @@ mod common;
 
 use common::{Harness, at_minute};
 use crossterm::event::KeyCode;
-use slsk_core::api::{ChatLine, Command, Event, RoomMember, RoomSummary};
+use slsk_core::api::{ChatLine, Command, Event, Gap, GapReason, RoomMember, RoomSummary};
 use slsk_proto::types::{UserStats, UserStatus};
 
 fn line(user: &str, text: &str, minute: u64, incoming: bool) -> ChatLine {
@@ -88,6 +88,27 @@ fn actions_and_packed_messages_are_spelled_out() {
 }
 
 #[test]
+fn time_offline_shows_between_the_messages_around_it() {
+    let mut harness = Harness::logged_in();
+    private(&mut harness, "erin", "before", 0, true);
+    private(&mut harness, "erin", "after", 30, true);
+    harness.event(Event::GapRecorded(Gap {
+        from: at_minute(5),
+        to: at_minute(20),
+        reason: GapReason::ServerDisconnected,
+    }));
+    harness.key(KeyCode::F(4));
+    let screen = harness.render(160, 30);
+    let place = |text: &str| {
+        screen
+            .find(text)
+            .unwrap_or_else(|| panic!("{text} is not in\n{screen}"))
+    };
+    let note = place("Seek wasn't connected to the Soulseek server from 1 Jan 1970 20:20 to");
+    assert!(place("before") < note && note < place("after"), "{screen}");
+}
+
+#[test]
 fn private_chat_shows_conversations_and_messages() {
     let mut harness = private_chats();
     harness.key(KeyCode::F(4));
@@ -117,6 +138,22 @@ fn typing_and_enter_sends_a_private_message() {
         vec![Command::SendPrivateMessage {
             username: "erin".into(),
             text: "see you q".into()
+        }]
+    );
+}
+
+#[test]
+fn emoji_names_are_sent_as_emoji() {
+    let mut harness = private_chats();
+    harness.key(KeyCode::F(4));
+    harness.key(KeyCode::Enter);
+    harness.type_text("at 10:30 :+1:");
+    harness.key(KeyCode::Enter);
+    assert_eq!(
+        harness.sent(),
+        vec![Command::SendPrivateMessage {
+            username: "erin".into(),
+            text: "at 10:30 👍".into()
         }]
     );
 }

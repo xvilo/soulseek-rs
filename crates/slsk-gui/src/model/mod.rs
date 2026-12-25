@@ -3,6 +3,7 @@
 
 pub mod browse;
 pub mod chat;
+pub mod emoji;
 pub mod format;
 pub mod picture;
 pub mod search;

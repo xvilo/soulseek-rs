@@ -5,8 +5,11 @@
 pub mod alert;
 pub mod api;
 pub mod chat_content;
+pub mod chat_log;
 pub mod client;
 pub mod color;
+#[cfg(feature = "emoji")]
+pub mod emoji;
 pub mod pairing;
 pub mod pending_browses;
 pub mod remote;

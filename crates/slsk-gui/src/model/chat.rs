@@ -2,8 +2,9 @@
 
 use std::time::{Duration, SystemTime};
 
-use slsk_core::api::ChatLine;
+use slsk_core::api::{ChatLine, Gap};
 use slsk_core::chat_content::ChatContent;
+use slsk_core::chat_log::{LogItem, Missing, with_gaps};
 
 /// Messages from the same person closer together than this share one header.
 /// A `/me` line stands alone, since it says the name itself.
@@ -18,21 +19,34 @@ pub struct MessageGroup {
     pub lines: Vec<(usize, Option<ChatContent>)>,
 }
 
-pub fn group_messages<'a>(lines: impl IntoIterator<Item = &'a ChatLine>) -> Vec<MessageGroup> {
-    let mut groups: Vec<MessageGroup> = Vec::new();
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogEntry {
+    Group(MessageGroup),
+    Missing(Missing),
+}
+
+pub fn log_entries<'a>(
+    lines: impl IntoIterator<Item = &'a ChatLine>,
+    gaps: impl IntoIterator<Item = &'a Gap>,
+) -> Vec<LogEntry> {
+    let mut entries: Vec<LogEntry> = Vec::new();
     let mut last_time = SystemTime::UNIX_EPOCH;
-    for (index, line) in lines.into_iter().enumerate() {
+    for item in with_gaps(lines, gaps) {
+        let (index, line) = match item {
+            LogItem::Line(index, line) => (index, line),
+            LogItem::Missing(missing) => {
+                entries.push(LogEntry::Missing(missing));
+                continue;
+            }
+        };
         let content = line.content();
-        if content == Some(ChatContent::Hidden) {
-            continue;
-        }
         let is_action = matches!(content, Some(ChatContent::Action(_)));
         let close_in_time = line
             .time
             .duration_since(last_time)
             .is_ok_and(|gap| gap < GROUP_GAP);
-        match groups.last_mut() {
-            Some(group)
+        match entries.last_mut() {
+            Some(LogEntry::Group(group))
                 if group.username == line.username
                     && close_in_time
                     && !is_action
@@ -40,15 +54,15 @@ pub fn group_messages<'a>(lines: impl IntoIterator<Item = &'a ChatLine>) -> Vec<
             {
                 group.lines.push((index, content));
             }
-            _ => groups.push(MessageGroup {
+            _ => entries.push(LogEntry::Group(MessageGroup {
                 username: line.username.clone(),
                 time: line.time,
                 lines: vec![(index, content)],
-            }),
+            })),
         }
         last_time = line.time;
     }
-    groups
+    entries
 }
 
 /// Up to two letters: the first letters of the first two words, or the
@@ -89,6 +103,16 @@ pub fn name_hue(name: &str) -> f32 {
 mod tests {
     use super::*;
 
+    fn groups(lines: &[ChatLine], gaps: &[Gap]) -> Vec<MessageGroup> {
+        log_entries(lines, gaps)
+            .into_iter()
+            .filter_map(|entry| match entry {
+                LogEntry::Group(group) => Some(group),
+                LogEntry::Missing(_) => None,
+            })
+            .collect()
+    }
+
     fn line(user: &str, secs: u64) -> ChatLine {
         ChatLine {
             username: user.into(),
@@ -106,7 +130,7 @@ mod tests {
             line("bob", 70),
             line("amy", 80),
         ];
-        let groups = group_messages(&lines);
+        let groups = groups(&lines, &[]);
         let shape: Vec<(&str, Vec<usize>)> = groups
             .iter()
             .map(|group| {
@@ -126,7 +150,7 @@ mod tests {
         let mut lines = [0, 1, 2, 3, 4].map(|secs| line("amy", secs));
         lines[1].text = greeting.into();
         lines[3].text = "/me waves".into();
-        let shape: Vec<Vec<usize>> = group_messages(&lines)
+        let shape: Vec<Vec<usize>> = groups(&lines, &[])
             .iter()
             .map(|group| group.lines.iter().map(|(index, _)| *index).collect())
             .collect();
@@ -134,9 +158,23 @@ mod tests {
     }
 
     #[test]
+    fn a_gap_splits_a_group() {
+        let lines = [line("amy", 0), line("amy", 60)];
+        let at = |secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
+        let gap = Gap {
+            from: at(10),
+            to: at(50),
+            reason: slsk_core::api::GapReason::DaemonDown,
+        };
+        assert_eq!(groups(&lines, &[gap]).len(), 2);
+        let entries = log_entries(&lines, &[gap]);
+        assert!(matches!(entries[1], LogEntry::Missing(_)), "{entries:?}");
+    }
+
+    #[test]
     fn a_long_pause_starts_a_new_group() {
         let lines = [line("amy", 0), line("amy", 10 * 60)];
-        assert_eq!(group_messages(&lines).len(), 2);
+        assert_eq!(groups(&lines, &[]).len(), 2);
     }
 
     #[test]

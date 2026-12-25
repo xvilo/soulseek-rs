@@ -8,8 +8,9 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use slsk_core::api::ChatLine;
+use slsk_core::api::{ChatLine, Gap};
 use slsk_core::chat_content::ChatContent;
+use slsk_core::chat_log::{LogItem, with_gaps};
 use unicode_width::UnicodeWidthStr;
 
 use crate::format;
@@ -20,17 +21,28 @@ pub fn draw(
     frame: &mut Frame,
     area: Rect,
     messages: &VecDeque<ChatLine>,
+    gaps: &VecDeque<Gap>,
     scroll: usize,
     utc_offset: FixedOffset,
     theme: &Theme,
 ) {
     let width = usize::from(area.width);
     let mut lines: Vec<Line> = Vec::new();
-    for message in messages {
+    for item in with_gaps(messages, gaps) {
+        let message = match item {
+            LogItem::Line(_, message) => message,
+            LogItem::Missing(missing) => {
+                let note = missing.text(|time| format::date_time(time, utc_offset));
+                for text in wrap(&note, width) {
+                    lines.push(Line::styled(text, theme.warning()));
+                }
+                for _ in 0..theme.row_gap {
+                    lines.push(Line::default());
+                }
+                continue;
+            }
+        };
         let content = message.content();
-        if content == Some(ChatContent::Hidden) {
-            continue;
-        }
         let action = matches!(content, Some(ChatContent::Action(_)));
         let said = match content {
             Some(ChatContent::Action(text)) => text,

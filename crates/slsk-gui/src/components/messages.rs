@@ -11,7 +11,7 @@ use slsk_core::api::{ChatLine, UNSUPPORTED_MESSAGE};
 use slsk_core::chat_content::ChatContent;
 
 use crate::app::SeekApp;
-use crate::model::chat::group_messages;
+use crate::model::chat::{LogEntry, log_entries};
 use crate::model::format;
 use crate::theme::SeekTheme;
 
@@ -28,7 +28,15 @@ pub fn message_list(
     let mut rows = Vec::new();
     // One line per message, like a log: time, name, text. A run of lines
     // from one person names them once.
-    for group in group_messages(lines.iter()) {
+    for (place, entry) in log_entries(lines, &app.state.gaps).into_iter().enumerate() {
+        let group = match entry {
+            LogEntry::Group(group) => group,
+            LogEntry::Missing(missing) => {
+                let note = missing.text(|time| format::date_time(time, &zone));
+                rows.push(missing_note(note, place, theme));
+                continue;
+            }
+        };
         let name_color = if group.username == own_name {
             c.accent
         } else {
@@ -126,6 +134,23 @@ pub fn message_list(
         })
 }
 
+fn missing_note(note: String, place: usize, theme: &SeekTheme) -> gpui::Div {
+    let c = theme.colors;
+    let line = || div().flex_1().min_w(px(16.0)).h(px(1.0)).bg(c.border);
+    div()
+        .debug_selector(move || format!("missing-{place}"))
+        .flex()
+        .items_center()
+        .gap(theme.unit * 2.0)
+        .px(theme.unit * 3.0)
+        .py(theme.unit * 1.5)
+        .text_size(theme.text.small)
+        .text_color(c.warning)
+        .child(line())
+        .child(div().min_w_0().child(note))
+        .child(line())
+}
+
 fn said(
     line: &ChatLine,
     index: usize,
@@ -181,17 +206,4 @@ fn said(
                 .into_any_element()
         }
     }
-}
-
-/// The message box under a conversation.
-pub fn composer(
-    input: &gpui::Entity<gpui_component::input::InputState>,
-    theme: &SeekTheme,
-) -> impl IntoElement {
-    div()
-        .flex_none()
-        .px(theme.unit * 3.0)
-        .pb(theme.unit * 3.0)
-        .pt(theme.unit)
-        .child(crate::components::text_field::text_field(input, theme))
 }

@@ -74,6 +74,15 @@ pub fn clock_time(time: SystemTime, offset: FixedOffset) -> String {
         .to_string()
 }
 
+/// Like "25 Dec 2026 17:04".
+#[must_use]
+pub fn date_time(time: SystemTime, offset: FixedOffset) -> String {
+    DateTime::<chrono::Utc>::from(time)
+        .with_timezone(&offset)
+        .format("%-d %b %Y %H:%M")
+        .to_string()
+}
+
 /// Whole percent, never above 100, and 0 for an empty file.
 #[must_use]
 pub fn percent(done: u64, total: u64) -> u16 {

@@ -91,6 +91,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         frame,
         log,
         &room.messages,
+        &app.state.gaps,
         app.rooms.scroll,
         app.utc_offset,
         theme,

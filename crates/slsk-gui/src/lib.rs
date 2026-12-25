@@ -8,6 +8,7 @@ pub mod actions;
 pub mod app;
 pub mod components;
 pub mod connect;
+pub mod emoji;
 pub use slsk_demo as demo;
 pub mod fonts;
 pub mod inputs;

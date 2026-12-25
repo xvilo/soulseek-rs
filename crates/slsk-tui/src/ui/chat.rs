@@ -97,6 +97,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         frame,
         log,
         &app.state.private_chats[current].messages,
+        &app.state.gaps,
         app.chat.scroll,
         app.utc_offset,
         theme,

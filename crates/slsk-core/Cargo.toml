@@ -26,6 +26,8 @@ serde_json.workspace = true
 rlimit.workspace = true
 
 [features]
+# The emoji the picker offers, for front-ends that have one.
+emoji = ["slsk-model/emoji"]
 # Attaching to a running daemon (`seekd`) instead of starting an engine.
 remote = ["dep:slsk-remote"]
 ts = ["slsk-model/ts"]

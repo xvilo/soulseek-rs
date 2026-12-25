@@ -1531,7 +1531,7 @@ fn opening_an_alerts_target_shows_the_conversation(cx: &mut TestAppContext) {
 mod people {
     use std::time::Duration;
 
-    use slsk_core::api::{ChatLine, RoomMember, UserInfo};
+    use slsk_core::api::{ChatLine, Gap, GapReason, RoomMember, UserInfo};
     use slsk_proto::types::{UserStats, UserStatus};
 
     use super::*;
@@ -1568,6 +1568,19 @@ mod people {
             .update(h.cx, |app, cx| app.select_section(Section::Rooms, cx));
         h.sent();
         h
+    }
+
+    #[gpui::test]
+    fn time_offline_shows_after_the_messages_before_it(cx: &mut TestAppContext) {
+        let mut h = in_a_room_with_bob(cx, &["hi"]);
+        assert!(!h.shows("missing-1"));
+        let now = std::time::SystemTime::now();
+        h.send(Event::GapRecorded(Gap {
+            from: now + Duration::from_mins(1),
+            to: now + Duration::from_mins(9),
+            reason: GapReason::DaemonDown,
+        }));
+        assert!(h.shows("missing-1"));
     }
 
     #[gpui::test]
@@ -1657,5 +1670,180 @@ mod people {
         h.click("unsupported-1");
         let copied = h.cx.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(copied.as_deref(), Some(poll));
+    }
+}
+
+mod emoji {
+    use slsk_config::paths::Paths;
+    use slsk_config::recent_emoji::RecentEmoji;
+
+    use super::*;
+    use crate::app::Section;
+
+    /// In a room, with the cursor in the message box.
+    fn writing(cx: &mut TestAppContext, change: impl FnOnce(&mut Startup)) -> Harness<'_> {
+        let mut h = open_with(cx, change);
+        h.send(logged_in());
+        h.send(Event::RoomJoined {
+            room: "indie".into(),
+            members: Vec::new(),
+        });
+        h.app
+            .update(h.cx, |app, cx| app.select_section(Section::Rooms, cx));
+        h.app.update_in(h.cx, |app, window, cx| {
+            let composer = app.inputs.room_composer.clone();
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+        });
+        h.cx.run_until_parked();
+        h.sent();
+        h
+    }
+
+    impl Harness<'_> {
+        fn types(&mut self, text: &str) {
+            self.cx.simulate_input(text);
+            self.cx.run_until_parked();
+        }
+
+        fn presses(&mut self, keys: &str) {
+            self.cx.simulate_keystrokes(keys);
+            self.cx.run_until_parked();
+        }
+
+        fn message(&mut self) -> String {
+            self.app.read_with(self.cx, |app, cx| {
+                app.inputs.text(&app.inputs.room_composer, cx)
+            })
+        }
+
+        fn said(&mut self) -> Vec<String> {
+            self.sent()
+                .into_iter()
+                .filter_map(|command| match command {
+                    Command::SayInRoom { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    #[gpui::test]
+    fn enter_picks_the_match_and_only_then_sends(cx: &mut TestAppContext) {
+        let mut h = writing(cx, |_| {});
+        h.types("nice :smi");
+        assert!(h.shows("emoji-matches"));
+        h.presses("enter");
+        assert_eq!(h.message(), "nice 😄");
+        assert!(!h.shows("emoji-matches"));
+        assert_eq!(h.said(), [""; 0]);
+        h.presses("enter");
+        assert_eq!(h.said(), ["nice 😄"]);
+    }
+
+    #[gpui::test]
+    fn arrows_choose_a_match_and_escape_leaves_the_text(cx: &mut TestAppContext) {
+        let mut h = writing(cx, |_| {});
+        h.types(":smi");
+        h.presses("down tab");
+        assert_eq!(h.message(), "😏");
+        h.types(":smi");
+        h.presses("up up enter");
+        assert_eq!(h.message(), "😏😈");
+        h.types(" :smi");
+        h.presses("escape");
+        assert!(!h.shows("emoji-matches"));
+        h.types("l");
+        assert!(!h.shows("emoji-matches"), "still the same code");
+        h.presses("enter");
+        assert_eq!(h.said(), ["😏😈 :smil"]);
+        h.types(":smi");
+        h.click("emoji-match-2");
+        assert_eq!(h.message(), "😃");
+    }
+
+    #[gpui::test]
+    fn a_whole_code_becomes_an_emoji(cx: &mut TestAppContext) {
+        let mut h = writing(cx, |_| {});
+        h.types("at 10:30 :fire: :DD");
+        assert_eq!(h.message(), "at 10:30 🔥 :DD");
+        assert!(!h.shows("emoji-matches"));
+        h.app.update_in(h.cx, |app, window, cx| {
+            Inputs::set(&app.inputs.room_composer, "pasted :cat:", window, cx);
+        });
+        h.presses("enter");
+        assert_eq!(h.said(), ["pasted 🐱"]);
+    }
+
+    #[gpui::test]
+    fn the_picker_inserts_at_the_cursor(cx: &mut TestAppContext) {
+        let mut h = writing(cx, |_| {});
+        h.types("ab");
+        h.presses("left");
+        h.click("emoji-button");
+        assert!(h.shows("emoji-picker"));
+        h.presses("right down shift-enter");
+        assert!(h.shows("emoji-picker"), "shift keeps it open");
+        let first = h.message();
+        assert!(first.starts_with('a') && first.ends_with('b') && first.len() > 2);
+        h.types("headph");
+        h.presses("enter");
+        assert!(!h.shows("emoji-picker"));
+        assert_eq!(h.message(), first.replace('b', "🎧b"));
+        h.types("c");
+        assert_eq!(
+            h.message(),
+            first.replace('b', "🎧cb"),
+            "back in the message"
+        );
+        assert_eq!(h.said(), [""; 0]);
+    }
+
+    #[gpui::test]
+    fn the_picker_closes_without_changing_the_message(cx: &mut TestAppContext) {
+        let mut h = writing(cx, |_| {});
+        h.click("emoji-button");
+        h.click("emoji-button");
+        assert!(!h.shows("emoji-picker"), "a second click closes it");
+        h.click("emoji-button");
+        h.types("qwerty");
+        h.presses("enter escape");
+        assert!(!h.shows("emoji-picker"));
+        h.click("emoji-button");
+        h.cx.simulate_click(gpui::point(px(400.0), px(80.0)), gpui::Modifiers::none());
+        h.cx.run_until_parked();
+        assert!(!h.shows("emoji-picker"));
+        h.click("emoji-button");
+        h.app
+            .update(h.cx, |app, cx| app.select_section(Section::Users, cx));
+        h.app
+            .update(h.cx, |app, cx| app.select_section(Section::Rooms, cx));
+        assert!(!h.shows("emoji-picker"));
+        assert_eq!(h.message(), "");
+    }
+
+    #[gpui::test]
+    fn categories_jump_and_follow_the_keys(cx: &mut TestAppContext) {
+        let mut h = writing(cx, |_| {});
+        h.click("emoji-button");
+        h.click("emoji-category-8");
+        h.presses("shift-enter tab shift-tab enter");
+        assert_eq!(h.message(), "🏁🏧", "the first flag, then the first symbol");
+    }
+
+    #[gpui::test]
+    fn recent_emoji_are_kept_on_this_computer(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = Paths::under(folder.path());
+        let files = ServerFiles {
+            paths: paths.clone(),
+            tokens: Arc::new(MemoryStore::default()),
+        };
+        let mut h = writing(cx, |startup| startup.servers = Some(files));
+        h.types(":headph");
+        h.presses("enter");
+        assert_eq!(RecentEmoji::load(&paths).recent, ["🎧"]);
+        h.click("emoji-button");
+        h.presses("enter");
+        assert_eq!(h.message(), "🎧🎧", "it's the first in the picker now");
     }
 }

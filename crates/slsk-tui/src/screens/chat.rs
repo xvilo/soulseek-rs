@@ -3,6 +3,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 use slsk_core::api::Command;
+use slsk_core::emoji::replace_codes;
 
 use crate::app::{Action, Context};
 use crate::screens::list::move_with_arrows;
@@ -97,7 +98,7 @@ impl ChatScreen {
             ChatFocus::Message => match key.code {
                 KeyCode::Esc | KeyCode::Tab => self.focus = ChatFocus::List,
                 KeyCode::Enter => {
-                    let text = self.message.value().trim().to_owned();
+                    let text = replace_codes(self.message.value().trim());
                     if let Some(username) = current
                         && !text.is_empty()
                     {

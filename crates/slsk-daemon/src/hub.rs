@@ -281,6 +281,10 @@ impl Hub {
     /// lock is held for both so a front-end attaching at the same moment
     /// sees the event either in its state or on its channel, never both.
     pub fn publish(&self, event: Event) {
+        // The store knows the gaps from before this run too.
+        if self.store.is_some() && matches!(event, Event::GapRecorded(_)) {
+            return;
+        }
         let mut inner = self.inner();
         let mut gap = None;
         let mut rejoin = Vec::new();

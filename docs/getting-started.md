@@ -162,7 +162,11 @@ In the desktop app and the web UI, click a name in a room or private chat to ope
 
 Start a message with `/me` to write it as an action: `/me waves` shows as *bob waves*. Other clients that don't know `/me` show the text as you typed it.
 
+To add an emoji, click the smiley at the right of the message box and pick one. You can search by name; hold Shift to pick more than one. Or type `:` and at least two letters of its name, such as `:hea`, and choose from the list with the arrow keys and Enter or Tab. Esc closes the list and keeps what you typed. A whole name between colons, such as `:heart:`, turns into the emoji by itself. In the terminal app that happens when you send the message. Others always get the real emoji, not its name.
+
 SoulSync, another Soulseek app, packs some of its chat messages into text that starts with `!SS1!`. Seek shows what they say, including replies and reactions. For one it can't show, such as a poll, you see "Seek can't show this message"; in the desktop app and the web UI, click that to copy the original.
+
+Where Seek was offline or lost its connection to the Soulseek server, the conversation says so: "Seek was offline from … to …; messages may be missing." Without a [database](hosting.md#keep-chat-in-a-database), chat is gone after a restart, so you see this only for connections lost since Seek or `seekd` started.
 
 ## Notifications
 
@@ -199,6 +203,7 @@ On macOS, settings and data share one folder:
 | `settings.toml` | Settings |
 | `themes/` | Your own themes, see [Theming](theming.md) |
 | `transfers.json` | The download queue |
+| `emoji.toml` | Desktop app only: the emoji you used last |
 | `lidarr.json` | `seekd` only: the albums Lidarr is downloading, see [Hosting](hosting.md#connect-lidarr) |
 | `push.json` | `seekd` only: its web push key and the browsers that subscribed, see [Hosting](hosting.md#notifications-in-the-browser) |
 | `incomplete/` | Unfinished downloads |

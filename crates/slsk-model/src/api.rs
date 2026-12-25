@@ -336,8 +336,8 @@ pub enum GapReason {
 }
 
 /// A stretch of time Seek wasn't logged in to the server, so rooms and
-/// private chats may have lines from it missing. Only a `seekd` that keeps
-/// chat in a database knows these.
+/// private chats may have lines from it missing. Without a database, only
+/// the ones since the engine started are known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Gap {

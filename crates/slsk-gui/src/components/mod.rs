@@ -3,6 +3,7 @@
 
 pub mod badge;
 pub mod button;
+pub mod composer;
 pub mod context_menu;
 pub mod deck;
 pub mod list_item;

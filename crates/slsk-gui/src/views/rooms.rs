@@ -3,8 +3,8 @@
 
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
-    px,
+    MouseDownEvent, ParentElement, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
@@ -15,8 +15,9 @@ use super::{empty_state, header, sidebar_body};
 use crate::app::{MenuAction, SeekApp};
 use crate::components::badge::count_badge;
 use crate::components::button::{Variant, button, icon_button};
+use crate::components::composer::composer;
 use crate::components::list_item::{section_label, sidebar_item};
-use crate::components::messages::{composer, message_list};
+use crate::components::messages::message_list;
 use crate::components::text_field::text_field;
 use slsk_proto::types::UserStatus;
 
@@ -72,10 +73,10 @@ pub fn sidebar(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .into_any_element()
 }
 
-pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
+pub fn content(app: &mut SeekApp, window: &mut Window, cx: &mut Context<SeekApp>) -> AnyElement {
     match app.ui.active_room.clone() {
         Some(room) if !app.ui.show_room_browser && app.state.rooms.contains_key(&room) => {
-            room_view(app, &room, cx)
+            room_view(app, &room, window, cx)
         }
         _ => room_browser(app, cx),
     }
@@ -163,7 +164,12 @@ fn room_browser(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .into_any_element()
 }
 
-fn room_view(app: &mut SeekApp, room: &str, cx: &mut Context<SeekApp>) -> AnyElement {
+fn room_view(
+    app: &mut SeekApp,
+    room: &str,
+    window: &mut Window,
+    cx: &mut Context<SeekApp>,
+) -> AnyElement {
     let theme = app.theme.clone();
     let c = theme.colors;
     let own_name = app.state.own_username().unwrap_or_default().to_owned();
@@ -266,7 +272,7 @@ fn room_view(app: &mut SeekApp, room: &str, cx: &mut Context<SeekApp>) -> AnyEle
                             app,
                             cx,
                         ))
-                        .child(composer(&app.inputs.room_composer, &theme)),
+                        .child(composer(app, &app.inputs.room_composer, window, cx)),
                 )
                 .children(members),
         )

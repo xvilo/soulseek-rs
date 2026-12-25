@@ -8,7 +8,7 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
-slsk-core = { path = "../slsk-core", features = ["remote"] }
+slsk-core = { path = "../slsk-core", features = ["emoji", "remote"] }
 slsk-config = { path = "../slsk-config" }
 slsk-proto = { path = "../slsk-proto" }
 slsk-update = { path = "../slsk-update" }

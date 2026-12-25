@@ -67,8 +67,11 @@ fn main_layout(
         Section::Search => (None, search::content(app, window, cx)),
         Section::Transfers => (None, transfers::content(app, cx)),
         Section::Browse => (Some(browse::sidebar(app, cx)), browse::content(app, cx)),
-        Section::Chat => (Some(chat::sidebar(app, cx)), chat::content(app, cx)),
-        Section::Rooms => (Some(rooms::sidebar(app, cx)), rooms::content(app, cx)),
+        Section::Chat => (Some(chat::sidebar(app, cx)), chat::content(app, window, cx)),
+        Section::Rooms => (
+            Some(rooms::sidebar(app, cx)),
+            rooms::content(app, window, cx),
+        ),
         Section::Users => (Some(users::sidebar(app, cx)), users::content(app, cx)),
         Section::Settings => (
             Some(settings::sidebar(app, cx)),

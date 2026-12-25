@@ -397,6 +397,13 @@ async fn seekd_comes_back_with_its_chat_rooms_and_login_after_a_restart() {
     assert_eq!(texts(&history.0), ["anyone here?"]);
     assert!(!history.1);
 
+    server.drop_connection();
+    server.accept_login("welcome back").await;
+    expect_event(&mut socket, |event| matches!(event, Event::GapRecorded(_))).await;
+    let gaps = daemon.hub().read_state(|state| state.gaps.clone());
+    assert_eq!(gaps.len(), 2, "one more, not one from the engine too");
+    assert_eq!(gaps[1].reason, GapReason::ServerDisconnected);
+
     send(
         &mut socket,
         &ClientMessage::Command(slsk_core::api::Command::Disconnect),

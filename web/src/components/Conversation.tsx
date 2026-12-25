@@ -4,6 +4,7 @@ import { carryEvicted, gapText, withGaps } from "../chat";
 import { formatDateTime } from "../format";
 import { isShown } from "../message";
 import { useSeek, useSocket } from "../store";
+import { Composer } from "./Composer";
 import { Message } from "./Message";
 
 const PAGE = 100;
@@ -85,13 +86,13 @@ export function Conversation({
           </button>
         )}
         {!lines.some(isShown) && <p className="empty">No messages yet.</p>}
-        {withGaps(lines, state.gaps).map((item, index) =>
+        {withGaps(lines.filter(isShown), state.gaps).map((item, index) =>
           item.kind === "gap" ? (
             <div key={index} className="gap" role="note">
               {gapText(item, formatDateTime)}
             </div>
           ) : (
-            isShown(item.line) && <Message key={index} line={item.line} />
+            <Message key={index} line={item.line} />
           ),
         )}
         <div ref={end} />
@@ -99,20 +100,7 @@ export function Conversation({
       {readOnly ? (
         <p className="composer muted">{readOnly}</p>
       ) : (
-        <form
-          className="composer"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!text.trim()) return;
-            onSend(text);
-            setText("");
-          }}
-        >
-          <input className="grow" placeholder={placeholder} value={text} onChange={(event) => setText(event.target.value)} />
-          <button className="primary" type="submit" disabled={!text.trim()}>
-            Send
-          </button>
-        </form>
+        <Composer key={key} text={text} onText={setText} placeholder={placeholder} onSend={onSend} />
       )}
     </div>
   );

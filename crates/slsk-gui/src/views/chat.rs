@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_kit_assets::IconName;
 use slsk_core::api::Command;
@@ -13,8 +13,9 @@ use super::{empty_state, header, sidebar_body};
 use crate::app::SeekApp;
 use crate::components::badge::count_badge;
 use crate::components::button::icon_button;
+use crate::components::composer::composer;
 use crate::components::list_item::sidebar_item;
-use crate::components::messages::{composer, message_list};
+use crate::components::messages::message_list;
 use crate::components::text_field::text_field;
 use crate::theme::SeekTheme;
 
@@ -96,7 +97,7 @@ pub fn sidebar(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .into_any_element()
 }
 
-pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
+pub fn content(app: &mut SeekApp, window: &mut Window, cx: &mut Context<SeekApp>) -> AnyElement {
     let Some(username) = app.ui.active_chat.clone() else {
         return empty_state(
             "No conversation open",
@@ -148,6 +149,6 @@ pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .size_full()
         .child(top)
         .child(message_list("private-messages", &lines, &own_name, app, cx))
-        .child(composer(&app.inputs.chat_composer, &theme))
+        .child(composer(app, &app.inputs.chat_composer, window, cx))
         .into_any_element()
 }

@@ -30,6 +30,7 @@ mod users;
 
 use std::collections::BTreeSet;
 use std::net::SocketAddrV4;
+use std::time::SystemTime;
 
 use slsk_config::paths::Paths;
 use slsk_config::settings::{Settings, SettingsFiles};
@@ -40,7 +41,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
 
-use crate::api::{Command, ConnectionState, Event, NoticeLevel, PortStatus};
+use crate::api::{Command, ConnectionState, Event, Gap, GapReason, NoticeLevel, PortStatus};
 pub use config::{EngineConfig, PortMappingMode};
 use connect::PendingConnects;
 use distributed::Distributed;
@@ -122,6 +123,9 @@ struct Engine {
     server: Option<ServerLink>,
     next_link_id: LinkId,
     session: Session,
+    /// When the server last sent anything while we were logged in. Chat
+    /// may be missing from then until the next login.
+    last_heard: Option<SystemTime>,
     reconnect_at: Option<Instant>,
     /// Rooms joined, rejoined after any login until left, and users
     /// watched this session, watched again after an automatic reconnect.
@@ -173,6 +177,7 @@ impl Engine {
             server: None,
             next_link_id: 0,
             session: Session::new(),
+            last_heard: None,
             reconnect_at: None,
             joined_rooms: BTreeSet::new(),
             watched_users: BTreeSet::new(),
@@ -409,6 +414,9 @@ impl Engine {
         let current = self.server.as_ref().map(|server| server.id);
         match event {
             LinkEvent::Message { link, message } if Some(link) == current => {
+                if self.session.is_logged_in() {
+                    self.last_heard = Some(SystemTime::now());
+                }
                 self.handle_server_message(message);
             }
             LinkEvent::Closed { link, reason } if Some(link) == current => {
@@ -556,6 +564,16 @@ impl Engine {
             username: self.session.username().to_owned(),
             motd,
         });
+        let now = SystemTime::now();
+        if let Some(from) = self.last_heard.replace(now)
+            && from < now
+        {
+            self.emit(Event::GapRecorded(Gap {
+                from,
+                to: now,
+                reason: GapReason::ServerDisconnected,
+            }));
+        }
         if self.listener.is_some() {
             self.advertise_port();
             self.port_settled();

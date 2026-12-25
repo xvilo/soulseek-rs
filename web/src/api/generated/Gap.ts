@@ -3,7 +3,7 @@ import type { GapReason } from "./GapReason";
 
 /**
  * A stretch of time Seek wasn't logged in to the server, so rooms and
- * private chats may have lines from it missing. Only a `seekd` that keeps
- * chat in a database knows these.
+ * private chats may have lines from it missing. Without a database, only
+ * the ones since the engine started are known.
  */
 export type Gap = { from: number, to: number, reason: GapReason, };

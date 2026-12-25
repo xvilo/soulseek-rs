@@ -3,6 +3,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use slsk_core::api::{Command, RoomSummary};
+use slsk_core::emoji::replace_codes;
 
 use crate::app::{Action, Context};
 use crate::screens::list::{move_selection, move_with_arrows};
@@ -117,7 +118,7 @@ impl RoomsScreen {
             RoomsFocus::Message => match key.code {
                 KeyCode::Esc | KeyCode::Tab => self.focus = RoomsFocus::List,
                 KeyCode::Enter => {
-                    let text = self.message.value().trim().to_owned();
+                    let text = replace_codes(self.message.value().trim());
                     if let Some(room) = current
                         && !text.is_empty()
                     {
