@@ -262,7 +262,8 @@ pub struct ChatLine {
     pub incoming: bool,
 }
 
-/// A [`ChatLine`] as JSON, with what it says worked out for the web UI.
+// A `ChatLine` as JSON, with what it says worked out for the web UI. Not a doc
+// comment: both types write `ChatLine.ts` and have to write the same.
 #[derive(Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "ChatLine"))]
 struct WireChatLine {
