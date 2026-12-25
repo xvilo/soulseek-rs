@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Pairing } from "../api/socket";
+import { copyText } from "../clipboard";
 import type { BrowsePermission, Notifications, Settings } from "../api/types";
 import { browserNotifications, syncPush, turnOff, turnOn, type BrowserNotifications } from "../push";
 import { Link } from "../components/Link";
@@ -324,7 +325,7 @@ function PairDevice({ hidden }: { hidden: boolean }) {
             <button
               type="button"
               onClick={() => {
-                void navigator.clipboard.writeText(pairing.link).then(() => setCopied(true));
+                void copyText(pairing.link).then(setCopied);
               }}
             >
               {copied ? "Copied" : "Copy link"}

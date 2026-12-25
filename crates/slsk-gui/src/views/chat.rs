@@ -2,7 +2,8 @@
 //! in the content pane.
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
+    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_kit_assets::IconName;
 use slsk_core::api::Command;
@@ -110,7 +111,24 @@ pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .private_chats
         .get(&username)
         .map_or_default(|chat| chat.messages.clone());
-    let top = header(username.clone(), app)
+    let top = header("", app)
+        .child(
+            div()
+                .id("chat-title")
+                .debug_selector(|| "chat-title".into())
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.colors.text)
+                .cursor_pointer()
+                .hover(gpui::Styled::underline)
+                .on_click(cx.listener({
+                    let username = username.clone();
+                    move |app, event: &ClickEvent, window, cx| {
+                        app.open_user_card(&username, event.position(), window, cx);
+                    }
+                }))
+                .child(username.clone()),
+        )
         .child(div().flex_1())
         .child(
             icon_button("chat-browse", IconName::FolderOpen, &theme).on_click(cx.listener({
@@ -129,13 +147,7 @@ pub fn content(app: &mut SeekApp, cx: &mut Context<SeekApp>) -> AnyElement {
         .flex_col()
         .size_full()
         .child(top)
-        .child(message_list(
-            "private-messages",
-            &lines,
-            &own_name,
-            &app.chat_scroll,
-            &theme,
-        ))
+        .child(message_list("private-messages", &lines, &own_name, app, cx))
         .child(composer(&app.inputs.chat_composer, &theme))
         .into_any_element()
 }

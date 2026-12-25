@@ -91,6 +91,9 @@ pub struct AppState {
     pub users: HashMap<String, UserPresence>,
     pub browses: BTreeMap<String, BrowseState>,
     pub user_infos: HashMap<String, UserInfo>,
+    /// Why the last request for someone's user info went unanswered.
+    #[serde(default)]
+    pub user_info_failures: HashMap<String, String>,
     pub shared: Option<(u32, u32)>,
     pub settings: Option<Settings>,
     #[cfg_attr(feature = "ts", ts(as = "Vec<Notice>"))]
@@ -117,6 +120,7 @@ impl Default for AppState {
             users: HashMap::new(),
             browses: BTreeMap::new(),
             user_infos: HashMap::new(),
+            user_info_failures: HashMap::new(),
             shared: None,
             settings: None,
             notices: VecDeque::new(),
@@ -153,7 +157,7 @@ fn unread_after(lines: &VecDeque<ChatLine>, last_seen: Option<&ChatLine>) -> u32
     let count = lines
         .iter()
         .skip(start)
-        .filter(|line| line.incoming)
+        .filter(|line| line.incoming && line.is_shown())
         .count();
     u32::try_from(count).unwrap_or(u32::MAX)
 }
@@ -162,6 +166,39 @@ impl AppState {
     #[must_use]
     pub fn is_logged_in(&self) -> bool {
         matches!(self.connection, ConnectionState::LoggedIn { .. })
+    }
+
+    /// What the server told us about someone. Members of our rooms come
+    /// with a status and stats before we ever ask about them.
+    #[must_use]
+    pub fn known_user(&self, username: &str) -> Option<UserPresence> {
+        let member = self
+            .rooms
+            .values()
+            .flat_map(|room| &room.members)
+            .find(|member| member.username == username);
+        let mut known = self.users.get(username).cloned().or_else(|| {
+            member.map(|member| UserPresence {
+                status: member.status,
+                privileged: false,
+                stats: None,
+            })
+        })?;
+        known.stats = known.stats.or(member.map(|member| member.stats));
+        Some(known)
+    }
+
+    /// The rooms both we and they are in, by name.
+    #[must_use]
+    pub fn rooms_with(&self, username: &str) -> Vec<&str> {
+        let mut rooms: Vec<&str> = self
+            .rooms
+            .iter()
+            .filter(|(_, room)| room.members.iter().any(|m| m.username == username))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        rooms.sort_unstable();
+        rooms
     }
 
     #[must_use]
@@ -252,6 +289,7 @@ impl AppState {
         let searches = std::mem::take(&mut self.searches);
         let browses = std::mem::take(&mut self.browses);
         let user_infos = std::mem::take(&mut self.user_infos);
+        let user_info_failures = std::mem::take(&mut self.user_info_failures);
         let connection = self.connection.clone();
         *self = other.clone();
         self.rooms = rooms;
@@ -259,6 +297,7 @@ impl AppState {
         self.searches = searches;
         self.browses = browses;
         self.user_infos = user_infos;
+        self.user_info_failures = user_info_failures;
         self.connection = connection;
     }
 
@@ -272,6 +311,7 @@ impl AppState {
             searches: Vec::new(),
             browses: BTreeMap::new(),
             user_infos: HashMap::new(),
+            user_info_failures: HashMap::new(),
             ..self.clone()
         };
         for room in shared.rooms.values_mut() {
@@ -325,7 +365,12 @@ impl AppState {
                     .insert(username.clone(), BrowseState::Failed(reason.clone()));
             }
             Event::UserInfo { username, info } => {
+                self.user_info_failures.remove(username);
                 self.user_infos.insert(username.clone(), info.clone());
+            }
+            Event::UserInfoFailed { username, reason } => {
+                self.user_info_failures
+                    .insert(username.clone(), reason.clone());
             }
             Event::UserStatus {
                 username,
@@ -355,7 +400,7 @@ impl AppState {
             }
             Event::PrivateMessage { username, line } => {
                 let chat = self.private_chats.entry(username.clone()).or_default();
-                if line.incoming {
+                if line.incoming && line.is_shown() {
                     chat.unread += 1;
                 }
                 push_capped(&mut chat.messages, line.clone(), MAX_CHAT_LINES);
@@ -371,7 +416,7 @@ impl AppState {
             }
             Event::RoomMessage { room, line } => {
                 let room = self.rooms.entry(room.clone()).or_default();
-                if line.incoming {
+                if line.incoming && line.is_shown() {
                     room.unread += 1;
                 }
                 push_capped(&mut room.messages, line.clone(), MAX_CHAT_LINES);
@@ -552,6 +597,66 @@ mod tests {
         assert!(room.joined);
         state.apply(&Event::RoomLeft("nicotine".into()));
         assert_eq!(state.rooms.len(), 0, "{:?}", state.rooms);
+    }
+
+    #[test]
+    fn signals_between_apps_are_not_unread() {
+        let greeting = "!SS1!eNqrVipQsqpWylayUspIzcnJV9JRSixTsrI0qdVRAtKGOkolQCmlWgDnuArB";
+        let line = |text: &str| ChatLine {
+            username: "erin".into(),
+            text: text.into(),
+            time: SystemTime::UNIX_EPOCH,
+            incoming: true,
+        };
+        let mut state = AppState::default();
+        for text in [greeting, "/me waves"] {
+            state.apply(&Event::RoomMessage {
+                room: "jazz".into(),
+                line: line(text),
+            });
+            state.apply(&Event::PrivateMessage {
+                username: "erin".into(),
+                line: line(text),
+            });
+        }
+        assert_eq!(state.rooms["jazz"].unread, 1);
+        assert_eq!(state.private_chats["erin"].unread, 1);
+        assert_eq!(unread_after(&state.rooms["jazz"].messages, None), 1);
+    }
+
+    #[test]
+    fn a_room_member_is_known_before_the_server_is_asked() {
+        let stats = UserStats {
+            avg_speed: 5,
+            upload_num: 1,
+            unknown: 0,
+            files: 12,
+            dirs: 3,
+        };
+        let mut app = AppState::default();
+        for room in ["vinyl", "jazz"] {
+            app.apply(&Event::RoomJoined {
+                room: room.into(),
+                members: vec![RoomMember {
+                    username: "erin".into(),
+                    status: UserStatus::Away,
+                    stats,
+                }],
+            });
+        }
+        assert_eq!(app.rooms_with("erin"), ["jazz", "vinyl"]);
+        let known = app.known_user("erin").unwrap();
+        assert_eq!((known.status, known.stats), (UserStatus::Away, Some(stats)));
+        app.apply(&Event::UserStatus {
+            username: "erin".into(),
+            status: UserStatus::Online,
+            privileged: true,
+        });
+        let known = app.known_user("erin").unwrap();
+        assert_eq!(known.status, UserStatus::Online);
+        assert!(known.privileged);
+        assert_eq!(known.stats, Some(stats));
+        assert_eq!(app.known_user("nobody"), None);
     }
 
     #[test]

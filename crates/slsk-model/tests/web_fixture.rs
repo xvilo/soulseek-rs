@@ -352,6 +352,77 @@ fn steps() -> Vec<Step> {
             room: "quiet".into(),
             members: vec![member("carol")],
         }),
+        event(Event::RoomMessage {
+            room: "quiet".into(),
+            line: line(
+                "carol",
+                "!SS1!eNqrVipQsqpWylayUspIzcnJV9JRSixTsrI0qdVRAtKGOkolQCmlWgDnuArB",
+                80,
+                true,
+            ),
+        }),
+        event(Event::RoomMessage {
+            room: "quiet".into(),
+            line: line(
+                "carol",
+                "!SS1!eNqrVipTsjLUUSpRslKqTC3WUSjJyCxWyM9LVdJRKlKyqlYqBUrkgngVQEZiXqVCemlmSqq9Um0tAPf7EW8=",
+                80,
+                true,
+            ),
+        }),
+        event(Event::RoomMessage {
+            room: "quiet".into(),
+            line: line(
+                "carol",
+                "!SS1!eNqrVipTsjLUUSpRslJS0lEqSlWyqlbKBnJyU2sMDI2ME5OSU4DiQGGlD/Mn9irV1gIAT2YOxA==",
+                80,
+                true,
+            ),
+        }),
+        event(Event::RoomMessage {
+            room: "quiet".into(),
+            line: line("carol", "/me waves at me", 80, true),
+        }),
+        event(Event::RoomMessage {
+            room: "quiet".into(),
+            line: line(
+                "carol",
+                "!SS1!eNqrVipTsjLUUSpRslJS0lEqULKqVsoGsgvyc3L08lLLgWKFQG5uqr1SbS0ADBoMXg==",
+                80,
+                true,
+            ),
+        }),
+        event(Event::PrivateMessage {
+            username: "gina".into(),
+            line: line(
+                "gina",
+                "!SS1!eNqrVipQsqpWylayUspIzcnJV9JRSixTsrI0qdVRAtKGOkolQCmlWgDnuArB",
+                81,
+                true,
+            ),
+        }),
+        event(Event::PrivateMessage {
+            username: "gina".into(),
+            line: line("gina", "/me waves", 82, true),
+        }),
+        event(Event::UserInfoFailed {
+            username: "carol".into(),
+            reason: "The user did not answer in time".into(),
+        }),
+        event(Event::UserInfoFailed {
+            username: "gina".into(),
+            reason: "offline".into(),
+        }),
+        event(Event::UserInfo {
+            username: "gina".into(),
+            info: UserInfo {
+                description: "hi".into(),
+                picture: None,
+                upload_slots: 2,
+                queue_size: 0,
+                slots_free: true,
+            },
+        }),
     ]
 }
 

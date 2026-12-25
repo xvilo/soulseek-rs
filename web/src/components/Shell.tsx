@@ -12,6 +12,7 @@ import { useAppearance } from "../theme";
 import { Deck } from "./Deck";
 import { Toasts } from "./Toasts";
 import { TopBar } from "./TopBar";
+import { UserCards } from "./UserCard";
 
 export function Shell({ route, onForgetToken }: { route: ShellRoute; onForgetToken: () => void }) {
   const { state, link } = useSeek();
@@ -44,19 +45,21 @@ export function Shell({ route, onForgetToken }: { route: ShellRoute; onForgetTok
 
   return (
     <AppearanceContext.Provider value={appearance}>
-      <div className="shell">
-        <TopBar page={route.page} />
-        <main className="content">
-          {route.page === "search" && <SearchScreen route={route} />}
-          {route.page === "transfers" && <TransfersScreen route={route} />}
-          {route.page === "rooms" && <RoomsScreen route={route} />}
-          {route.page === "chat" && <ChatScreen route={route} />}
-          {route.page === "browse" && <BrowseScreen route={route} />}
-          {route.page === "users" && <UsersScreen route={route} />}
-          {route.page === "settings" && <SettingsScreen route={route} onForgetToken={onForgetToken} />}
-        </main>
-        <Deck />
-      </div>
+      <UserCards>
+        <div className="shell">
+          <TopBar page={route.page} />
+          <main className="content">
+            {route.page === "search" && <SearchScreen route={route} />}
+            {route.page === "transfers" && <TransfersScreen route={route} />}
+            {route.page === "rooms" && <RoomsScreen route={route} />}
+            {route.page === "chat" && <ChatScreen route={route} />}
+            {route.page === "browse" && <BrowseScreen route={route} />}
+            {route.page === "users" && <UsersScreen route={route} />}
+            {route.page === "settings" && <SettingsScreen route={route} onForgetToken={onForgetToken} />}
+          </main>
+          <Deck />
+        </div>
+      </UserCards>
       <Toasts />
     </AppearanceContext.Provider>
   );

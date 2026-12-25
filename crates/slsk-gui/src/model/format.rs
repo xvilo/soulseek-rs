@@ -47,6 +47,19 @@ pub fn speed(bytes_per_sec: u64) -> String {
     format!("{}/s", size(bytes_per_sec))
 }
 
+/// 12430 as "12,430".
+pub fn count(number: u32) -> String {
+    let digits = number.to_string();
+    let mut grouped = String::with_capacity(digits.len() + 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
 pub fn duration(total_secs: u32) -> String {
     let hours = total_secs / 3600;
     let minutes = total_secs % 3600 / 60;

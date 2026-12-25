@@ -3,34 +3,47 @@
 use std::time::{Duration, SystemTime};
 
 use slsk_core::api::ChatLine;
+use slsk_core::chat_content::ChatContent;
 
 /// Messages from the same person closer together than this share one header.
+/// A `/me` line stands alone, since it says the name itself.
 pub const GROUP_GAP: Duration = Duration::from_mins(5);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageGroup {
     pub username: String,
     pub time: SystemTime,
-    /// Indexes into the chat's lines.
-    pub lines: Vec<usize>,
+    /// The chat's lines by index, with what they say if that isn't their
+    /// text.
+    pub lines: Vec<(usize, Option<ChatContent>)>,
 }
 
 pub fn group_messages<'a>(lines: impl IntoIterator<Item = &'a ChatLine>) -> Vec<MessageGroup> {
     let mut groups: Vec<MessageGroup> = Vec::new();
     let mut last_time = SystemTime::UNIX_EPOCH;
     for (index, line) in lines.into_iter().enumerate() {
+        let content = line.content();
+        if content == Some(ChatContent::Hidden) {
+            continue;
+        }
+        let is_action = matches!(content, Some(ChatContent::Action(_)));
         let close_in_time = line
             .time
             .duration_since(last_time)
             .is_ok_and(|gap| gap < GROUP_GAP);
         match groups.last_mut() {
-            Some(group) if group.username == line.username && close_in_time => {
-                group.lines.push(index);
+            Some(group)
+                if group.username == line.username
+                    && close_in_time
+                    && !is_action
+                    && !matches!(group.lines[..], [(_, Some(ChatContent::Action(_)))]) =>
+            {
+                group.lines.push((index, content));
             }
             _ => groups.push(MessageGroup {
                 username: line.username.clone(),
                 time: line.time,
-                lines: vec![index],
+                lines: vec![(index, content)],
             }),
         }
         last_time = line.time;
@@ -96,12 +109,28 @@ mod tests {
         let groups = group_messages(&lines);
         let shape: Vec<(&str, Vec<usize>)> = groups
             .iter()
-            .map(|group| (group.username.as_str(), group.lines.clone()))
+            .map(|group| {
+                let lines = group.lines.iter().map(|(index, _)| *index).collect();
+                (group.username.as_str(), lines)
+            })
             .collect();
         assert_eq!(
             shape,
             [("amy", vec![0, 1]), ("bob", vec![2]), ("amy", vec![3])]
         );
+    }
+
+    #[test]
+    fn actions_stand_alone_and_app_greetings_are_left_out() {
+        let greeting = "!SS1!eNqrVipQsqpWylayUspIzcnJV9JRSixTsrI0qdVRAtKGOkolQCmlWgDnuArB";
+        let mut lines = [0, 1, 2, 3, 4].map(|secs| line("amy", secs));
+        lines[1].text = greeting.into();
+        lines[3].text = "/me waves".into();
+        let shape: Vec<Vec<usize>> = group_messages(&lines)
+            .iter()
+            .map(|group| group.lines.iter().map(|(index, _)| *index).collect())
+            .collect();
+        assert_eq!(shape, [vec![0, 2], vec![3], vec![4]]);
     }
 
     #[test]

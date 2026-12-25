@@ -4,6 +4,7 @@
 
 pub mod alert;
 pub mod api;
+pub mod chat_content;
 pub mod client;
 pub mod color;
 pub mod pairing;

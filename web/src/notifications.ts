@@ -1,6 +1,7 @@
 // A copy of `crates/slsk-model/src/alert.rs`, checked against the same
 // golden fixture, so the web UI and seekd's pushes agree on what notifies.
-import type { Alert, AlertTarget, AppState, Event, Notifications, Transfer, TransferState } from "./api/types";
+import type { Alert, AlertTarget, AppState, ChatLine, Event, Notifications, Transfer, TransferState } from "./api/types";
+import { isShown, plainText } from "./message";
 import { formatRoute, type Route, type ShellRoute } from "./router";
 
 export const MAX_BODY_CHARS = 200;
@@ -29,6 +30,22 @@ export function mentions(text: string, username: string): boolean {
     if ((before === undefined || !WORD.test(before)) && (after === undefined || !WORD.test(after))) return true;
   }
   return false;
+}
+
+/** A reply to us counts, a reaction to something we said doesn't. */
+function lineMentions(line: ChatLine, own: string): boolean {
+  const content = line.content;
+  switch (content?.type) {
+    case undefined:
+      return mentions(line.text, own);
+    case "Action":
+    case "Text":
+      return mentions(content.data, own);
+    case "Reply":
+      return content.data.to === own || mentions(content.data.text, own);
+    default:
+      return false;
+  }
 }
 
 function shorten(text: string): string {
@@ -126,22 +143,22 @@ export function alertFor(state: AppState, event: Event): Alert | null {
       return wanted.browses ? browsed(event.data.username, event.data.allowed, event.data.folder) : null;
     case "PrivateMessage": {
       const { username, line } = event.data;
-      if (!wanted.private_messages || !line.incoming) return null;
+      if (!wanted.private_messages || !line.incoming || !isShown(line)) return null;
       return {
         kind: "PrivateMessage",
         title: `Message from ${username}`,
-        body: shorten(line.text),
+        body: shorten(plainText(line)),
         target: { type: "PrivateChat", data: username },
       };
     }
     case "RoomMessage": {
       const { room, line } = event.data;
       const own = ownUsername(state);
-      if (!wanted.mentions || !line.incoming || own === null || !mentions(line.text, own)) return null;
+      if (!wanted.mentions || !line.incoming || own === null || !lineMentions(line, own)) return null;
       return {
         kind: "Mention",
         title: `${line.username} mentioned you in ${room}`,
-        body: shorten(line.text),
+        body: shorten(plainText(line)),
         target: { type: "Room", data: room },
       };
     }

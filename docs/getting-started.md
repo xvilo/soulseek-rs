@@ -156,6 +156,14 @@ By default everyone may browse your shares. "Who may browse" under Shares (both 
 
 Seek scans the folders straight away. When the scan finishes, the deck shows how many files you share. The terminal app shows it when the window is at least 120 columns wide. Seek scans again at every start, and keeps the last scan in `~/Library/Caches/org.soulseek-rs.Seek/shares.cache` so it can answer searches while the new scan runs. If a shared folder is on a disk that isn't plugged in, Seek warns you and leaves the folder out until it's back.
 
+## Chat
+
+In the desktop app and the web UI, click a name in a room or private chat to open that user's card. It shows their status, shared files, upload speed and slots, profile text and picture, and the rooms you are both in, with buttons to message them, browse their files, add them as a buddy, ignore them or ban them. The profile, slots and picture come from the user's own client. If it hasn't answered after 20 seconds the card says "Didn't answer", and fills in if the answer still comes.
+
+Start a message with `/me` to write it as an action: `/me waves` shows as *bob waves*. Other clients that don't know `/me` show the text as you typed it.
+
+SoulSync, another Soulseek app, packs some of its chat messages into text that starts with `!SS1!`. Seek shows what they say, including replies and reactions. For one it can't show, such as a poll, you see "Seek can't show this message"; in the desktop app and the web UI, click that to copy the original.
+
 ## Notifications
 
 Seek notifies you when:

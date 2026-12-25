@@ -1,104 +1,39 @@
-import { useEffect, useRef, useState } from "react";
-import type { Command } from "../api/types";
+import { useEffect, useState } from "react";
 import { Link } from "../components/Link";
+import { Avatar, LISTS, useAskAbout, UserFacts, UserStatusLine, type ListKey } from "../components/UserFacts";
 import { UserActions, UserLink } from "../components/UserMenu";
-import { formatSpeed } from "../format";
 import type { RouteOf } from "../router";
-import { useLoggedIn, useSeek, useSocket } from "../store";
+import { useSeek, useSocket } from "../store";
 
-type ListKey = "buddies" | "banned" | "ignored";
+/** How long to wait before saying someone didn't answer; seekd keeps
+ * waiting, and a late answer still shows. */
+const PATIENCE_MS = 20_000;
 
-const LISTS: {
-  key: ListKey;
-  title: string;
-  add: (u: string) => Command;
-  remove: (u: string) => Command;
-  hint: string;
-  actions: [string, string];
-}[] = [
-  {
-    key: "buddies",
-    title: "Buddies",
-    add: (u) => ({ type: "AddBuddy", data: u }),
-    remove: (u) => ({ type: "RemoveBuddy", data: u }),
-    hint: "Seek tells you when buddies come online.",
-    actions: ["Add buddy", "Remove buddy"],
-  },
-  {
-    key: "banned",
-    title: "Banned",
-    add: (u) => ({ type: "BanUser", data: u }),
-    remove: (u) => ({ type: "UnbanUser", data: u }),
-    hint: "Banned users can't download from you or see your results.",
-    actions: ["Ban", "Unban"],
-  },
-  {
-    key: "ignored",
-    title: "Ignored",
-    add: (u) => ({ type: "IgnoreUser", data: u }),
-    remove: (u) => ({ type: "UnignoreUser", data: u }),
-    hint: "You won't see messages or results from ignored users.",
-    actions: ["Ignore", "Stop ignoring"],
-  },
-];
-
-/** Asks the server about the user a link opens, once per visit. */
-function useUserFromLink(user: string) {
-  const socket = useSocket();
-  const loggedIn = useLoggedIn();
-  const asked = useRef<string | null>(null);
-  useEffect(() => {
-    if (!loggedIn || asked.current === user) return;
-    if (!socket.send({ type: "WatchUser", data: user })) return;
-    socket.send({ type: "GetUserInfo", data: user });
-    asked.current = user;
-  }, [socket, loggedIn, user]);
-}
-
-function UserCard({ username }: { username: string }) {
+function UserDetails({ username }: { username: string }) {
   const socket = useSocket();
   const { state } = useSeek();
-  useUserFromLink(username);
-  const presence = state.users[username];
-  const info = state.user_infos[username];
+  const [waitedLong, setWaitedLong] = useState(false);
+  useAskAbout(username);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaitedLong(true), PATIENCE_MS);
+    return () => clearTimeout(timer);
+  }, []);
   const users = state.settings?.users;
-  const tone = presence?.status === "Online" ? "success" : presence?.status === "Away" ? "warning" : "muted";
 
   return (
     <div className="card wide">
       <div className="toolbar">
-        <span className={`dot ${tone}`} />
-        <h2 className="grow">{username}</h2>
-        {presence?.privileged && <span className="pill">privileged</span>}
+        <Avatar username={username} />
+        <div className="grow">
+          <h2>{username}</h2>
+          <UserStatusLine username={username} />
+        </div>
         <UserActions username={username} />
         <Link className="link" to={{ page: "users", user: null }}>
           Close
         </Link>
       </div>
-      <dl className="facts">
-        <dt>Status</dt>
-        <dd>{presence?.status ?? "Asking the server…"}</dd>
-        {presence?.stats && (
-          <>
-            <dt>Shares</dt>
-            <dd>
-              {presence.stats.files.toLocaleString()} files in {presence.stats.dirs.toLocaleString()} folders
-            </dd>
-            <dt>Upload speed</dt>
-            <dd>{formatSpeed(presence.stats.avg_speed)}</dd>
-          </>
-        )}
-        {info && (
-          <>
-            <dt>Upload slots</dt>
-            <dd>
-              {info.upload_slots}, {info.slots_free ? "some free" : "all busy"}, {info.queue_size} queued
-            </dd>
-            <dt>Description</dt>
-            <dd>{info.description.trim() || "None"}</dd>
-          </>
-        )}
-      </dl>
+      <UserFacts username={username} waitedLong={waitedLong} />
       <div className="toolbar">
         {LISTS.map((list) => {
           const listed = users?.[list.key].includes(username) ?? false;
@@ -121,7 +56,7 @@ export function UsersScreen({ route }: { route: RouteOf<"users"> }) {
 
   return (
     <section className="screen columns">
-      {route.user && <UserCard key={route.user} username={route.user} />}
+      {route.user && <UserDetails key={route.user} username={route.user} />}
       {LISTS.map((list) => (
         <div key={list.key} className="card">
           <h2>{list.title}</h2>

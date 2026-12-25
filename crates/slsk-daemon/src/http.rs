@@ -33,6 +33,8 @@ use crate::store::Account;
 /// How often an idle WebSocket is pinged. Proxies such as an ingress close
 /// connections that are quiet for a minute or so.
 const PING_INTERVAL: Duration = Duration::from_secs(30);
+/// How long an app may take to hang up once it has been told seekd stops.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
 /// A front-end that sends nothing, not even a pong, for this long is gone.
 const SILENCE_LIMIT: Duration = Duration::from_secs(90);
 
@@ -423,6 +425,13 @@ impl Session {
                         reason: STOPPING.into(),
                     };
                     let _ = sink.send(Message::Close(Some(frame))).await;
+                    // Closing with something from the app still unread resets
+                    // the connection, and on Windows the app then never sees
+                    // the frame.
+                    let _ = tokio::time::timeout(CLOSE_WAIT, async {
+                        while let Some(Ok(_)) = stream.next().await {}
+                    })
+                    .await;
                     break;
                 }
                 message = stream.next() => {
@@ -623,7 +632,9 @@ impl Session {
             Event::BrowseResult { username, .. } | Event::BrowseFailed { username, .. } => {
                 self.browses.remove(username)
             }
-            Event::UserInfo { username, .. } => self.user_infos.remove(username),
+            Event::UserInfo { username, .. } | Event::UserInfoFailed { username, .. } => {
+                self.user_infos.remove(username)
+            }
             _ => true,
         }
     }
@@ -971,6 +982,20 @@ mod tests {
         let old = SearchId(SEARCH_IDS_PER_RANGE + 7);
         assert_eq!(session.command(Command::CancelSearch(old)), None);
         assert!(commands.try_recv().is_err(), "the old session cancelled it");
+    }
+
+    #[test]
+    fn unanswered_user_info_reaches_only_the_front_end_that_asked() {
+        let detached = slsk_core::Client::detached();
+        let mut session = Session::new(Hub::new(detached.client), 1);
+        let failed = Event::UserInfoFailed {
+            username: "eve".into(),
+            reason: "offline".into(),
+        };
+        assert!(!session.wants(&failed));
+        session.command(Command::GetUserInfo("eve".into()));
+        assert!(session.wants(&failed));
+        assert!(!session.wants(&failed));
     }
 
     #[test]

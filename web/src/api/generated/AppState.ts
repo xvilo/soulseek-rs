@@ -20,7 +20,11 @@ export type AppState = { connection: ConnectionState, logged_in_elsewhere: boole
  * `None` until the first check, and from a `seekd` older than 1.3.2,
  * which can't check.
  */
-port_check: PortCheck | null, searches: Array<SearchTab>, transfers: { [key in TransferId]: Transfer }, room_list: Array<RoomSummary>, rooms: { [key in string]: Room }, private_chats: { [key in string]: PrivateChat }, users: { [key in string]: UserPresence }, browses: { [key in string]: BrowseState }, user_infos: { [key in string]: UserInfo }, shared: [number, number] | null, settings: Settings | null, notices: Array<Notice>, 
+port_check: PortCheck | null, searches: Array<SearchTab>, transfers: { [key in TransferId]: Transfer }, room_list: Array<RoomSummary>, rooms: { [key in string]: Room }, private_chats: { [key in string]: PrivateChat }, users: { [key in string]: UserPresence }, browses: { [key in string]: BrowseState }, user_infos: { [key in string]: UserInfo }, 
+/**
+ * Why the last request for someone's user info went unanswered.
+ */
+user_info_failures: { [key in string]: string }, shared: [number, number] | null, settings: Settings | null, notices: Array<Notice>, 
 /**
  * When Seek was offline, oldest first, for marking where chat may be
  * missing. Only a `seekd` with a database fills it.

@@ -188,6 +188,14 @@ When a peer asks for our share list (`PeerMessage::GetSharedFileList`) or one fo
 
 The share list is built on the blocking pool, one build at a time, and kept until the index changes. A request that arrives before the shares have loaded for the first time waits for them, up to `first_share_load_wait` (a minute), rather than getting an empty list. If a build fails, the peers waiting get an empty list, since a connection owed a list ignores further requests for one. The engine logs a warning when its own list is larger than Seek reads.
 
+### Chat messages with a meaning of their own
+
+Seek stores and passes on every chat line as the text it came as. `ChatContent::read` (`crates/slsk-model/src/chat_content.rs`) works out what a line says when it is shown, so old lines read well too: `/me` actions, and the messages SoulSync packs as `!SS1!` followed by base64 of zlib-compressed JSON. Anyone in a room can send those, so it limits the packed and unpacked size and each field, and calls whatever it can't read `Unsupported`. SoulSync apps greet each other with messages that say nothing to a person; those are `Hidden`, which leaves them out of the log, the unread count and notifications. `ChatLine` adds the result to its JSON as `content`, so the web UI has no decoder of its own.
+
+### User info
+
+`Command::GetUserInfo` ends in `Event::UserInfo` or `Event::UserInfoFailed`. A failure goes in `AppState::user_info_failures` for the user card and isn't a notice, since many users never answer. Status and stats show before that: `AppState::known_user` takes them from the server's answer to `Command::WatchUser`, or from the member list of a room both are in. The desktop app decodes profile pictures off the main thread with limits on their size (`crates/slsk-gui/src/model/picture.rs`). The web UI gives the browser only files that start like a PNG, JPEG, GIF, BMP or WebP.
+
 ### Notifications
 
 Which events notify is decided in one place, `alert_for` in `crates/slsk-model/src/alert.rs`. It takes the state before the event, because a finished download is a change from an unfinished one, and returns an `Alert` with a title, a body and an `AlertTarget`: a private chat, a room, the transfers or a browse. It honours the `notifications` settings and never notifies for snapshots, restored history or our own lines. Downloads notify once per folder when the last file from that peer finishes, uploads once per peer until their uploads finish, so neither floods. The web UI keeps a copy in `web/src/notifications.ts`, and the golden fixture holds the alert each step calls for, so the copies agree.

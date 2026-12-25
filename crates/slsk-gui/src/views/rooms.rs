@@ -2,8 +2,9 @@
 //! list, or the list of all rooms to join, in the content pane.
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder,
+    px,
 };
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
@@ -210,7 +211,10 @@ fn room_view(app: &mut SeekApp, room: &str, cx: &mut Context<SeekApp>) -> AnyEle
             ];
             let name = member.username.clone();
             sidebar_item(("member", index), false, &theme)
-                .on_click(cx.listener(move |app, _, _, cx| app.open_chat(&name, cx)))
+                .debug_selector(move || format!("member-{index}"))
+                .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
+                    app.open_user_card(&name, event.position(), window, cx);
+                }))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |app, event: &MouseDownEvent, _, cx| {
@@ -259,8 +263,8 @@ fn room_view(app: &mut SeekApp, room: &str, cx: &mut Context<SeekApp>) -> AnyEle
                             "room-messages",
                             &state.messages,
                             &own_name,
-                            &app.chat_scroll,
-                            &theme,
+                            app,
+                            cx,
                         ))
                         .child(composer(&app.inputs.room_composer, &theme)),
                 )

@@ -4,6 +4,7 @@ export type { AlertTarget } from "./generated/AlertTarget";
 export type { AppState } from "./generated/AppState";
 export type { BrowseState } from "./generated/BrowseState";
 export type { Capabilities } from "./generated/Capabilities";
+export type { ChatContent } from "./generated/ChatContent";
 export type { ChatLine } from "./generated/ChatLine";
 export type { ChatTarget } from "./generated/ChatTarget";
 export type { ClientMessage } from "./generated/ClientMessage";

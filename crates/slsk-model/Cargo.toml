@@ -8,16 +8,16 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+base64.workspace = true
+flate2.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio = { version = "1", default-features = false, features = ["sync"] }
 ts-rs = { workspace = true, optional = true }
 
 [features]
 # Writes the API as TypeScript types for the web UI: `cargo test -p slsk-model --features ts`.
 ts = ["dep:ts-rs"]
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true

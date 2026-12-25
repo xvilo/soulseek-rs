@@ -317,6 +317,7 @@ impl Hub {
         // shared copy would only grow.
         inner.state.browses.clear();
         inner.state.user_infos.clear();
+        inner.state.user_info_failures.clear();
         if matches!(event, Event::SettingsChanged(_)) {
             self.ready.send_replace(true);
         }

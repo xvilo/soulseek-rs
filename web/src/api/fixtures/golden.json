@@ -121,6 +121,27 @@
     null,
     null,
     null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    {
+      "alert": {
+        "body": "*waves*",
+        "kind": "PrivateMessage",
+        "target": {
+          "data": "gina",
+          "type": "PrivateChat"
+        },
+        "title": "Message from gina"
+      },
+      "path": "/chat/gina"
+    },
+    null,
+    null,
     null
   ],
   "expected": {
@@ -234,9 +255,28 @@
             "text": "are you there",
             "time": 3,
             "username": "gina"
+          },
+          {
+            "content": {
+              "type": "Hidden"
+            },
+            "incoming": true,
+            "text": "!SS1!eNqrVipQsqpWylayUspIzcnJV9JRSixTsrI0qdVRAtKGOkolQCmlWgDnuArB",
+            "time": 81,
+            "username": "gina"
+          },
+          {
+            "content": {
+              "data": "waves",
+              "type": "Action"
+            },
+            "incoming": true,
+            "text": "/me waves",
+            "time": 82,
+            "username": "gina"
           }
         ],
-        "unread": 0
+        "unread": 1
       }
     },
     "room_list": [
@@ -300,8 +340,64 @@
             "username": "carol"
           }
         ],
-        "messages": [],
-        "unread": 0
+        "messages": [
+          {
+            "content": {
+              "type": "Hidden"
+            },
+            "incoming": true,
+            "text": "!SS1!eNqrVipQsqpWylayUspIzcnJV9JRSixTsrI0qdVRAtKGOkolQCmlWgDnuArB",
+            "time": 80,
+            "username": "carol"
+          },
+          {
+            "content": {
+              "data": {
+                "quote": "any guide?",
+                "text": "yes, this one",
+                "to": "me"
+              },
+              "type": "Reply"
+            },
+            "incoming": true,
+            "text": "!SS1!eNqrVipTsjLUUSpRslKqTC3WUSjJyCxWyM9LVdJRKlKyqlYqBUrkgngVQEZiXqVCemlmSqq9Um0tAPf7EW8=",
+            "time": 80,
+            "username": "carol"
+          },
+          {
+            "content": {
+              "data": {
+                "emoji": "👍",
+                "to": "me"
+              },
+              "type": "Reaction"
+            },
+            "incoming": true,
+            "text": "!SS1!eNqrVipTsjLUUSpRslJS0lEqSlWyqlbKBnJyU2sMDI2ME5OSU4DiQGGlD/Mn9irV1gIAT2YOxA==",
+            "time": 80,
+            "username": "carol"
+          },
+          {
+            "content": {
+              "data": "waves at me",
+              "type": "Action"
+            },
+            "incoming": true,
+            "text": "/me waves at me",
+            "time": 80,
+            "username": "carol"
+          },
+          {
+            "content": {
+              "type": "Unsupported"
+            },
+            "incoming": true,
+            "text": "!SS1!eNqrVipTsjLUUSpRslJS0lEqULKqVsoGsgvyc3L08lLLgWKFQG5uqr1SbS0ADBoMXg==",
+            "time": 80,
+            "username": "carol"
+          }
+        ],
+        "unread": 4
       }
     },
     "searches": [
@@ -354,6 +450,9 @@
         "username": "bob"
       }
     },
+    "user_info_failures": {
+      "carol": "The user did not answer in time"
+    },
     "user_infos": {
       "bob": {
         "description": "hi",
@@ -362,6 +461,13 @@
           2,
           3
         ],
+        "queue_size": 0,
+        "slots_free": true,
+        "upload_slots": 2
+      },
+      "gina": {
+        "description": "hi",
+        "picture": null,
         "queue_size": 0,
         "slots_free": true,
         "upload_slots": 2
@@ -1282,6 +1388,7 @@
               "username": "bob"
             }
           },
+          "user_info_failures": {},
           "user_infos": {},
           "users": {}
         },
@@ -1384,6 +1491,179 @@
           "room": "quiet"
         },
         "type": "RoomJoined"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "line": {
+            "content": {
+              "type": "Hidden"
+            },
+            "incoming": true,
+            "text": "!SS1!eNqrVipQsqpWylayUspIzcnJV9JRSixTsrI0qdVRAtKGOkolQCmlWgDnuArB",
+            "time": 80,
+            "username": "carol"
+          },
+          "room": "quiet"
+        },
+        "type": "RoomMessage"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "line": {
+            "content": {
+              "data": {
+                "quote": "any guide?",
+                "text": "yes, this one",
+                "to": "me"
+              },
+              "type": "Reply"
+            },
+            "incoming": true,
+            "text": "!SS1!eNqrVipTsjLUUSpRslKqTC3WUSjJyCxWyM9LVdJRKlKyqlYqBUrkgngVQEZiXqVCemlmSqq9Um0tAPf7EW8=",
+            "time": 80,
+            "username": "carol"
+          },
+          "room": "quiet"
+        },
+        "type": "RoomMessage"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "line": {
+            "content": {
+              "data": {
+                "emoji": "👍",
+                "to": "me"
+              },
+              "type": "Reaction"
+            },
+            "incoming": true,
+            "text": "!SS1!eNqrVipTsjLUUSpRslJS0lEqSlWyqlbKBnJyU2sMDI2ME5OSU4DiQGGlD/Mn9irV1gIAT2YOxA==",
+            "time": 80,
+            "username": "carol"
+          },
+          "room": "quiet"
+        },
+        "type": "RoomMessage"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "line": {
+            "content": {
+              "data": "waves at me",
+              "type": "Action"
+            },
+            "incoming": true,
+            "text": "/me waves at me",
+            "time": 80,
+            "username": "carol"
+          },
+          "room": "quiet"
+        },
+        "type": "RoomMessage"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "line": {
+            "content": {
+              "type": "Unsupported"
+            },
+            "incoming": true,
+            "text": "!SS1!eNqrVipTsjLUUSpRslJS0lEqULKqVsoGsgvyc3L08lLLgWKFQG5uqr1SbS0ADBoMXg==",
+            "time": 80,
+            "username": "carol"
+          },
+          "room": "quiet"
+        },
+        "type": "RoomMessage"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "line": {
+            "content": {
+              "type": "Hidden"
+            },
+            "incoming": true,
+            "text": "!SS1!eNqrVipQsqpWylayUspIzcnJV9JRSixTsrI0qdVRAtKGOkolQCmlWgDnuArB",
+            "time": 81,
+            "username": "gina"
+          },
+          "username": "gina"
+        },
+        "type": "PrivateMessage"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "line": {
+            "content": {
+              "data": "waves",
+              "type": "Action"
+            },
+            "incoming": true,
+            "text": "/me waves",
+            "time": 82,
+            "username": "gina"
+          },
+          "username": "gina"
+        },
+        "type": "PrivateMessage"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "reason": "The user did not answer in time",
+          "username": "carol"
+        },
+        "type": "UserInfoFailed"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "reason": "offline",
+          "username": "gina"
+        },
+        "type": "UserInfoFailed"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "info": {
+            "description": "hi",
+            "picture": null,
+            "queue_size": 0,
+            "slots_free": true,
+            "upload_slots": 2
+          },
+          "username": "gina"
+        },
+        "type": "UserInfo"
       },
       "op": "event"
     }

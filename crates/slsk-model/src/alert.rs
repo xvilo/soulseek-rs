@@ -6,7 +6,8 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::{Direction, Event, Transfer, TransferState};
+use crate::api::{ChatLine, Direction, Event, Transfer, TransferState};
+use crate::chat_content::ChatContent;
 use crate::settings::Notifications;
 use crate::state::AppState;
 
@@ -60,11 +61,13 @@ pub fn alert_for(state: &AppState, event: &Event) -> Option<Alert> {
             allowed,
             folder,
         } if wanted.browses => Some(browsed(username, *allowed, folder.as_deref())),
-        Event::PrivateMessage { username, line } if wanted.private_messages && line.incoming => {
+        Event::PrivateMessage { username, line }
+            if wanted.private_messages && line.incoming && line.is_shown() =>
+        {
             Some(Alert {
                 kind: AlertKind::PrivateMessage,
                 title: format!("Message from {username}"),
-                body: shorten(&line.text),
+                body: shorten(&line.plain_text()),
                 target: AlertTarget::PrivateChat(username.clone()),
             })
         }
@@ -73,12 +76,12 @@ pub fn alert_for(state: &AppState, event: &Event) -> Option<Alert> {
                 && line.incoming
                 && state
                     .own_username()
-                    .is_some_and(|own| mentions(&line.text, own)) =>
+                    .is_some_and(|own| line_mentions(line, own)) =>
         {
             Some(Alert {
                 kind: AlertKind::Mention,
                 title: format!("{} mentioned you in {room}", line.username),
-                body: shorten(&line.text),
+                body: shorten(&line.plain_text()),
                 target: AlertTarget::Room(room.clone()),
             })
         }
@@ -183,6 +186,18 @@ fn download_finished(state: &AppState, transfer: &Transfer) -> Option<Alert> {
         body: shorten(&body),
         target: AlertTarget::Transfers { uploads: false },
     })
+}
+
+/// A reply to us counts, a reaction to something we said doesn't.
+fn line_mentions(line: &ChatLine, own: &str) -> bool {
+    match line.content() {
+        None => mentions(&line.text, own),
+        Some(ChatContent::Action(text) | ChatContent::Text(text)) => mentions(&text, own),
+        Some(ChatContent::Reply { to, text, .. }) => to == own || mentions(&text, own),
+        Some(ChatContent::Reaction { .. } | ChatContent::Unsupported | ChatContent::Hidden) => {
+            false
+        }
+    }
 }
 
 /// Whether `text` says `username`, ignoring case, with no letter, digit or
@@ -357,6 +372,9 @@ mod tests {
         assert_eq!(alert.title, "carol mentioned you in jazz");
         assert_eq!(alert.target, AlertTarget::Room("jazz".into()));
         assert_eq!(alert_for(&state, &said("meet you there")), None);
+        let alert = alert_for(&state, &said("/me waves at me")).unwrap();
+        assert_eq!(alert.body, "*waves at me*");
+        assert_eq!(alert_for(&state, &said("/me waves")), None);
         assert_eq!(
             alert_for(&AppState::default(), &said("hey me")),
             None,

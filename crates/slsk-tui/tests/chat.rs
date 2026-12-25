@@ -63,6 +63,31 @@ fn private_chats() -> Harness {
 }
 
 #[test]
+fn actions_and_packed_messages_are_spelled_out() {
+    let mut harness = Harness::logged_in();
+    for text in [
+        "/me waves",
+        "!SS1!eNqrVipQsqpWylayUspIzcnJV9JRSixTsrI0qdVRAtKGOkolQCmlWgDnuArB",
+        "!SS1!eNoNy0EKgCAQRuGrDP9aiLbeRmuooRwjtQLx7s3yffA6HvjZocJjyU0rJSZRONzwHc04hlJOUTb7LOsueohuFFIUtmGiNb9aOV0ZY/zuFRo8",
+        "!SS1!eNqrVipTsjLUUSpRslJS0lEqSlWyqlbKBnKSEouLczLzUmsMDI2ME5OSU4CyQEmlD/P7livV1gIAuvkRWg==",
+        "!SS1!eNqrVipTsjLUUSpRslJS0lEqULKqVsoGsgvyc3L08lLLgWKFQG54RmZyhkJiTlJprkJaZlFxib1SbS0A8kwR+A==",
+    ] {
+        private(&mut harness, "erin", text, 0, true);
+    }
+    harness.key(KeyCode::F(4));
+    let screen = harness.render(120, 30);
+    for shown in [
+        "erin waves",
+        "erin  Reply to bassline: count me in",
+        "erin  reacted 🎧",
+        "erin  Seek can't show this message",
+    ] {
+        assert!(screen.contains(shown), "{shown} is not in\n{screen}");
+    }
+    assert!(!screen.contains("!SS1!"), "{screen}");
+}
+
+#[test]
 fn private_chat_shows_conversations_and_messages() {
     let mut harness = private_chats();
     harness.key(KeyCode::F(4));

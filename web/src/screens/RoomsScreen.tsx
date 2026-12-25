@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Conversation } from "../components/Conversation";
 import { Link } from "../components/Link";
-import { UserActions, UserLink } from "../components/UserMenu";
+import { UserName } from "../components/UserCard";
+import { UserActions } from "../components/UserMenu";
 import { navigate, type RouteOf } from "../router";
 import { useLoggedIn, useSeek, useSocket } from "../store";
 
@@ -145,7 +146,7 @@ export function RoomsScreen({ route }: { route: RouteOf<"rooms"> }) {
                 .map((member) => (
                   <li key={member.username}>
                     <span className={`dot ${member.status === "Online" ? "success" : member.status === "Away" ? "warning" : "muted"}`} />
-                    <UserLink className="grow" username={member.username} />
+                    <UserName className="grow" username={member.username} />
                     <UserActions username={member.username} />
                   </li>
                 ))}

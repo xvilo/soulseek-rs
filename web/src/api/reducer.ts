@@ -1,5 +1,6 @@
 import type { AppState, ChatLine, Event, Gap, Room, SearchTab } from "./types";
 import type { PrivateChat } from "./generated/PrivateChat";
+import { isShown } from "../message";
 
 export const MAX_CHAT_LINES = 1000;
 const MAX_NOTICES = 100;
@@ -19,6 +20,7 @@ export function emptyState(): AppState {
     users: {},
     browses: {},
     user_infos: {},
+    user_info_failures: {},
     shared: null,
     settings: null,
     notices: [],
@@ -45,7 +47,7 @@ function emptyRoom(): Room {
 function addLine<T extends Room | PrivateChat>(conversation: T, line: ChatLine): T {
   return {
     ...conversation,
-    unread: conversation.unread + (line.incoming ? 1 : 0),
+    unread: conversation.unread + (line.incoming && isShown(line) ? 1 : 0),
     messages: pushCapped(conversation.messages, line, MAX_CHAT_LINES),
   };
 }
@@ -84,6 +86,11 @@ export function closeBrowse(state: AppState, username: string): AppState {
   return { ...state, browses: without(state.browses, username) };
 }
 
+export function forgetUserInfoFailure(state: AppState, username: string): AppState {
+  if (state.user_info_failures[username] === undefined) return state;
+  return { ...state, user_info_failures: without(state.user_info_failures, username) };
+}
+
 export function closePrivateChat(state: AppState, username: string): AppState {
   return { ...state, private_chats: without(state.private_chats, username) };
 }
@@ -119,7 +126,7 @@ function unreadAfter(lines: ChatLine[], lastSeen: ChatLine | undefined): number 
       }
     }
   }
-  return lines.slice(start).filter((line) => line.incoming).length;
+  return lines.slice(start).filter((line) => line.incoming && isShown(line)).length;
 }
 
 function replaceShared(state: AppState, other: AppState): AppState {
@@ -147,6 +154,7 @@ function replaceShared(state: AppState, other: AppState): AppState {
     searches: state.searches,
     browses: state.browses,
     user_infos: state.user_infos,
+    user_info_failures: state.user_info_failures,
     connection: state.connection,
   };
 }
@@ -200,7 +208,16 @@ export function applyEvent(state: AppState, event: Event): AppState {
         browses: { ...state.browses, [event.data.username]: { type: "Failed", data: event.data.reason } },
       };
     case "UserInfo":
-      return { ...state, user_infos: { ...state.user_infos, [event.data.username]: event.data.info } };
+      return {
+        ...state,
+        user_infos: { ...state.user_infos, [event.data.username]: event.data.info },
+        user_info_failures: without(state.user_info_failures, event.data.username),
+      };
+    case "UserInfoFailed":
+      return {
+        ...state,
+        user_info_failures: { ...state.user_info_failures, [event.data.username]: event.data.reason },
+      };
     case "UserStatus": {
       const { username, status, privileged } = event.data;
       const previous = state.users[username];

@@ -9,9 +9,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels, Point, Render,
-    ScrollHandle, Subscription, Task, Window,
+    AppContext, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels, Point,
+    Render, RenderImage, ScrollHandle, Subscription, Task, Window,
 };
+use image::Frame;
 use slsk_config::credentials::CredentialStore;
 use slsk_config::resolved::ResolvedTheme;
 use slsk_config::servers::{SavedServer, ServerFiles, Servers, host_of};
@@ -30,6 +31,7 @@ use slsk_update::{Outcome, Updater};
 
 use crate::connect::{ConnectEvent, ConnectPanel, ConnectServices};
 use crate::inputs::Inputs;
+use crate::model::picture;
 use crate::model::search::{ResultRow, SearchFilters, Sort, result_rows};
 use crate::theme::{SeekTheme, apply_to_components};
 
@@ -154,6 +156,23 @@ pub struct ContextMenu {
     pub actions: Vec<MenuAction>,
 }
 
+#[derive(Debug, Clone)]
+pub struct UserCard {
+    pub username: String,
+    pub position: Point<Pixels>,
+    pub picture: Option<Arc<RenderImage>>,
+    /// [`USER_INFO_PATIENCE`] has passed since they were asked.
+    pub waited_long: bool,
+    pub confirm_ban: bool,
+}
+
+/// How long the user card waits before it says someone didn't answer. The
+/// engine keeps waiting longer, and a late answer still shows.
+const USER_INFO_PATIENCE: Duration = Duration::from_secs(20);
+
+/// Twice the size it's drawn at, for sharp screens.
+const PICTURE_PIXELS: u32 = 112;
+
 #[derive(Debug)]
 #[allow(
     clippy::struct_excessive_bools,
@@ -176,6 +195,9 @@ pub struct UiState {
     pub settings_page: SettingsPage,
     pub users_tab: UsersTab,
     pub context_menu: Option<ContextMenu>,
+    pub user_card: Option<UserCard>,
+    /// The message just copied, which says so for a moment.
+    pub copied_message: Option<String>,
     pub remember_password: bool,
     /// Set after the first login, so a dropped connection keeps the main
     /// layout (with a warning) instead of throwing the user back to login.
@@ -217,6 +239,8 @@ impl Default for UiState {
             settings_page: SettingsPage::Account,
             users_tab: UsersTab::Buddies,
             context_menu: None,
+            user_card: None,
+            copied_message: None,
             remember_password: true,
             has_logged_in: false,
             dismissed_notices: 0,
@@ -712,6 +736,7 @@ impl SeekApp {
             Event::RoomLeft(room) if self.ui.active_room.as_ref() == Some(room) => {
                 self.ui.active_room = self.state.rooms.keys().next().cloned();
             }
+            Event::UserInfo { username, .. } => self.load_card_picture(username, cx),
             _ => {}
         }
     }
@@ -947,6 +972,7 @@ impl SeekApp {
     pub fn select_section(&mut self, section: Section, cx: &mut Context<Self>) {
         self.ui.section = section;
         self.ui.context_menu = None;
+        self.ui.user_card = None;
         self.mark_visible_conversation_read();
         cx.notify();
     }
@@ -997,6 +1023,110 @@ impl SeekApp {
     ) {
         self.ui.context_menu = Some(ContextMenu { position, actions });
         cx.notify();
+    }
+
+    pub fn open_user_card(
+        &mut self,
+        username: &str,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ui.context_menu = None;
+        self.ui.user_card = Some(UserCard {
+            username: username.to_owned(),
+            position,
+            picture: None,
+            waited_long: false,
+            confirm_ban: false,
+        });
+        cx.notify();
+        if self.state.own_username() == Some(username) {
+            return;
+        }
+        self.client.send(Command::WatchUser(username.to_owned()));
+        if self.state.user_infos.contains_key(username) {
+            self.load_card_picture(username, cx);
+            return;
+        }
+        self.state.user_info_failures.remove(username);
+        self.client.send(Command::GetUserInfo(username.to_owned()));
+        let asked = username.to_owned();
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(USER_INFO_PATIENCE).await;
+            let _ = this.update(cx, |app, cx| {
+                if let Some(card) = &mut app.ui.user_card
+                    && card.username == asked
+                {
+                    card.waited_long = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn close_user_card(&mut self, cx: &mut Context<Self>) {
+        self.ui.user_card = None;
+        cx.notify();
+    }
+
+    fn load_card_picture(&mut self, username: &str, cx: &mut Context<Self>) {
+        let on_card = |app: &Self| {
+            app.ui
+                .user_card
+                .as_ref()
+                .is_some_and(|card| card.username == username)
+        };
+        if !on_card(self) {
+            return;
+        }
+        let Some(bytes) = self
+            .state
+            .user_infos
+            .get(username)
+            .and_then(|info| info.picture.clone())
+        else {
+            return;
+        };
+        let username = username.to_owned();
+        let decoded = cx.background_spawn(async move { picture::square(&bytes, PICTURE_PIXELS) });
+        cx.spawn(async move |this, cx| {
+            let Some(mut picture) = decoded.await else {
+                return;
+            };
+            // GPUI draws BGRA.
+            for pixel in picture.pixels_mut() {
+                pixel.0.swap(0, 2);
+            }
+            let picture = Arc::new(RenderImage::new(vec![Frame::new(picture)]));
+            let _ = this.update(cx, |app, cx| {
+                if let Some(card) = &mut app.ui.user_card
+                    && card.username == username
+                {
+                    card.picture = Some(picture);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn copy_message(&mut self, text: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+        self.ui.copied_message = Some(text.to_owned());
+        cx.notify();
+        let copied = text.to_owned();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.ui.copied_message.as_ref() == Some(&copied) {
+                    app.ui.copied_message = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The main layout is shown once logged in, and stays up while the

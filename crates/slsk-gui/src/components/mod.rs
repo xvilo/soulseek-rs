@@ -10,3 +10,4 @@ pub mod messages;
 pub mod progress_bar;
 pub mod text_field;
 pub mod top_bar;
+pub mod user_card;

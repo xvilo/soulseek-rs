@@ -174,6 +174,21 @@ async fn user_info_is_fetched_from_the_peer() {
 }
 
 #[tokio::test]
+async fn unanswered_user_info_is_reported_without_a_notice() {
+    let (mut server, mut client) = support::logged_in(|_| {}).await;
+    client.send(Command::GetUserInfo("bob".into()));
+    server.answer_peer_address("bob", 0).await;
+    let failed = client
+        .expect_event(|event| match event {
+            Event::UserInfoFailed { username, .. } => Some(Ok(username.clone())),
+            Event::Notice { text, .. } => Some(Err(text.clone())),
+            _ => None,
+        })
+        .await;
+    assert_eq!(failed, Ok("bob".to_owned()));
+}
+
+#[tokio::test]
 async fn peers_can_browse_our_shares() {
     let (_share_root, music) = support::music_share();
     let (_server, client) = support::logged_in(|settings| {

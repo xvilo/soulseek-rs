@@ -14,7 +14,7 @@ pub mod transfers;
 pub mod users;
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
@@ -23,6 +23,7 @@ use crate::app::{Section, SeekApp};
 use crate::components::context_menu::context_menu;
 use crate::components::deck::deck;
 use crate::components::top_bar::top_bar;
+use crate::components::user_card::user_card;
 
 pub const SIDEBAR_WIDTH: f32 = 240.0;
 /// Height of the title strip at the top of a pane.
@@ -45,8 +46,15 @@ pub fn root(app: &mut SeekApp, window: &mut Window, cx: &mut Context<SeekApp>) -
         .font_family(theme.font.clone())
         .text_color(theme.colors.text)
         .text_size(theme.text.body)
+        .capture_key_down(cx.listener(|app, event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == "escape" && app.ui.user_card.is_some() {
+                app.close_user_card(cx);
+                cx.stop_propagation();
+            }
+        }))
         .child(body)
         .children(context_menu(app, cx))
+        .children(user_card(app, cx))
 }
 
 fn main_layout(

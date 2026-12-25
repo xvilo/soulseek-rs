@@ -10,4 +10,4 @@ pub mod remote;
 pub use client::{start_engine, start_engine_with};
 pub use engine::{EngineConfig, PortMappingMode};
 pub use slsk_model::client::{Client, DetachedClient, EventReceiver};
-pub use slsk_model::{alert, api, state, throughput};
+pub use slsk_model::{alert, api, chat_content, state, throughput};

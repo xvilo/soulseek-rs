@@ -2,6 +2,7 @@
 //! Kotlin. They are built from `AppState` on request, so the model itself
 //! stays free of anything FFI.
 
+use std::collections::VecDeque;
 use std::time::UNIX_EPOCH;
 
 use slsk_model::api::{
@@ -200,11 +201,23 @@ impl From<&ChatLine> for ChatLineView {
         });
         Self {
             username: line.username.clone(),
-            text: line.text.clone(),
+            text: line.plain_text(),
             time_ms,
             incoming: line.incoming,
         }
     }
+}
+
+pub(crate) fn shown(lines: &VecDeque<ChatLine>) -> Vec<ChatLineView> {
+    lines
+        .iter()
+        .filter(|line| line.is_shown())
+        .map(Into::into)
+        .collect()
+}
+
+fn last_shown(lines: &VecDeque<ChatLine>) -> Option<ChatLineView> {
+    lines.iter().rfind(|line| line.is_shown()).map(Into::into)
 }
 
 /// A joined room, or a private conversation.
@@ -276,7 +289,7 @@ pub(crate) fn rooms(state: &AppState) -> Vec<ChatView> {
         .map(|(name, room)| ChatView {
             name: name.clone(),
             unread: room.unread,
-            last_line: room.messages.back().map(Into::into),
+            last_line: last_shown(&room.messages),
             members: u32::try_from(room.members.len()).unwrap_or(u32::MAX),
         })
         .collect()
@@ -289,7 +302,7 @@ pub(crate) fn private_chats(state: &AppState) -> Vec<ChatView> {
         .map(|(name, chat)| ChatView {
             name: name.clone(),
             unread: chat.unread,
-            last_line: chat.messages.back().map(Into::into),
+            last_line: last_shown(&chat.messages),
             members: 0,
         })
         .collect();

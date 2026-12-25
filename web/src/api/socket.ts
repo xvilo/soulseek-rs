@@ -4,6 +4,7 @@ import {
   closePrivateChat,
   closeSearch,
   emptyState,
+  forgetUserInfoFailure,
   markPrivateChatRead,
   markRoomRead,
   startBrowse,
@@ -190,6 +191,13 @@ export class SeekSocket {
     this.browses.started(username, Date.now());
     this.update((state) => startBrowse(state, username));
     return true;
+  }
+
+  /** Asks the server for someone's status and stats, and them for the rest. */
+  askAbout(username: string): boolean {
+    if (!this.send({ type: "WatchUser", data: username })) return false;
+    this.update((state) => forgetUserInfoFailure(state, username));
+    return this.send({ type: "GetUserInfo", data: username });
   }
 
   closeBrowse(username: string) {

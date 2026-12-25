@@ -579,7 +579,7 @@ fn line_json(line: &ChatLine) -> Value {
     json!({
         "time": time(line.time),
         "username": line.username,
-        "text": cut(&line.text, MESSAGE_MAX),
+        "text": cut(&line.plain_text(), MESSAGE_MAX),
         "incoming": line.incoming,
     })
 }
@@ -921,7 +921,13 @@ impl SeekMcp {
                 Event::UserInfo {
                     username: who,
                     info,
-                } if *who == username => Some(info.clone()),
+                } if *who == username => Some(Ok(info.clone())),
+                Event::UserInfoFailed {
+                    username: who,
+                    reason,
+                } if *who == username => Some(Err(format!(
+                    "couldn't get {username}'s user info: {reason}"
+                ))),
                 _ => None,
             })
             .await
@@ -930,7 +936,7 @@ impl SeekMcp {
                     "{username} didn't answer within {} seconds",
                     USER_INFO_WAIT.as_secs()
                 )
-            })?;
+            })??;
         let presence = self
             .hub
             .read_state(|state| state.users.get(&username).cloned());
@@ -1071,7 +1077,7 @@ impl SeekMcp {
         };
         Ok(json!({
             kind: name,
-            "lines": history.lines.iter().map(line_json).collect::<Vec<_>>(),
+            "lines": history.lines.iter().filter(|line| line.is_shown()).map(line_json).collect::<Vec<_>>(),
             "more": history.more,
             "next_before_ms": next_before,
             "next_skip": next_skip,

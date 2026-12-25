@@ -4,6 +4,7 @@
 pub mod browse;
 pub mod chat;
 pub mod format;
+pub mod picture;
 pub mod search;
 pub mod settings_form;
 pub mod status;

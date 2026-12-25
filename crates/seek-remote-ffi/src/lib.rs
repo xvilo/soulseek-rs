@@ -230,9 +230,10 @@ impl RemoteSession {
     pub fn room_messages(&self, room: String) -> Vec<ChatLineView> {
         let mut state = self.state();
         state.mark_room_read(&room);
-        state.rooms.get(&room).map_or_else(Vec::new, |room| {
-            room.messages.iter().map(Into::into).collect()
-        })
+        state
+            .rooms
+            .get(&room)
+            .map_or_else(Vec::new, |room| views::shown(&room.messages))
     }
 
     pub fn say_in_room(&self, room: String, text: String) {
@@ -250,9 +251,7 @@ impl RemoteSession {
         state
             .private_chats
             .get(&username)
-            .map_or_else(Vec::new, |chat| {
-                chat.messages.iter().map(Into::into).collect()
-            })
+            .map_or_else(Vec::new, |chat| views::shown(&chat.messages))
     }
 
     pub fn send_private_message(&self, username: String, text: String) {
@@ -358,6 +357,7 @@ fn areas_of(event: &Event) -> Vec<Area> {
         Event::BrowseResult { .. }
         | Event::BrowseFailed { .. }
         | Event::UserInfo { .. }
+        | Event::UserInfoFailed { .. }
         | Event::UserStatus { .. }
         | Event::UserStats { .. }
         | Event::SharesBrowsed { .. } => Vec::new(),

@@ -7,7 +7,7 @@ use slsk_proto::peer::PeerMessage;
 use super::peer_connection::{ConnectionId, Owed};
 use super::requests::Request;
 use super::{Background, Engine, Timer};
-use crate::api::{Event, NoticeLevel, UserInfo};
+use crate::api::{Event, UserInfo};
 
 /// Code 1 in the user-info reply: anyone may send us files.
 const UPLOADS_FROM_EVERYONE: u32 = 1;
@@ -42,21 +42,21 @@ impl Engine {
 
     pub(super) fn user_info_failed(&mut self, username: &str, reason: &str) {
         if self.user_infos.finish(username) {
-            self.notice_user_info_failed(username, reason);
+            self.emit_user_info_failed(username, reason);
         }
     }
 
     pub(super) fn user_info_timed_out(&mut self, username: &str, request: u64) {
         if self.user_infos.finish_if_current(username, request) {
-            self.notice_user_info_failed(username, "The user did not answer in time");
+            self.emit_user_info_failed(username, "The user did not answer in time");
         }
     }
 
-    fn notice_user_info_failed(&self, username: &str, reason: &str) {
-        self.notice(
-            NoticeLevel::Warning,
-            format!("Could not get {username}'s user info: {reason}"),
-        );
+    fn emit_user_info_failed(&self, username: &str, reason: &str) {
+        self.emit(Event::UserInfoFailed {
+            username: username.to_owned(),
+            reason: reason.to_owned(),
+        });
     }
 
     /// The picture is read from disk off the engine task, so the reply is

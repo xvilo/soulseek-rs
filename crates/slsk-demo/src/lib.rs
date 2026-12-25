@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use slsk_model::api::{
     ChatLine, Command, ConnectionState, Direction, Event, PortCheck, PortStatus, RemoteFile,
-    RoomMember, RoomSummary, SearchResult, Transfer, TransferId, TransferState,
+    RoomMember, RoomSummary, SearchResult, Transfer, TransferId, TransferState, UserInfo,
 };
 use slsk_model::client::{Client, EventReceiver};
 use slsk_model::settings::{Settings, Users};
@@ -219,6 +219,49 @@ fn member(username: &str) -> RoomMember {
     }
 }
 
+fn profile(username: &str) -> UserInfo {
+    UserInfo {
+        description: "Mostly ambient, dub and downtempo. Rips are my own, logs included.\nPlease queue whole albums.".into(),
+        picture: (pick(username, 3) > 0).then(|| picture(username)),
+        upload_slots: 2 + u32::try_from(pick(username, 6)).unwrap_or(0),
+        queue_size: u32::try_from(pick(username, 40)).unwrap_or(0),
+        slots_free: pick(username, 2) == 0,
+    }
+}
+
+/// A gradient in a colour of their own, as a bitmap.
+fn picture(username: &str) -> Vec<u8> {
+    const SIDE: u32 = 64;
+    const HEADER: u32 = 54;
+    let size = HEADER + SIDE * SIDE * 3;
+    let mut bytes = b"BM".to_vec();
+    for field in [
+        size,
+        0,
+        HEADER,
+        40,
+        SIDE,
+        SIDE,
+        1 | (24 << 16),
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ] {
+        bytes.extend(field.to_le_bytes());
+    }
+    let tint = u8::try_from(pick(username, 200)).unwrap_or(0);
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let light = u8::try_from((x + y) * 2).unwrap_or(u8::MAX);
+            bytes.extend([255 - tint, light, tint]);
+        }
+    }
+    bytes
+}
+
 struct DemoEngine {
     events: UnboundedSender<Event>,
     settings: Settings,
@@ -351,6 +394,20 @@ impl DemoEngine {
                     Event::BrowseResult { username, folders },
                 );
             }
+            Command::GetUserInfo(username) => {
+                let event = if username == "deep.crate" {
+                    Event::UserInfoFailed {
+                        username,
+                        reason: "They didn't answer in time.".into(),
+                    }
+                } else {
+                    Event::UserInfo {
+                        info: profile(&username),
+                        username,
+                    }
+                };
+                self.later(Duration::from_millis(1200), event);
+            }
             Command::SendPrivateMessage { username, text } => {
                 let own = self.username.clone();
                 self.send(Event::PrivateMessage {
@@ -408,7 +465,6 @@ impl DemoEngine {
             }
             Command::SetAway(_)
             | Command::CancelSearch(_)
-            | Command::GetUserInfo(_)
             | Command::WatchUser(_)
             | Command::Shutdown => {}
         }
@@ -497,6 +553,23 @@ impl DemoEngine {
                 11,
             ),
             ("bassline", "thinking ambient / downtempo", 11),
+            ("lofi larry", "/me puts the kettle on", 10),
+            // As SoulSync packs them: a reply, a reaction and a poll.
+            (
+                "nightowl",
+                "!SS1!eNoNy0EKgCAQRuGrDP9aiLbeRmuooRwjtQLx7s3yffA6HvjZocJjyU0rJSZRONzwHc04hlJOUTb7LOsueohuFFIUtmGiNb9aOV0ZY/zuFRo8",
+                9,
+            ),
+            (
+                "aurora_borealis",
+                "!SS1!eNqrVipTsjLUUSpRslJS0lEqSlWyqlbKBnKSEouLczLzUmsMDI2ME5OSU4CyQEmlD/P7livV1gIAuvkRWg==",
+                8,
+            ),
+            (
+                "nightowl",
+                "!SS1!eNqrVipTsjLUUSpRslJS0lEqULKqVsoGsgvyc3L08lLLgWKFQG54RmZyhkJiTlJprkJaZlFxib1SbS0A8kwR+A==",
+                8,
+            ),
         ];
         for (user, text, minutes) in backlog {
             self.later(

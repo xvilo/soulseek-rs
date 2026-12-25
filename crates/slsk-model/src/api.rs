@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use crate::chat_content::ChatContent;
 use crate::settings::Settings;
 pub use crate::types::{FileAttributes, FileEntry, SharedFolder, UserStats, UserStatus};
 use serde::{Deserialize, Serialize};
@@ -249,16 +250,79 @@ pub struct RoomSummary {
     pub private: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(as = "WireChatLine"))]
 pub struct ChatLine {
     pub username: String,
+    /// As it was sent; [`ChatLine::content`] reads it.
     pub text: String,
     #[serde(with = "crate::serde_time")]
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub time: SystemTime,
     /// False for lines we sent ourselves.
     pub incoming: bool,
+}
+
+/// A [`ChatLine`] as JSON, with what it says worked out for the web UI.
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "ChatLine"))]
+struct WireChatLine {
+    username: String,
+    text: String,
+    #[serde(with = "crate::serde_time")]
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    time: SystemTime,
+    /// False for lines we sent ourselves.
+    incoming: bool,
+    /// Left out when `text` is to be shown as it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    content: Option<ChatContent>,
+}
+
+impl Serialize for ChatLine {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        WireChatLine {
+            username: self.username.clone(),
+            text: self.text.clone(),
+            time: self.time,
+            incoming: self.incoming,
+            content: self.content(),
+        }
+        .serialize(serializer)
+    }
+}
+
+/// Shown in place of a line that is [`ChatContent::Unsupported`].
+pub const UNSUPPORTED_MESSAGE: &str = "Seek can't show this message";
+
+impl ChatLine {
+    /// `None` when `text` is to be shown as it is.
+    #[must_use]
+    pub fn content(&self) -> Option<ChatContent> {
+        ChatContent::read(&self.text)
+    }
+
+    /// Whether the line has something to say to a person.
+    #[must_use]
+    pub fn is_shown(&self) -> bool {
+        self.content() != Some(ChatContent::Hidden)
+    }
+
+    /// The line as plain text to go with the sender's name, for where it
+    /// can't be laid out, such as a notification.
+    #[must_use]
+    pub fn plain_text(&self) -> String {
+        match self.content() {
+            None | Some(ChatContent::Hidden) => self.text.clone(),
+            Some(ChatContent::Action(action)) => format!("*{action}*"),
+            Some(ChatContent::Text(text)) => text,
+            Some(ChatContent::Reply { to, text, .. }) => format!("Reply to {to}: {text}"),
+            Some(ChatContent::Reaction { to, emoji }) => {
+                format!("Reacted {emoji} to a message from {to}")
+            }
+            Some(ChatContent::Unsupported) => UNSUPPORTED_MESSAGE.to_owned(),
+        }
+    }
 }
 
 /// Why chat from a stretch of time may be missing.
@@ -368,6 +432,11 @@ pub enum Event {
     UserInfo {
         username: String,
         info: UserInfo,
+    },
+    /// Nobody answered [`Command::GetUserInfo`].
+    UserInfoFailed {
+        username: String,
+        reason: String,
     },
     UserStatus {
         username: String,

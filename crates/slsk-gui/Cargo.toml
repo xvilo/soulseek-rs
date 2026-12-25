@@ -19,6 +19,7 @@ gpui-component.workspace = true
 gpui-base.workspace = true
 gpui-kit-assets.workspace = true
 tokio.workspace = true
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 jiff.workspace = true
 notify.workspace = true
 # Native notifications: Notification Center on macOS, toasts on Windows,
@@ -37,7 +38,6 @@ xcap = "0.11"
 # Not xcap here: it links PipeWire, which Seek would then need to start.
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "screenshot"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
 url = "2"
 x11rb = "0.13"
 

@@ -9,6 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use slsk_core::api::ChatLine;
+use slsk_core::chat_content::ChatContent;
 use unicode_width::UnicodeWidthStr;
 
 use crate::format;
@@ -26,15 +27,28 @@ pub fn draw(
     let width = usize::from(area.width);
     let mut lines: Vec<Line> = Vec::new();
     for message in messages {
+        let content = message.content();
+        if content == Some(ChatContent::Hidden) {
+            continue;
+        }
+        let action = matches!(content, Some(ChatContent::Action(_)));
+        let said = match content {
+            Some(ChatContent::Action(text)) => text,
+            Some(ChatContent::Reaction { to, emoji }) => {
+                format!("reacted {emoji} to a message from {to}")
+            }
+            _ => message.plain_text(),
+        };
+        let gap = if action { " " } else { "  " };
         let time = format::clock_time(message.time, utc_offset);
-        let indent = time.width() + 2 + message.username.width() + 2;
+        let indent = time.width() + 2 + message.username.width() + gap.len();
         let text_width = width.saturating_sub(indent).max(10);
-        for (index, text) in wrap(&message.text, text_width).into_iter().enumerate() {
+        for (index, text) in wrap(&said, text_width).into_iter().enumerate() {
             if index == 0 {
                 lines.push(Line::from(vec![
                     Span::styled(format!("{time}  "), theme.muted()),
                     Span::styled(message.username.clone(), theme.username(&message.username)),
-                    Span::raw("  "),
+                    Span::raw(gap),
                     Span::styled(text, theme.text()),
                 ]));
             } else {

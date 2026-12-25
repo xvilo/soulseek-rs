@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Conversation } from "../components/Conversation";
 import { Link } from "../components/Link";
-import { UserActions, UserLink } from "../components/UserMenu";
+import { UserName } from "../components/UserCard";
+import { UserActions } from "../components/UserMenu";
 import { navigate, type RouteOf } from "../router";
 import { useSeek, useSocket } from "../store";
 
@@ -40,7 +41,7 @@ export function ChatScreen({ route }: { route: RouteOf<"chat"> }) {
         <div className="room">
           <div className="toolbar">
             <strong className="grow">
-              <UserLink username={current} />
+              <UserName username={current} />
             </strong>
             <UserActions username={current} />
             <button

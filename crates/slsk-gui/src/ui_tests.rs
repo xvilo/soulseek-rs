@@ -1527,3 +1527,135 @@ fn opening_an_alerts_target_shows_the_conversation(cx: &mut TestAppContext) {
     assert_eq!(section, Section::Chat);
     assert_eq!(chat.as_deref(), Some("erin"));
 }
+
+mod people {
+    use std::time::Duration;
+
+    use slsk_core::api::{ChatLine, RoomMember, UserInfo};
+    use slsk_proto::types::{UserStats, UserStatus};
+
+    use super::*;
+    use crate::app::Section;
+
+    fn room_line(username: &str, text: &str) -> ChatLine {
+        ChatLine {
+            username: username.into(),
+            text: text.into(),
+            time: std::time::SystemTime::now(),
+            incoming: true,
+        }
+    }
+
+    fn in_a_room_with_bob<'a>(cx: &'a mut TestAppContext, texts: &[&str]) -> Harness<'a> {
+        let mut h = open(cx);
+        h.send(logged_in());
+        h.send(Event::SettingsChanged(Box::default()));
+        h.send(Event::RoomJoined {
+            room: "indie".into(),
+            members: vec![RoomMember {
+                username: "bob".into(),
+                status: UserStatus::Online,
+                stats: UserStats::default(),
+            }],
+        });
+        for text in texts {
+            h.send(Event::RoomMessage {
+                room: "indie".into(),
+                line: room_line("bob", text),
+            });
+        }
+        h.app
+            .update(h.cx, |app, cx| app.select_section(Section::Rooms, cx));
+        h.sent();
+        h
+    }
+
+    #[gpui::test]
+    fn clicking_a_name_opens_a_card_that_asks_about_them(cx: &mut TestAppContext) {
+        let mut h = in_a_room_with_bob(cx, &["hi"]);
+        h.click("member-0");
+        assert!(h.shows("user-card"));
+        assert_eq!(h.section(), Section::Rooms);
+        assert_eq!(
+            h.sent(),
+            [
+                Command::WatchUser("bob".into()),
+                Command::GetUserInfo("bob".into())
+            ]
+        );
+        h.cx.simulate_keystrokes("escape");
+        assert!(!h.shows("user-card"));
+
+        h.click("author-0");
+        assert!(h.shows("user-card"));
+        h.cx.simulate_click(
+            gpui::point(gpui::px(3.0), gpui::px(300.0)),
+            gpui::Modifiers::none(),
+        );
+        assert!(!h.shows("user-card"));
+
+        h.click("author-0");
+        h.click("user-card-message");
+        assert_eq!(h.section(), Section::Chat);
+        assert!(!h.shows("user-card"));
+        h.click("chat-title");
+        assert!(h.shows("user-card"));
+    }
+
+    #[gpui::test]
+    fn banning_from_the_card_asks_first(cx: &mut TestAppContext) {
+        let mut h = in_a_room_with_bob(cx, &[]);
+        h.click("member-0");
+        h.sent();
+        h.click("user-card-ban");
+        assert_eq!(h.sent(), []);
+        h.click("user-card-ban-confirm");
+        assert_eq!(h.sent(), [Command::BanUser("bob".into())]);
+        assert!(!h.shows("user-card"));
+    }
+
+    #[gpui::test]
+    fn the_card_fills_in_when_they_answer_late(cx: &mut TestAppContext) {
+        let mut h = in_a_room_with_bob(cx, &[]);
+        h.click("member-0");
+        let waited_long = |h: &mut Harness<'_>| {
+            h.app.read_with(h.cx, |app, _| {
+                app.ui.user_card.as_ref().unwrap().waited_long
+            })
+        };
+        assert!(!waited_long(&mut h));
+        h.cx.executor().advance_clock(Duration::from_secs(21));
+        h.cx.run_until_parked();
+        assert!(waited_long(&mut h));
+
+        let mut picture = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(40, 20)
+            .write_to(&mut picture, image::ImageFormat::Png)
+            .unwrap();
+        h.send(Event::UserInfo {
+            username: "bob".into(),
+            info: UserInfo {
+                description: "hi".into(),
+                picture: Some(picture.into_inner()),
+                upload_slots: 2,
+                queue_size: 0,
+                slots_free: true,
+            },
+        });
+        assert!(h.shows("user-card"));
+        let has_picture = h.app.read_with(h.cx, |app, _| {
+            app.ui.user_card.as_ref().unwrap().picture.is_some()
+        });
+        assert!(has_picture);
+    }
+
+    #[gpui::test]
+    fn a_message_seek_cannot_show_copies_the_original(cx: &mut TestAppContext) {
+        let poll = "!SS1!eNqrVipTsjLUUSpRslJS0lEqULKqVsoGsgvyc3L08lLLgWKFQG54RmZyhkJiTlJprkJaZlFxib1SbS0A8kwR+A==";
+        let mut h = in_a_room_with_bob(cx, &["/me waves", poll]);
+        assert!(h.shows("action-0"));
+        h.click("unsupported-1");
+        let copied = h.cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some(poll));
+    }
+}

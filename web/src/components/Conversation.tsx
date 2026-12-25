@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatLine, ChatTarget } from "../api/types";
 import { carryEvicted, gapText, withGaps } from "../chat";
-import { formatDateTime, formatTime } from "../format";
-import { useAppearanceColors, useSeek, useSocket } from "../store";
-import { nameColor } from "../theme";
+import { formatDateTime } from "../format";
+import { isShown } from "../message";
+import { useSeek, useSocket } from "../store";
+import { Message } from "./Message";
 
 const PAGE = 100;
 
@@ -31,7 +32,6 @@ export function Conversation({
   readOnly?: string;
 }) {
   const [text, setText] = useState("");
-  const colors = useAppearanceColors();
   const socket = useSocket();
   const { state, capabilities } = useSeek();
   const key = JSON.stringify(target);
@@ -84,20 +84,14 @@ export function Conversation({
             {loading ? "Loading…" : "Load older messages"}
           </button>
         )}
-        {lines.length === 0 && <p className="empty">No messages yet.</p>}
+        {!lines.some(isShown) && <p className="empty">No messages yet.</p>}
         {withGaps(lines, state.gaps).map((item, index) =>
           item.kind === "gap" ? (
             <div key={index} className="gap" role="note">
               {gapText(item, formatDateTime)}
             </div>
           ) : (
-            <div key={index} className={`message${item.line.incoming ? "" : " own"}`}>
-              <span className="time">{formatTime(item.line.time)}</span>
-              <span className="author" style={{ color: nameColor(item.line.username, colors) }}>
-                {item.line.username}
-              </span>
-              <span className="text">{item.line.text}</span>
-            </div>
+            isShown(item.line) && <Message key={index} line={item.line} />
           ),
         )}
         <div ref={end} />
