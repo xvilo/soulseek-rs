@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyEvent, emptyState } from "./api/reducer";
-import { initials, knownUser, pictureType, roomsWith } from "./people";
+import { groupMembers, initials, knownUser, pictureType, roomsWith } from "./people";
 
 const stats = { avg_speed: 5, upload_num: 1, unknown: 0, files: 12, dirs: 3 };
 
@@ -18,6 +18,16 @@ describe("knownUser", () => {
     state = applyEvent(state, { type: "UserStatus", data: { username: "erin", status: "Online", privileged: true } });
     expect(knownUser(state, "erin")).toEqual({ status: "Online", privileged: true, stats });
     expect(knownUser(state, "nobody")).toBeNull();
+  });
+});
+
+describe("groupMembers", () => {
+  it("puts online first, sorts names and leaves out empty groups", () => {
+    const member = (username: string, status: "Online" | "Away") => ({ username, status, stats });
+    expect(groupMembers([member("bob", "Away"), member("eve", "Online"), member("Amy", "Online")])).toEqual([
+      { status: "Online", usernames: ["Amy", "eve"] },
+      { status: "Away", usernames: ["bob"] },
+    ]);
   });
 });
 

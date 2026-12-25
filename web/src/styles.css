@@ -675,6 +675,61 @@ label.check {
   flex: none !important;
   border-left: 1px solid var(--border);
   padding-left: 0.75rem;
+  overflow: auto;
+  min-height: 0;
+}
+
+.members h3 {
+  position: sticky;
+  top: 0;
+  margin: 0;
+  padding: 0.4rem 0.5rem;
+  background: var(--background);
+  color: var(--text-muted);
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.members .count {
+  color: var(--text-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.members section + section {
+  margin-top: 0.75rem;
+}
+
+.members ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.members li + li {
+  border-top: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+}
+
+a.member {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.4rem 0.5rem;
+}
+
+a.member:hover {
+  background: var(--surface-hover);
+  text-decoration: none;
+}
+
+.member .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.members .dimmed .name {
+  color: var(--text-muted);
 }
 
 .conversation {

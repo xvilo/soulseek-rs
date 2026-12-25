@@ -29,12 +29,26 @@ export function UserCards({ children }: { children: ReactNode }) {
 }
 
 /** A username that opens the user's card, or their page in a new tab. */
-export function UserName({ username, className, style }: { username: string; className?: string; style?: CSSProperties }) {
+export function UserName({
+  username,
+  className,
+  style,
+  title,
+  children,
+}: {
+  username: string;
+  className?: string;
+  style?: CSSProperties;
+  title?: string;
+  /** Drawn in place of the plain name. */
+  children?: ReactNode;
+}) {
   const open = useContext(OpenCardContext);
   return (
     <Link
       className={`user-link${className ? ` ${className}` : ""}`}
       style={style}
+      title={title}
       to={{ page: "users", user: username }}
       onClick={(event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -45,7 +59,7 @@ export function UserName({ username, className, style }: { username: string; cla
         open({ username, opener, x: byKeyboard ? box.left : event.clientX, y: byKeyboard ? box.bottom : event.clientY });
       }}
     >
-      {username}
+      {children ?? username}
     </Link>
   );
 }

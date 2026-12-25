@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Conversation } from "../components/Conversation";
 import { Link } from "../components/Link";
-import { UserName } from "../components/UserCard";
-import { UserActions } from "../components/UserMenu";
+import { Members } from "../components/Members";
 import { navigate, type RouteOf } from "../router";
 import { useLoggedIn, useSeek, useSocket } from "../store";
 
@@ -140,17 +139,7 @@ export function RoomsScreen({ route }: { route: RouteOf<"rooms"> }) {
               onSend={(text) => socket.send({ type: "SayInRoom", data: { room: current, text } })}
               readOnly={room.joined === false ? `Rejoining #${current}…` : undefined}
             />
-            <ul className="members list scroll">
-              {[...room.members]
-                .sort((a, b) => a.username.localeCompare(b.username))
-                .map((member) => (
-                  <li key={member.username}>
-                    <span className={`dot ${member.status === "Online" ? "success" : member.status === "Away" ? "warning" : "muted"}`} />
-                    <UserName className="grow" username={member.username} />
-                    <UserActions username={member.username} />
-                  </li>
-                ))}
-            </ul>
+            <Members members={room.members} />
           </div>
         </div>
       ) : current ? (

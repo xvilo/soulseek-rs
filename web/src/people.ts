@@ -1,4 +1,4 @@
-import type { AppState } from "./api/types";
+import type { AppState, RoomMember, UserStatus } from "./api/types";
 import type { UserPresence } from "./api/generated/UserPresence";
 
 /** What the server told us about someone. Members of our rooms come with a
@@ -10,6 +10,19 @@ export function knownUser(state: AppState, username: string): UserPresence | nul
   const presence = state.users[username];
   if (presence) return { ...presence, stats: presence.stats ?? member?.stats ?? null };
   return member ? { status: member.status, privileged: false, stats: member.stats } : null;
+}
+
+const STATUS_ORDER: UserStatus[] = ["Online", "Away", "Offline"];
+
+/** The members by name under each status anyone has, online first. */
+export function groupMembers(members: RoomMember[]): { status: UserStatus; usernames: string[] }[] {
+  return STATUS_ORDER.map((status) => ({
+    status,
+    usernames: members
+      .filter((member) => member.status === status)
+      .map((member) => member.username)
+      .sort((a, b) => a.localeCompare(b)),
+  })).filter((group) => group.usernames.length > 0);
 }
 
 /** The rooms both we and they are in, by name. */
