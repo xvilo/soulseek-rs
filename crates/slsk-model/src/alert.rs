@@ -192,7 +192,9 @@ fn download_finished(state: &AppState, transfer: &Transfer) -> Option<Alert> {
 fn line_mentions(line: &ChatLine, own: &str) -> bool {
     match line.content() {
         None => mentions(&line.text, own),
-        Some(ChatContent::Action(text) | ChatContent::Text(text)) => mentions(&text, own),
+        Some(ChatContent::Action(text) | ChatContent::Text(text) | ChatContent::Activity(text)) => {
+            mentions(&text, own)
+        }
         Some(ChatContent::Reply { to, text, .. }) => to == own || mentions(&text, own),
         Some(ChatContent::Reaction { .. } | ChatContent::Unsupported | ChatContent::Hidden) => {
             false

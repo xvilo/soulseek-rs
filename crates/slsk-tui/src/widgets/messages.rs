@@ -45,7 +45,7 @@ pub fn draw(
         let content = message.content();
         let action = matches!(content, Some(ChatContent::Action(_)));
         let said = match content {
-            Some(ChatContent::Action(text)) => text,
+            Some(ChatContent::Action(text) | ChatContent::Activity(text)) => text,
             Some(ChatContent::Reaction { to, emoji }) => {
                 format!("reacted {emoji} to a message from {to}")
             }

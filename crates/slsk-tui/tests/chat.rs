@@ -70,6 +70,7 @@ fn actions_and_packed_messages_are_spelled_out() {
         "!SS1!eNqrVipQsqpWylayUspIzcnJV9JRSixTsrI0qdVRAtKGOkolQCmlWgDnuArB",
         "!SS1!eNoNy0EKgCAQRuGrDP9aiLbeRmuooRwjtQLx7s3yffA6HvjZocJjyU0rJSZRONzwHc04hlJOUTb7LOsueohuFFIUtmGiNb9aOV0ZY/zuFRo8",
         "!SS1!eNqrVipTsjLUUSpRslJS0lEqSlWyqlbKBnKSEouLczLzUmsMDI2ME5OSU4CyQEmlD/P7livV1gIAuvkRWg==",
+        "!SS1!eNqrVipQsqpWylayUkrP1ctLLVfSUUoHcgotTdKNCyosgdwyIDc5Py8vNbnEBMhNBnLLlWrB4oY6SiVArlItAMuWE0M=",
         "!SS1!eNqrVipTsjLUUSpRslJS0lEqULKqVsoGsgvyc3L08lLLgWKFQG54RmZyhkJiTlJprkJaZlFxib1SbS0A8kwR+A==",
     ] {
         private(&mut harness, "erin", text, 0, true);
@@ -80,6 +81,7 @@ fn actions_and_packed_messages_are_spelled_out() {
         "erin waves",
         "erin  Reply to bassline: count me in",
         "erin  reacted 🎧",
+        "erin  started a game of Connect 4",
         "erin  Seek can't show this message",
     ] {
         assert!(screen.contains(shown), "{shown} is not in\n{screen}");

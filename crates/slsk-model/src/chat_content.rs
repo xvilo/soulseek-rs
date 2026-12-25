@@ -22,6 +22,9 @@ const MAX_TEXT_CHARS: usize = 4000;
 const MAX_NAME_CHARS: usize = 64;
 const MAX_QUOTE_CHARS: usize = 140;
 const MAX_EMOJI_CHARS: usize = 8;
+const MAX_TITLE_CHARS: usize = 200;
+const MAX_POLL_OPTIONS: usize = 8;
+const MAX_OPTION_CHARS: usize = 80;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -40,10 +43,13 @@ pub enum ChatContent {
         to: String,
         emoji: String,
     },
-    /// Packed, but damaged or something only `SoulSync` can show, such as a
-    /// poll.
+    /// Something done in `SoulSync`, to go after the sender's name: `started
+    /// a game of Chess`.
+    Activity(String),
+    /// Packed, but damaged or of a kind Seek doesn't know.
     Unsupported,
-    /// One app greeting the others, which says nothing to a person.
+    /// One app telling the others something, such as a move in a game, which
+    /// says nothing to a person.
     Hidden,
 }
 
@@ -56,6 +62,9 @@ impl ChatContent {
             return (!action.is_empty()).then(|| Self::Action(action.to_owned()));
         }
         let packed = text.strip_prefix(PACKED)?;
+        if packed.trim().is_empty() {
+            return None;
+        }
         Some(
             unpack(packed)
                 .and_then(|message| read_packed(&message))
@@ -109,7 +118,75 @@ fn read_packed(message: &Value) -> Option<ChatContent> {
             emoji: clean(emoji, MAX_EMOJI_CHARS),
         });
     }
-    (message["p"]["k"] == "hello").then_some(ChatContent::Hidden)
+    read_event(&message["p"])
+}
+
+/// What `SoulSync` apps tell each other to run their games, polls and so on
+/// (`webui/static/chat-protocol.js` and `chat-games.js` in its repository).
+fn read_event(event: &Value) -> Option<ChatContent> {
+    let kind = event["k"].as_str()?;
+    let name = |key: &str| short(&event[key], MAX_NAME_CHARS);
+    let title = |key: &str| short(&event[key], MAX_TITLE_CHARS);
+    let said = match kind {
+        "gm.new" => {
+            let game = game_name(&event["v"]);
+            let opponent = name("o");
+            if !opponent.is_empty() {
+                format!("challenged {opponent} to {game}")
+            } else if event["r"] == 1 {
+                format!("started {game} against the room")
+            } else {
+                format!("started {game}")
+            }
+        }
+        "gm.join" => "joined a game".to_owned(),
+        "gm.cancel" => "called off a game".to_owned(),
+        "gm.res" => "gave up a game".to_owned(),
+        "poll.start" => {
+            let question = some(title("q"))?;
+            let options: Vec<String> = (1..=MAX_POLL_OPTIONS)
+                .filter_map(|n| some(short(&event[format!("o{n}")], MAX_OPTION_CHARS)))
+                .collect();
+            if options.is_empty() {
+                format!("started a poll: {question}")
+            } else {
+                format!("started a poll: {question} ({})", options.join(" / "))
+            }
+        }
+        "poll.end" => "ended the poll".to_owned(),
+        "trv.ask" => format!("asked a trivia question: {}", some(title("q"))?),
+        "topic.set" => match some(title("t")) {
+            Some(topic) => format!("set the topic to: {topic}"),
+            None => "cleared the topic".to_owned(),
+        },
+        "want.share" => format!("offered {} to {}", some(title("t"))?, some(name("to"))?),
+        "want.accept" => format!("accepted {} from {}", some(title("t"))?, some(name("to"))?),
+        "hello" | "typ" | "np.set" | "gm.move" | "gm.state" | "gm.sync" | "gm.vote" | "gm.draw"
+        | "gm.claim" | "poll.vote" | "trv.guess" | "trv.end" => return Some(ChatContent::Hidden),
+        _ if ["jbx.", "watch.", "pin.", "mod."]
+            .iter()
+            .any(|group| kind.starts_with(group)) =>
+        {
+            return Some(ChatContent::Hidden);
+        }
+        _ => return None,
+    };
+    Some(ChatContent::Activity(said))
+}
+
+fn game_name(variant: &Value) -> &'static str {
+    match variant.as_str() {
+        None | Some("chess") => "a game of Chess",
+        Some("connect4") => "a game of Connect 4",
+        Some("battleship") => "a game of Battleship",
+        Some("othello") => "a game of Othello",
+        Some("gomoku") => "a game of Gomoku",
+        Some(_) => "a game",
+    }
+}
+
+fn some(text: String) -> Option<String> {
+    (!text.is_empty()).then_some(text)
 }
 
 fn short(value: &Value, max_chars: usize) -> String {
@@ -200,12 +277,100 @@ mod tests {
     }
 
     #[test]
+    fn a_marker_with_nothing_after_it_is_what_someone_typed() {
+        for typed in ["!SS1!", "!SS1! "] {
+            assert_eq!(ChatContent::read(typed), None);
+        }
+    }
+
+    #[test]
+    fn real_game_invites_and_cancellations_are_spelled_out() {
+        for (packed, said) in [
+            (
+                "!SS1!eNqrVipQsqpWylayUkrP1ctLLVfSUUoHcgotTdKNCyosgdwyIDc5Py8vNbnEBMhNBnLLlWrB4oY6SiVArlItAMuWE0M=",
+                "started a game of Connect 4",
+            ),
+            (
+                "!SS1!eNqrVipQsqpWylayUkrP1UtOzEtOzVHSUUoH8gstTdKNCyoslWp1lMqUrAx1lEqAokq1AH3WDhU=",
+                "called off a game",
+            ),
+        ] {
+            assert_eq!(
+                ChatContent::read(packed),
+                Some(ChatContent::Activity(said.into()))
+            );
+        }
+    }
+
+    #[test]
+    fn what_people_do_in_soulsync_is_spelled_out() {
+        for (event, said) in [
+            (json!({"k": "gm.new", "g": "a1"}), "started a game of Chess"),
+            (json!({"k": "gm.new", "v": "go"}), "started a game"),
+            (
+                json!({"k": "gm.new", "v": "othello", "o": "bob"}),
+                "challenged bob to a game of Othello",
+            ),
+            (
+                json!({"k": "gm.new", "v": "chess", "r": 1}),
+                "started a game of Chess against the room",
+            ),
+            (json!({"k": "gm.join", "g": "a1"}), "joined a game"),
+            (json!({"k": "gm.res", "g": "a1"}), "gave up a game"),
+            (
+                json!({"k": "poll.start", "q": "Best\nalbum?", "o1": "Blue", "o2": " ", "o3": "Kid A"}),
+                "started a poll: Best album? (Blue / Kid A)",
+            ),
+            (json!({"k": "poll.end"}), "ended the poll"),
+            (
+                json!({"k": "trv.ask", "id": "a1", "q": "Who sang it?"}),
+                "asked a trivia question: Who sang it?",
+            ),
+            (
+                json!({"k": "topic.set", "t": "vinyl"}),
+                "set the topic to: vinyl",
+            ),
+            (json!({"k": "topic.set", "t": ""}), "cleared the topic"),
+            (
+                json!({"k": "want.share", "t": "Blue", "to": "bob"}),
+                "offered Blue to bob",
+            ),
+            (
+                json!({"k": "want.accept", "t": "Blue", "to": "bob"}),
+                "accepted Blue from bob",
+            ),
+        ] {
+            assert_eq!(
+                ChatContent::read(&pack(&json!({"v": 1, "t": "", "p": event}))),
+                Some(ChatContent::Activity(said.into()))
+            );
+        }
+    }
+
+    #[test]
+    fn what_only_apps_need_is_hidden() {
+        for kind in [
+            "gm.move",
+            "gm.sync",
+            "poll.vote",
+            "np.set",
+            "jbx.now",
+            "typ",
+        ] {
+            assert_eq!(
+                ChatContent::read(&pack(&json!({"v": 1, "t": "", "p": {"k": kind}}))),
+                Some(ChatContent::Hidden),
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
     fn what_cannot_be_read_is_unsupported() {
         let too_long = pack(&json!({"v": 1, "t": "a".repeat(MAX_TEXT_CHARS + 1)}));
         let bomb = pack_bytes(&vec![b' '; 4 * 1024 * 1024]);
         assert!(bomb.len() < MAX_PACKED_LEN, "{}", bomb.len());
         for text in [
-            "!SS1!",
             "!SS1!not base64",
             "!SS1!aGVsbG8=",
             &pack_bytes(b"not json"),
@@ -214,6 +379,7 @@ mod tests {
             &pack(&json!({"v": 1, "t": ""})),
             &pack(&json!({"v": 1})),
             &pack(&json!({"v": 1, "t": "", "p": {"k": "poll.new", "q": "Best album?"}})),
+            &pack(&json!({"v": 1, "t": "", "p": {"k": "poll.start"}})),
             &too_long,
             &bomb,
         ] {

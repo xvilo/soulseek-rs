@@ -130,6 +130,18 @@
     null,
     {
       "alert": {
+        "body": "*started a game of Connect 4*",
+        "kind": "PrivateMessage",
+        "target": {
+          "data": "gina",
+          "type": "PrivateChat"
+        },
+        "title": "Message from gina"
+      },
+      "path": "/chat/gina"
+    },
+    {
+      "alert": {
         "body": "*waves*",
         "kind": "PrivateMessage",
         "target": {
@@ -267,6 +279,16 @@
           },
           {
             "content": {
+              "data": "started a game of Connect 4",
+              "type": "Activity"
+            },
+            "incoming": true,
+            "text": "!SS1!eNqrVipQsqpWylayUkrP1ctLLVfSUUoHcgotTdKNCyosgdwyIDc5Py8vNbnEBMhNBnLLlWrB4oY6SiVArlItAMuWE0M=",
+            "time": 81,
+            "username": "gina"
+          },
+          {
+            "content": {
               "data": "waves",
               "type": "Action"
             },
@@ -276,7 +298,7 @@
             "username": "gina"
           }
         ],
-        "unread": 1
+        "unread": 2
       }
     },
     "room_list": [
@@ -1603,6 +1625,25 @@
             },
             "incoming": true,
             "text": "!SS1!eNqrVipQsqpWylayUspIzcnJV9JRSixTsrI0qdVRAtKGOkolQCmlWgDnuArB",
+            "time": 81,
+            "username": "gina"
+          },
+          "username": "gina"
+        },
+        "type": "PrivateMessage"
+      },
+      "op": "event"
+    },
+    {
+      "event": {
+        "data": {
+          "line": {
+            "content": {
+              "data": "started a game of Connect 4",
+              "type": "Activity"
+            },
+            "incoming": true,
+            "text": "!SS1!eNqrVipQsqpWylayUkrP1ctLLVfSUUoHcgotTdKNCyosgdwyIDc5Py8vNbnEBMhNBnLLlWrB4oY6SiVArlItAMuWE0M=",
             "time": 81,
             "username": "gina"
           },

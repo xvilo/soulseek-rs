@@ -24,6 +24,8 @@ export function plainText(line: ChatLine): string {
       return `Reply to ${content.data.to}: ${content.data.text}`;
     case "Reaction":
       return `Reacted ${content.data.emoji} to a message from ${content.data.to}`;
+    case "Activity":
+      return `*${content.data}*`;
     case "Unsupported":
       return UNSUPPORTED_MESSAGE;
   }

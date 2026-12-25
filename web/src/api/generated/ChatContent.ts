@@ -4,4 +4,4 @@ export type ChatContent = { "type": "Action", "data": string } | { "type": "Text
 /**
  * The start of the message it answers; may be empty.
  */
-quote: string, text: string, } } | { "type": "Reaction", "data": { to: string, emoji: string, } } | { "type": "Unsupported" } | { "type": "Hidden" };
+quote: string, text: string, } } | { "type": "Reaction", "data": { to: string, emoji: string, } } | { "type": "Activity", "data": string } | { "type": "Unsupported" } | { "type": "Hidden" };

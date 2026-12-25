@@ -320,6 +320,7 @@ impl ChatLine {
             Some(ChatContent::Reaction { to, emoji }) => {
                 format!("Reacted {emoji} to a message from {to}")
             }
+            Some(ChatContent::Activity(activity)) => format!("*{activity}*"),
             Some(ChatContent::Unsupported) => UNSUPPORTED_MESSAGE.to_owned(),
         }
     }

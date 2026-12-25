@@ -183,6 +183,9 @@ fn said(
             .text_color(muted)
             .child(format!("reacted {emoji} to a message from {to}"))
             .into_any_element(),
+        Some(ChatContent::Activity(activity)) => {
+            div().text_color(muted).child(activity).into_any_element()
+        }
         Some(ChatContent::Unsupported) => {
             let copied = app.ui.copied_message.as_ref() == Some(&line.text);
             let original = line.text.clone();

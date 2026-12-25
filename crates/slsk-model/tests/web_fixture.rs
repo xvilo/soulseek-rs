@@ -403,6 +403,15 @@ fn steps() -> Vec<Step> {
         }),
         event(Event::PrivateMessage {
             username: "gina".into(),
+            line: line(
+                "gina",
+                "!SS1!eNqrVipQsqpWylayUkrP1ctLLVfSUUoHcgotTdKNCyosgdwyIDc5Py8vNbnEBMhNBnLLlWrB4oY6SiVArlItAMuWE0M=",
+                81,
+                true,
+            ),
+        }),
+        event(Event::PrivateMessage {
+            username: "gina".into(),
             line: line("gina", "/me waves", 82, true),
         }),
         event(Event::UserInfoFailed {

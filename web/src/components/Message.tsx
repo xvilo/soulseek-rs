@@ -48,6 +48,8 @@ function Said({ line }: { line: ChatLine }) {
           reacted {content.data.emoji} to a message from {content.data.to}
         </span>
       );
+    case "Activity":
+      return <span className="text muted">{content.data}</span>;
     case "Unsupported":
       return <Unsupported original={line.text} />;
     default:
