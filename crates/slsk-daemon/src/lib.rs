@@ -7,6 +7,7 @@ mod hub;
 mod lidarr;
 #[cfg(feature = "postgres")]
 mod mcp;
+mod metrics;
 #[cfg(feature = "postgres")]
 pub mod oauth;
 pub mod options;
@@ -122,6 +123,8 @@ pub enum DaemonError {
 /// [`Running::stop`] or let [`Running::wait`] return.
 pub struct Running {
     pub addr: SocketAddr,
+    /// Where `/metrics` is, when asked for.
+    pub metrics_addr: Option<SocketAddr>,
     pub token: String,
     /// Whether `daemon.json` could be written, so a made-up token can be
     /// found there.
@@ -167,6 +170,13 @@ fn open_push(data_dir: &Path, public_url: Option<&str>, hub: &Arc<Hub>) -> Optio
     }
 }
 
+async fn listen(address: SocketAddr) -> Result<(TcpListener, SocketAddr), DaemonError> {
+    let failed = |err| DaemonError::Listen(address, err);
+    let listener = TcpListener::bind(address).await.map_err(failed)?;
+    let bound = listener.local_addr().map_err(failed)?;
+    Ok((listener, bound))
+}
+
 /// Starts the engine and the HTTP server. Returns once both are up.
 pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Running, DaemonError> {
     let paths = paths_for(options)?;
@@ -183,12 +193,12 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
     let mcp = resolve_mcp(options, database.is_some())?;
     let lidarr_key = resolve_lidarr_key(options, &token)?;
 
-    let listener = TcpListener::bind(options.listen)
-        .await
-        .map_err(|err| DaemonError::Listen(options.listen, err))?;
-    let addr = listener
-        .local_addr()
-        .map_err(|err| DaemonError::Listen(options.listen, err))?;
+    let (listener, addr) = listen(options.listen).await?;
+    let metrics_listener = match options.metrics_listen {
+        Some(address) => Some(listen(address).await?),
+        None => None,
+    };
+    let engine_stats = engine_config.stats.clone();
 
     let store = match database {
         Some((url, secret)) => Some(open_store(&url, &secret).await?),
@@ -208,6 +218,11 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
         tokio::spawn(jobs.clone().run(hub.clone(), hub.events()));
         let search_wait = Duration::from_secs(options.lidarr_search_seconds);
         lidarr::routes(hub.clone(), &key, jobs, search_wait)
+    });
+    let metrics_addr = metrics_listener.map(|(listener, addr)| {
+        tokio::spawn(metrics::serve(listener, hub.clone(), engine_stats));
+        tracing::info!("seekd serves metrics on http://{addr}/metrics");
+        addr
     });
     let engine = tokio::spawn(hub.clone().run(events));
     tokio::spawn(prepare_engine(
@@ -263,6 +278,7 @@ pub async fn start(options: &Options, engine_config: EngineConfig) -> Result<Run
     Ok(Running {
         daemon_file_written,
         addr,
+        metrics_addr,
         token,
         hub,
         server,

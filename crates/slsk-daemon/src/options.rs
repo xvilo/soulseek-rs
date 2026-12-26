@@ -128,6 +128,12 @@ pub struct Options {
     #[arg(long, default_value_t = 15, hide = true)]
     pub lidarr_search_seconds: u64,
 
+    /// Serves counts of transfers, messages, connections and more at
+    /// `/metrics` on this address, for Prometheus or an OpenTelemetry
+    /// collector. Anyone who can reach it can read them, without a token.
+    #[arg(long, env = "SEEK_METRICS_LISTEN")]
+    pub metrics_listen: Option<SocketAddr>,
+
     /// Shows an icon in the menu bar (macOS) or the notification area
     /// (Windows) to see what seekd is doing and to quit it. The apps start
     /// seekd with it when they find no Seek running.

@@ -186,6 +186,7 @@ impl Engine {
                     return;
                 }
                 tracing::debug!(username = %pending.username, token, "connected to the peer directly");
+                self.config.stats.peers_direct.add(1);
                 self.connected(&pending, stream);
             }
             ConnectNews::Direct {
@@ -229,6 +230,7 @@ impl Engine {
                 pending.indirect_failed && matches!(pending.direct, DirectAttempt::Failed)
             });
         if both_failed && let Some(pending) = self.take_pending(token) {
+            self.config.stats.peers_unreachable.add(1);
             let reason = self.unreachable_reason("Neither of you could reach the other");
             self.connect_failed(&pending, &reason);
         }
@@ -263,6 +265,7 @@ impl Engine {
     pub(super) fn connect_timed_out(&mut self, token: u32) {
         if let Some(pending) = self.take_pending(token) {
             tracing::debug!(username = %pending.username, token, "reaching the peer timed out");
+            self.config.stats.peers_unreachable.add(1);
             let reason = self.unreachable_reason("Neither of you could reach the other in time");
             self.connect_failed(&pending, &reason);
         }
@@ -275,6 +278,7 @@ impl Engine {
             return Some(stream);
         };
         tracing::debug!(username = %pending.username, token, "the peer connected to us through the server");
+        self.config.stats.peers_indirect.add(1);
         self.connected(&pending, stream);
         None
     }
@@ -353,6 +357,7 @@ impl Engine {
                 return;
             }
         };
+        self.config.stats.peers_connected_back.add(1);
         match kind {
             ConnectionType::Peer => self.peer_connected(username, stream),
             ConnectionType::File => self.incoming_file_connection(FileConnection {

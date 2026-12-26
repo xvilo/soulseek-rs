@@ -22,6 +22,7 @@ use super::peer_connection::{
 };
 use super::requests::{PendingRequests, Request, Sent};
 use super::{Engine, Timer};
+use crate::stats::Held;
 
 /// Why a request fails when the address we reached is our own listener.
 pub(super) const LEADS_BACK_TO_US: &str =
@@ -376,8 +377,13 @@ impl Engine {
             max_file_list_len: self.config.max_file_list_len,
             expected_lists: self.peers.expected_lists.clone(),
         };
-        let connection =
-            PeerConnection::start(id, username, kind, stream, limits, self.inbox.clone());
+        let stats = &self.config.stats;
+        let open = Held::new(match kind {
+            ConnectionKind::Peer => &stats.open_peers,
+            ConnectionKind::Distributed => &stats.open_parents,
+        });
+        let inbox = self.inbox.clone();
+        let connection = PeerConnection::start(id, username, kind, stream, limits, open, inbox);
         self.peers.connections.insert(id, connection);
         id
     }
@@ -405,6 +411,7 @@ impl Engine {
                 kind: ConnectionType::Peer,
                 ..
             } => {
+                self.config.stats.peers_incoming.add(1);
                 let id = self.start_connection(username.clone(), ConnectionKind::Peer, stream);
                 if !self.peers.by_user.contains_key(&username) {
                     self.peers.by_user.insert(username.clone(), id);
@@ -415,11 +422,14 @@ impl Engine {
                 username,
                 kind: ConnectionType::File,
                 ..
-            } => self.incoming_file_connection(FileConnection {
-                username,
-                token: None,
-                stream,
-            }),
+            } => {
+                self.config.stats.peers_incoming.add(1);
+                self.incoming_file_connection(FileConnection {
+                    username,
+                    token: None,
+                    stream,
+                });
+            }
             PeerInit::PierceFirewall { token } => {
                 if self.pierced_in(token, stream).is_some() {
                     tracing::debug!(token, "peer connected with a token we don't know");

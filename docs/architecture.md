@@ -37,7 +37,7 @@ An arrow means "depends on". Dependencies only point down, and `slsk-remote` sit
 | `slsk-tui` | The terminal app (ratatui, crossterm) |
 | `slsk-gui` | The desktop app (GPUI, gpui-component) |
 | `slsk-update` | Checking GitHub for a newer release and installing it for the next start |
-| `slsk-daemon` | `seekd`: the engine without a window, served over a WebSocket, with the web UI built in, its optional Postgres store, an MCP endpoint with OAuth, and the APIs Lidarr uses |
+| `slsk-daemon` | `seekd`: the engine without a window, served over a WebSocket, with the web UI built in, its optional Postgres store, an MCP endpoint with OAuth, the APIs Lidarr uses, and statistics for Prometheus |
 | `web/` (not a crate) | The web UI: React and TypeScript, built with Vite |
 
 `slsk-proto` and `slsk-shares` do no networking, and `slsk-shares` is synchronous, so the engine calls it from blocking tasks. The public API of `slsk-core` is `Client`, `Command`, `Event` and `AppState`.
@@ -223,6 +223,7 @@ Unit tests sit next to the code they test, in `#[cfg(test)]` modules. Tests that
 | `slsk-tui` | `tests/*.rs`, `tests/snapshots/` | Screens drawn on ratatui's `TestBackend` and compared with `insta` snapshots. |
 | `slsk-gui` | `src/ui_tests.rs` | The root view driven through GPUI's `TestAppContext`. |
 | `slsk-daemon` | `tests/attach.rs` | A real `seekd` against the fake server, with apps attached over the WebSocket. |
+| `slsk-daemon` | `tests/metrics.rs` | What `/metrics` counts while a real `seekd` chats, downloads and is searched. |
 | `slsk-daemon` | `tests/store.rs` | The Postgres store, and a `seekd` restarting with it. Runs only with `SEEK_TEST_DATABASE_URL` set. |
 | `web/` | `src/api/reducer.test.ts` | The TypeScript reducer replays the golden fixture (`npm test`). |
 | `web/` | `src/emoji.test.ts` | The TypeScript emoji search finds what the Rust one does, and `:name:` is recognised in the same places. |

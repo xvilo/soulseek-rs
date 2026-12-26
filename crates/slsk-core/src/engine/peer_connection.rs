@@ -22,6 +22,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::Background;
+use crate::stats::Held;
 
 const READ_CHUNK: usize = 64 * 1024;
 
@@ -172,6 +173,7 @@ pub(super) struct PeerConnection {
     progress: Arc<ReadProgress>,
     outgoing: mpsc::UnboundedSender<Outgoing>,
     task: JoinHandle<()>,
+    _open: Held,
 }
 
 /// Requests that make us do expensive work, of which a connection lets
@@ -234,6 +236,7 @@ impl PeerConnection {
         kind: ConnectionKind,
         stream: TcpStream,
         limits: ConnectionLimits,
+        open: Held,
         events: mpsc::UnboundedSender<Background>,
     ) -> Self {
         let (outgoing, queued) = mpsc::unbounded_channel();
@@ -265,6 +268,7 @@ impl PeerConnection {
             progress,
             outgoing,
             task,
+            _open: open,
         }
     }
 

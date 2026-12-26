@@ -82,6 +82,10 @@ spec:
             - name: SEEK_LIDARR_API_KEY_FILE
               value: /run/secrets/seek-lidarr/{{ .Values.lidarr.key }}
             {{- end }}
+            {{- if .Values.metrics.enabled }}
+            - name: SEEK_METRICS_LISTEN
+              value: "0.0.0.0:{{ .Values.metrics.port }}"
+            {{- end }}
             {{- if $withAccount }}
             - name: SEEK_USERNAME
               valueFrom:
@@ -129,6 +133,11 @@ spec:
               {{- if .Values.peer.hostPort }}
               hostPort: {{ .Values.peer.port }}
               {{- end }}
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
+            {{- end }}
           startupProbe:
             httpGet:
               path: /readyz

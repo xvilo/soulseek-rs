@@ -167,7 +167,7 @@ impl Engine {
         }
         let loaded = Settings::load(&paths);
         let upload_status = UploadStatus::idle(&loaded.settings);
-        let transfers = Transfers::new(&loaded.settings.limits);
+        let transfers = Transfers::new(&loaded.settings.limits, &config.stats);
         let engine = Self {
             paths,
             config,

@@ -16,6 +16,7 @@ use slsk_model::alert::{Alert, alert_for};
 use tokio::sync::{broadcast, watch};
 use tokio::time::Instant;
 
+use crate::metrics::Metrics;
 use crate::search::Pace;
 use crate::store::{Account, Recorder, Restored, Store, Write};
 
@@ -35,6 +36,7 @@ pub struct Hub {
     closing: watch::Sender<bool>,
     store: Option<Store>,
     pace: Mutex<Pace>,
+    metrics: Metrics,
 }
 
 struct Inner {
@@ -99,6 +101,7 @@ impl Hub {
             closing: watch::Sender::new(false),
             store,
             pace: Mutex::default(),
+            metrics: Metrics::default(),
         })
     }
 
@@ -172,6 +175,10 @@ impl Hub {
             logged_in_as,
             active_transfers,
         }
+    }
+
+    pub(crate) fn metrics(&self) -> &Metrics {
+        &self.metrics
     }
 
     pub fn client(&self) -> &Client {
@@ -316,6 +323,7 @@ impl Hub {
     }
 
     fn fold(&self, inner: &mut Inner, event: Event) {
+        self.metrics.observe(&inner.state, &event);
         inner.state.apply(&event);
         // Browses and user info belong to the front-end that asked; the
         // shared copy would only grow.

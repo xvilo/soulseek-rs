@@ -113,6 +113,7 @@ Each flag has an environment variable; containers use the variables.
 | `SEEK_SECRET_KEY`, `SEEK_SECRET_KEY_FILE` | `--secret-key`, `--secret-key-file` | The key the saved login is encrypted with, at least 16 characters. Needed with a database |
 | `SEEK_MCP` | `--mcp` | Experimental. `true` serves an MCP endpoint for AI agents at `/mcp`. Needs a database, `SEEK_PUBLIC_URL` and the web UI. See [Connect AI agents](#connect-ai-agents) |
 | `SEEK_LIDARR_API_KEY`, `SEEK_LIDARR_API_KEY_FILE` | `--lidarr-api-key`, `--lidarr-api-key-file` | Lets Lidarr search and download with this key, at least 16 characters, or a file holding it. See [Connect Lidarr](#connect-lidarr) |
+| `SEEK_METRICS_LISTEN` | `--metrics-listen` | Serves statistics at `/metrics` on this address, such as `127.0.0.1:9090`, without a token. Off by default. See [Statistics](#statistics) |
 | `RUST_LOG` | | Log filter, such as `info` or `slsk_core=debug` |
 
 The overrides are written to `settings.toml`, so the web UI shows them, but the next start replaces them again.
@@ -244,6 +245,64 @@ What to expect:
 - A search takes 15 seconds. `seekd` starts at most 30 in 220 seconds, everyone's together; above that Lidarr waits, and after a minute it skips the indexer for a while.
 - Each album goes to its own folder in `lidarr` in the downloads folder, without covers and logs. Lidarr deletes that folder once it has imported the album.
 - A download fails when a file fails, when you remove one in Seek, when you were already downloading one yourself, or when nothing arrives for 2 hours. The 2 hours stop counting while a file is paused or Seek is logged out. Lidarr then blocks that release and tries another.
+
+## Statistics
+
+`seekd` counts transfers, messages, connections and searches, and serves the counts in the Prometheus text format when you give it an address for them:
+
+```sh
+seekd --metrics-listen 127.0.0.1:9090
+curl http://127.0.0.1:9090/metrics
+```
+
+```
+# HELP seek_transferred_bytes_total Bytes of files moved, without the part a resumed transfer already had.
+# TYPE seek_transferred_bytes_total counter
+seek_transferred_bytes_total{direction="download"} 73400320
+seek_transferred_bytes_total{direction="upload"} 0
+```
+
+Prometheus reads this, and so does an OpenTelemetry collector with the `prometheus` receiver. `seekd` doesn't push anything itself:
+
+```yaml
+receivers:
+  prometheus/seek:
+    config:
+      scrape_configs:
+        - job_name: seek
+          scrape_interval: 30s
+          static_configs:
+            - targets: ["127.0.0.1:9090"]
+```
+
+There's no token on this address, so keep it off the internet. It holds no usernames, file names or messages. It does name the rooms `seekd` is in.
+
+Totals start at 0 whenever `seekd` starts, which `rate()` and `increase()` allow for.
+
+| Metric | Labels | What it is |
+|---|---|---|
+| `seek_logged_in` | | 1 while logged in to the Soulseek server |
+| `seek_logins_total`, `seek_connections_lost_total` | | Logins, and times the connection to the server was lost |
+| `seek_port_open` | | 1 when the last port check reached the listening port, 0 when it didn't. Missing until a check finishes |
+| `seek_transfers` | `direction`, `state` | Transfers in the list |
+| `seek_transfers_finished_total` | `direction`, `result` | Transfers that completed or failed |
+| `seek_transferred_bytes_total` | `direction` | Bytes of files moved |
+| `seek_transfer_remaining_bytes` | `direction` | What unfinished transfers have left |
+| `seek_room_messages_total` | `room`, `direction` | Messages in chat rooms |
+| `seek_private_messages_total` | `direction` | Private messages |
+| `seek_room_members` | `room` | Users in each room `seekd` is in |
+| `seek_searches_total` | `source` | Searches sent, by `app` (the web UI or an app), `mcp` or `lidarr` |
+| `seek_search_results_total` | | Files found by those searches |
+| `seek_searches_received_total`, `seek_searches_answered_total` | | Other users' searches, and those your shares had matches for |
+| `seek_shared_folders`, `seek_shared_files` | | What you share |
+| `seek_shares_browsed_total` | `allowed` | Times someone browsed your shares |
+| `seek_peer_connections` | `kind` | Open connections: to a `peer`, or to the `parent` that passes on searches |
+| `seek_peer_connections_opened_total` | `how` | Connections made: `incoming`, `direct`, or through the server (`indirect`, `connected_back`) |
+| `seek_peers_unreachable_total` | | Times neither side could connect to the other |
+| `seek_front_ends` | `kind` | `web` UI tabs and `app`s attached |
+| `seek_mcp_calls_total` | `tool`, `result` | Tools AI agents used |
+| `seek_build_info` | `version` | Always 1 |
+| `process_start_time_seconds` | | When `seekd` started |
 
 ## Run the image with Docker
 
@@ -389,6 +448,17 @@ lidarr:
 ```
 
 In the same cluster Lidarr reaches `seekd` at the service, such as `seek.seek.svc.cluster.local` port 8080, so the key stays inside. Mount the same downloads volume in Lidarr and map `/downloads/` to where it is there.
+
+### Statistics
+
+`metrics.enabled: true` serves [statistics](#statistics) on port 9090 (`metrics.port`), with a cluster-only service of its own:
+
+```yaml
+metrics:
+  enabled: true
+```
+
+Point the collector at `seek-metrics.seek.svc.cluster.local:9090`. For a Prometheus that finds services by their annotations, set those in `metrics.service.annotations`.
 
 ### Letting peers reach you
 

@@ -13,6 +13,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
 
 use crate::hub::Hub;
+use crate::metrics::Source;
 
 /// The server is reported to block accounts that search much faster than
 /// this.
@@ -100,6 +101,7 @@ static NEXT_SEARCH: AtomicU32 = AtomicU32::new(0);
 pub async fn collect(
     hub: &Arc<Hub>,
     query: String,
+    source: Source,
     start: Start,
     wait: Duration,
     max: usize,
@@ -131,6 +133,7 @@ pub async fn collect(
         }
     }
     searching.search = Some(id);
+    hub.metrics().searched(source);
     let mut results = Vec::new();
     let deadline = Instant::now() + wait;
     loop {
@@ -202,6 +205,7 @@ mod tests {
         let refused = collect(
             &hub,
             "y".into(),
+            Source::Lidarr,
             Start::WhenThereIsRoom(Duration::from_secs(1)),
             Duration::from_secs(1),
             10,

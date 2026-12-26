@@ -25,6 +25,7 @@ use tokio::task::JoinHandle;
 
 use super::{Background, Engine};
 use crate::api::{Direction, Event, Transfer, TransferId, TransferState};
+use crate::stats::EngineStats;
 pub(super) use local_path::download_destination;
 use persist::StoredDownload;
 use throttle::Throttle;
@@ -44,14 +45,20 @@ pub(super) struct Transfers {
 }
 
 impl Transfers {
-    pub fn new(limits: &Limits) -> Self {
+    pub fn new(limits: &Limits, stats: &EngineStats) -> Self {
         Self {
             entries: BTreeMap::new(),
             last_id: 0,
             folder_requests: HashMap::new(),
             last_served: None,
-            download_limit: Arc::new(Throttle::new(limits.max_download_kib_s)),
-            upload_limit: Arc::new(Throttle::new(limits.max_upload_kib_s)),
+            download_limit: Arc::new(Throttle::new(
+                limits.max_download_kib_s,
+                Arc::clone(&stats.downloaded),
+            )),
+            upload_limit: Arc::new(Throttle::new(
+                limits.max_upload_kib_s,
+                Arc::clone(&stats.uploaded),
+            )),
             saving: saving::SaveState::default(),
             ask_when_online: BTreeSet::new(),
         }

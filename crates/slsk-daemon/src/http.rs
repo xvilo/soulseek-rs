@@ -27,6 +27,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::hub::{Hub, Subscription};
+use crate::metrics::{Attached, FrontEnd, Source};
 use crate::push::{Push, SubscribeError};
 use crate::store::Account;
 
@@ -352,6 +353,12 @@ async fn websocket(
         .protocols([SUBPROTOCOL])
         .on_upgrade(move |socket| async move {
             let _web = from_browser.then(|| range.hub.attach_web());
+            let kind = if from_browser {
+                FrontEnd::Web
+            } else {
+                FrontEnd::App
+            };
+            let _attached = Attached::new(&range.hub, kind);
             let mut session = Session::new(range.hub.clone(), range.range);
             session.mcp = context.mcp;
             session.run(socket).await;
@@ -601,6 +608,7 @@ impl Session {
             }
             Command::Search { id, .. } => {
                 self.searches.insert(*id);
+                self.hub.metrics().searched(Source::App);
             }
             Command::CancelSearch(id) => {
                 // A search this session didn't start is someone else's, or

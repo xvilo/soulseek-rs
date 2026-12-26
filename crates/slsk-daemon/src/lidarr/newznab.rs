@@ -15,6 +15,7 @@ use super::matching::{FIRST_PUBLISHED, Release, Wanted, drop_cut_short, releases
 use super::nzb::Nzb;
 use super::xml::escape;
 use crate::http::token_matches;
+use crate::metrics::Source;
 use crate::search::{self, SearchError, Start};
 
 pub const PATH: &str = "/lidarr/newznab/api";
@@ -129,6 +130,7 @@ async fn search(lidarr: &Lidarr, wanted: &Wanted, categories: &[u16]) -> Respons
     let found = search::collect(
         &lidarr.hub,
         query,
+        Source::Lidarr,
         start,
         lidarr.search_wait,
         limit,

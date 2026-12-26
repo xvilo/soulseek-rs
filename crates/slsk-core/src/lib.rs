@@ -6,6 +6,7 @@
 mod client;
 mod engine;
 pub mod remote;
+pub mod stats;
 
 pub use client::{start_engine, start_engine_with};
 pub use engine::{EngineConfig, PortMappingMode};

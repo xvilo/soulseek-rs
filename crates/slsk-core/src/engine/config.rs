@@ -1,9 +1,12 @@
 use std::net::Ipv4Addr;
+use std::sync::Arc;
 use std::time::Duration;
+
+use crate::stats::EngineStats;
 
 /// Timings and limits the engine uses. Tests shorten the timings so they
 /// don't wait minutes, and keep the engine off the real network.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct EngineConfig {
     /// How long to wait before each reconnect attempt. The last value is
     /// repeated for every attempt after it.
@@ -88,6 +91,8 @@ pub struct EngineConfig {
     /// Another user browsing us is reported at most this often, so one
     /// browse session of many folder requests is one event.
     pub browse_report_interval: Duration,
+    /// Where the engine keeps its counts. Hold on to a clone to read them.
+    pub stats: Arc<EngineStats>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +136,7 @@ impl Default for EngineConfig {
             max_queued_uploads: 5000,
             max_queuing_users: 500,
             browse_report_interval: Duration::from_mins(1),
+            stats: Arc::default(),
         }
     }
 }

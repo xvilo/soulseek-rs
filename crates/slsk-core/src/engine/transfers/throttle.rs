@@ -1,10 +1,12 @@
 //! Global speed limits: one token bucket per direction, shared by every
 //! running transfer in that direction.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::time::Instant;
+
+use crate::stats::Count;
 
 /// Bytes per second; `None` means no limit. The bucket holds at most one
 /// second's worth, so a quiet spell doesn't allow a long burst after it.
@@ -52,12 +54,15 @@ impl Bucket {
 #[derive(Debug)]
 pub(super) struct Throttle {
     bucket: Mutex<Bucket>,
+    moved: Arc<Count>,
 }
 
 impl Throttle {
-    pub fn new(kib_per_sec: Option<u32>) -> Self {
+    /// `moved` counts every byte taken, limited or not.
+    pub fn new(kib_per_sec: Option<u32>, moved: Arc<Count>) -> Self {
         Self {
             bucket: Mutex::new(Bucket::new(bytes_per_sec(kib_per_sec), Instant::now())),
+            moved,
         }
     }
 
@@ -68,6 +73,7 @@ impl Throttle {
     }
 
     pub async fn take(&self, bytes: u64) {
+        self.moved.add(bytes);
         let wait = match self.bucket.lock() {
             Ok(mut bucket) => bucket.reserve(bytes, Instant::now()),
             Err(_) => Duration::ZERO,

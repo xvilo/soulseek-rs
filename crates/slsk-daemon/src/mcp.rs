@@ -36,6 +36,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
 
 use crate::hub::Hub;
+use crate::metrics::Source;
 use crate::oauth::{Authorized, OAuth, Scope, bearer_challenge};
 use crate::search::{self, Start};
 use crate::store::MAX_HISTORY_PAGE;
@@ -235,6 +236,7 @@ impl ServerHandler for SeekMcp {
             }
         });
         let result = self.call(&request.name, arguments, &stop).await;
+        self.hub.metrics().mcp_called(&request.name, result.is_ok());
         Ok(match result {
             Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
             Err(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
@@ -761,6 +763,7 @@ impl SeekMcp {
         let mut results = search::collect(
             &self.hub,
             query.clone(),
+            Source::Mcp,
             Start::Now,
             wait,
             SEARCH_COLLECT_MAX,

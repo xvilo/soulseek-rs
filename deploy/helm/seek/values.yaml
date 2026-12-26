@@ -121,6 +121,17 @@ http:
     type: ClusterIP
     annotations: {}
 
+# Counts of transfers, messages, connections and more for Prometheus or an
+# OpenTelemetry collector, at http://<release>-metrics:<port>/metrics. There is
+# no token on it, so it gets a port and a ClusterIP service of its own, away
+# from the ingress. The names of the rooms seekd is in are on it.
+metrics:
+  enabled: false
+  port: 9090
+  service:
+    # Such as prometheus.io/scrape, for a Prometheus that finds services by it.
+    annotations: {}
+
 ingress:
   enabled: false
   className: ""

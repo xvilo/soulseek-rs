@@ -6,6 +6,7 @@
 //! connect to the searcher when we have matches.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use slsk_proto::peer::PeerMessage;
 use slsk_proto::server::ToServer;
@@ -98,8 +99,11 @@ impl Engine {
     /// Looks the query up off the engine task and, when anything matches,
     /// sends the results to the searcher.
     pub(super) fn answer_search(&self, username: String, token: u32, query: &str) {
+        if username == self.session.username() {
+            return;
+        }
+        self.config.stats.searches_received.add(1);
         let answerable = self.session.is_logged_in()
-            && username != self.session.username()
             && !self.is_banned(&username)
             && query.trim().chars().count() >= MIN_QUERY_CHARS
             && self.shares.has_files();
@@ -110,11 +114,13 @@ impl Engine {
         let query = query.to_owned();
         let ours = self.session.username().to_owned();
         let status = self.upload_status;
+        let answered = Arc::clone(&self.config.stats.searches_answered);
         self.with_index(move |index| {
             let results = index.search(&query, &excluded, DEFAULT_MAX_RESULTS);
             if results.is_empty() {
                 return None;
             }
+            answered.add(1);
             Some(Background::SendToPeer {
                 username,
                 message: PeerMessage::SearchResponse {
