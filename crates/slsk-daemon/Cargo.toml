@@ -77,6 +77,9 @@ roxmltree = "0.21"
 slsk-core = { path = "../slsk-core", features = ["remote"] }
 slsk-proto = { path = "../slsk-proto" }
 slsk-remote = { path = "../slsk-remote" }
+slsk-tui = { path = "../slsk-tui" }
+chrono.workspace = true
+crossterm.workspace = true
 tempfile.workspace = true
 tokio-tungstenite.workspace = true
 bytes.workspace = true
