@@ -498,24 +498,29 @@ mod tests {
         assert_eq!(next.load(Ordering::Relaxed), SEARCH_IDS_PER_RANGE + 3);
     }
 
-    /// A daemon that sends `hello`, then hands each text message it reads
-    /// to `answer` until that returns false.
-    async fn serve_once(
-        listener: &tokio::net::TcpListener,
-        mut answer: impl FnMut(ClientMessage) -> (Vec<ServerMessage>, bool),
-    ) -> Socket {
+    async fn say_hello(listener: &tokio::net::TcpListener, version: u32) -> Socket {
         let (stream, _) = listener.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(MaybeTlsStream::Plain(stream))
             .await
             .unwrap();
         let hello = ServerMessage::Hello {
-            version: PROTOCOL_VERSION,
+            version,
             search_range: 1,
             state: Box::default(),
             capabilities: slsk_model::remote::Capabilities::default(),
         };
         let text = serde_json::to_string(&hello).unwrap();
         socket.send(Message::Text(text.into())).await.unwrap();
+        socket
+    }
+
+    /// A daemon that sends `hello`, then hands each text message it reads
+    /// to `answer` until that returns false.
+    async fn serve_once(
+        listener: &tokio::net::TcpListener,
+        mut answer: impl FnMut(ClientMessage) -> (Vec<ServerMessage>, bool),
+    ) -> Socket {
+        let mut socket = say_hello(listener, PROTOCOL_VERSION).await;
         while let Some(Ok(message)) = socket.next().await {
             let Message::Text(text) = message else {
                 continue;
@@ -642,5 +647,22 @@ mod tests {
         drop(listener);
         let result = connect(&format!("ws://127.0.0.1:{port}/api/ws"), None);
         assert!(matches!(result, Err(RemoteError::Unreachable(_))));
+    }
+
+    #[test]
+    fn a_seekd_of_another_version_is_refused() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let daemon = runtime.spawn(async move { say_hello(&listener, PROTOCOL_VERSION + 1).await });
+        let result = connect(&format!("ws://127.0.0.1:{port}/api/ws"), None);
+        assert!(
+            matches!(result, Err(RemoteError::Version(version)) if version == PROTOCOL_VERSION + 1),
+            "{:?}",
+            result.err()
+        );
+        daemon.abort();
     }
 }

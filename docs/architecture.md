@@ -80,7 +80,7 @@ The web UI (`web/`) speaks the same protocol. Its TypeScript types are generated
 
 Every page and selection in the web UI has a URL, so it can be linked, reloaded or opened in a new tab: `/search?q=QUERY`, `/transfers` and `/transfers/uploads` (with `?filter=active`, `queued`, `done` or `failed`), `/rooms/ROOM`, `/chat/USER`, `/browse/USER?folder=PATH`, `/users/USER` and `/settings/appearance`. `web/src/router.ts` reads and writes them with the History API, and `seekd` answers any path it doesn't serve itself with `index.html`. Opening a link does what reaching the page by hand would: a room link joins the room, a browse link asks for the shares, and a search link starts the search unless a tab already has it. Names go in the path percent-encoded, except names made only of dots, which browsers drop from paths; those use `?room=` or `?user=`. `/api`, `/oauth`, `/mcp`, `/healthz` and `/readyz` are left to `seekd`.
 
-Tests: `two_front_ends_share_one_session`, `a_wrong_token_is_refused` and `front_ends_cannot_stop_the_daemon_or_borrow_search_ids` in `crates/slsk-daemon/tests/attach.rs`.
+Tests: `two_front_ends_share_one_session`, `a_wrong_token_is_refused`, `front_ends_cannot_stop_the_daemon_or_borrow_search_ids`, `apps_attach_with_and_without_the_web_ui`, `one_app_logs_in_for_all_of_them`, `search_results_reach_only_the_app_that_searched`, `what_one_app_does_shows_in_the_other`, `an_app_finds_a_restarted_seekd_again`, `a_changed_token_ends_the_reconnecting` and `the_terminal_app_runs_on_a_seekd` in `crates/slsk-daemon/tests/attach.rs`, and `a_seekd_of_another_version_is_refused` in `crates/slsk-remote/src/client.rs`.
 
 ### The store
 
